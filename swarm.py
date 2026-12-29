@@ -26,7 +26,7 @@ from typing import Any
 import httpx
 
 BASE_DIR = Path(__file__).resolve().parent
-PEERS_PATH = BASE_DIR / "swarm_peers.json"
+PEERS_PATH = BASE_DIR / "config" / "swarm_peers.json"
 
 PIN_TTL_SECONDS = 10
 MAX_FAILED_ATTEMPTS = 5
@@ -81,6 +81,7 @@ def _read_store() -> dict[str, Any]:
 
 
 def _write_store(data: dict[str, Any]) -> None:
+    PEERS_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = PEERS_PATH.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
     tmp.replace(PEERS_PATH)

@@ -46,7 +46,7 @@ Run the setup script for your OS:
   chmod +x setup/setup.sh && ./setup/setup.sh
   ```
 
-This installs dependencies via `uv sync` and creates a local `config.json` from `config.example.json` (git-ignored).
+This installs dependencies via `uv sync` and creates a local `config/config.json` from `config/config.example.json` (git-ignored).
 
 ### 2. Start the Hub
 
@@ -82,7 +82,7 @@ The **Engines** tab detects your GPU automatically and highlights the optimal en
 
 ## Configuration
 
-All local settings and secrets live in `config.json` (git-ignored). Common keys:
+All local settings and secrets live in `config/config.json` (git-ignored). Common keys:
 
 | Key | Env Var | Default |
 | :--- | :--- | :--- |

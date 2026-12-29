@@ -15,6 +15,8 @@ click-click-chat/
 ├── swarm.py             # LAN UDP discovery, PIN pairing & peer client
 ├── server.py            # FastAPI inbound adapter + engine/download adapters
 ├── static/index.html    # Single-page web UI
+├── config/              # Local JSON configs (git-ignored; keeps .gitkeep & example)
+├── db/                  # Runtime SQLite DB (git-ignored; keeps .gitkeep)
 ├── docs/
 │   ├── architecture.md  # This document
 │   ├── MACOS_DEPLOY.md  # macOS Apple Silicon guide
@@ -54,7 +56,7 @@ flowchart LR
         Engines["Engines: Basalt-Ada / Basalt-Ampere / QEngine / Wizza / Ollama / MLX"]
         Swarm["Swarm LAN (swarm.py)"]
         DL["Pirate Face (BitTorrent) + HF HTTP"]
-        Store["SQLite (telemetry.db) & JSON Config"]
+        Store["SQLite (db/telemetry.db) & JSON (config/)"]
     end
 
     UI --> Routes

@@ -1,7 +1,12 @@
-# Secrets and local configuration (config.json contains hf_token)
+# Secrets and local configuration (config/config.json contains hf_token)
 config.json
 swarm_peers.json
 downloads.json
+config/config.json
+config/swarm_peers.json
+config/downloads.json
+!config/.gitkeep
+!config/config.example.json
 .env
 .env.*
 !.env.example
@@ -27,6 +32,8 @@ Thumbs.db
 
 # Runtime telemetry DB
 telemetry.db*
+db/*.db*
+!db/.gitkeep
 
 # Internal design docs, mockups, and handovers (kept locally)
 swar_design.md

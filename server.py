@@ -25,8 +25,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 BASE_DIR = Path(__file__).resolve().parent
-CONFIG_PATH = BASE_DIR / "config.json"
-DOWNLOADS_PATH = BASE_DIR / "downloads.json"
+CONFIG_DIR = BASE_DIR / "config"
+DB_DIR = BASE_DIR / "db"
+CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+DB_DIR.mkdir(parents=True, exist_ok=True)
+CONFIG_PATH = CONFIG_DIR / "config.json"
+DOWNLOADS_PATH = CONFIG_DIR / "downloads.json"
 STATIC_DIR = BASE_DIR / "static"
 
 app = FastAPI(title="click-click-chat", version="0.2.0")
@@ -179,7 +183,7 @@ load_downloads()
 
 
 # ===== Telemetría GPU (SQLite, stdlib) =====
-TELEMETRY_PATH = BASE_DIR / "telemetry.db"
+TELEMETRY_PATH = DB_DIR / "telemetry.db"
 _GPU_RANGES = {"1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800}
 _gpu_temp_warned = False
 

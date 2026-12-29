@@ -103,15 +103,16 @@ EOF
   echo "[OK] Creado .env (motores: $CHOSEN_ROOT · modelos: $CHOSEN_MODELS)"
 fi
 
-if [ ! -f "config.json" ]; then
-  if [ -f "config.example.json" ]; then
-    cp "config.example.json" "config.json"
-    echo "[OK] Creado config.json desde config.example.json"
+mkdir -p config
+if [ ! -f "config/config.json" ]; then
+  if [ -f "config/config.example.json" ]; then
+    cp "config/config.example.json" "config/config.json"
+    echo "[OK] Creado config/config.json desde config/config.example.json"
   else
-    echo "[AVISO] No se encontró config.example.json; se usará la configuración por defecto / .env."
+    echo "[AVISO] No se encontró config/config.example.json; se usará la configuración por defecto / .env."
   fi
 else
-  echo "[OK] config.json ya existe (no se sobrescribe)."
+  echo "[OK] config/config.json ya existe (no se sobrescribe)."
 fi
 
 "$UV_BIN" sync

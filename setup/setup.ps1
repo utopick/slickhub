@@ -89,15 +89,16 @@ if (Test-Path ".env") {
     Write-Host "[OK] Creado .env (motores: $chosenRoot · modelos: $chosenModels)" -ForegroundColor Green
 }
 
-if (-not (Test-Path "config.json")) {
-    if (Test-Path "config.example.json") {
-        Copy-Item "config.example.json" "config.json"
+if (-not (Test-Path "config\config.json")) {
+    New-Item -ItemType Directory -Force -Path "config" | Out-Null
+    if (Test-Path "config\config.example.json") {
+        Copy-Item "config\config.example.json" "config\config.json"
         if (Test-Path ".env") {
             $envMap = @{}
             Get-Content ".env" | ForEach-Object {
                 if ($_ -match '^\s*([A-Z0-9_]+)\s*=\s*(.+?)\s*$') { $envMap[$matches[1]] = $matches[2] }
             }
-            $cfg = Get-Content "config.json" -Raw | ConvertFrom-Json
+            $cfg = Get-Content "config\config.json" -Raw | ConvertFrom-Json
             if ($envMap.ContainsKey("HUB_ENGINES_DIR")) { $cfg.engines_dir = $envMap["HUB_ENGINES_DIR"] }
             if ($envMap.ContainsKey("HUB_DOWNLOAD_DIR")) {
                 $dl = $envMap["HUB_DOWNLOAD_DIR"]
@@ -109,14 +110,14 @@ if (-not (Test-Path "config.json")) {
                 }
                 $cfg.scan_paths = $paths
             }
-            $cfg | ConvertTo-Json -Depth 10 | Set-Content "config.json" -Encoding UTF8
+            $cfg | ConvertTo-Json -Depth 10 | Set-Content "config\config.json" -Encoding UTF8
         }
-        Write-Host "[OK] Creado config.json con tus rutas." -ForegroundColor Green
+        Write-Host "[OK] Creado config\config.json con tus rutas." -ForegroundColor Green
     } else {
-        Write-Host "[AVISO] No se encontró config.example.json; se usará la configuración por defecto / .env." -ForegroundColor Yellow
+        Write-Host "[AVISO] No se encontró config\config.example.json; se usará la configuración por defecto / .env." -ForegroundColor Yellow
     }
 } else {
-    Write-Host "[OK] config.json ya existe (no se sobrescribe)." -ForegroundColor Green
+    Write-Host "[OK] config\config.json ya existe (no se sobrescribe)." -ForegroundColor Green
 }
 
 uv sync
