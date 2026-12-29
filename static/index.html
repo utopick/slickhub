@@ -3444,13 +3444,19 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
     }
 
     /* ===== Carga inicial + polling sin solapamientos ===== */
-    function safePoll(fn, ms) {
+    function safePoll(fn, ms, tabs) {
       let running = false;
+      const shouldRun = () => {
+        if (document.hidden) return false;
+        if (Array.isArray(tabs) && tabs.length && !tabs.includes(activeTab)) return false;
+        return true;
+      };
       const loop = async () => {
-        if (running) return;
-        running = true;
-        try { await fn(); } catch (e) { console.error(e); }
-        running = false;
+        if (!running && shouldRun()) {
+          running = true;
+          try { await fn(); } catch (e) { console.error(e); }
+          running = false;
+        }
         setTimeout(loop, ms);
       };
       setTimeout(loop, ms);
@@ -4157,22 +4163,41 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       const bs = $('btnSaveBasalt');
       if (bs) bs.addEventListener('click', () => { _basaltFormDirty = false; });
       await Promise.allSettled([
-        pollTelemetry(), refreshModels(), pollEngineMgr(true), pollBasaltLive(), pollBasaltConfig(),
-        loadCatalog(), pollDownloads(), pollNetwork(), loadConfig(), renderAgentSnippets(), pollFrontends(), pollGpuPower(), pollPiStatus(), pollHermesStatus(), pollStorageInfo(), pollFirstSteps(),
+        pollTelemetry(),
+        pollDownloads(),
+        loadConfig(),
+        loadCatalog(),
+        refreshModels(),
+        renderAgentSnippets(),
       ]);
-      safePoll(pollTelemetry, 3000);
-      safePoll(pollDownloads, 1500);
-      safePoll(pollBasaltLive, 4000);
-      safePoll(refreshModels, 15000);
-      safePoll(pollEngineMgr, 6000);
-      safePoll(pollBasaltConfig, 30000);
-      safePoll(loadCatalog, 60000);
-      safePoll(pollNetwork, 30000);
-      safePoll(pollFrontends, 8000);
-      safePoll(pollGpuPower, 5000);
-      safePoll(pollPiStatus, 15000);
-      safePoll(pollHermesStatus, 15000);
-      safePoll(pollGpuTab, 5000);
+      // Only poll what belongs to the visible tab (and never when document.hidden)
+      safePoll(pollTelemetry, 5000);
+      safePoll(pollDownloads, 2500, ['models', 'panel']);
+      safePoll(pollBasaltLive, 5000, ['panel', 'engines']);
+      safePoll(refreshModels, 20000, ['panel', 'models', 'bench']);
+      safePoll(pollEngineMgr, 8000, ['engines', 'panel']);
+      safePoll(pollBasaltConfig, 30000, ['engines']);
+      safePoll(loadCatalog, 60000, ['models']);
+      safePoll(pollNetwork, 30000, ['settings', 'bench']);
+      safePoll(pollFrontends, 10000, ['frontends']);
+      safePoll(pollGpuPower, 8000, ['panel', 'gpu']);
+      safePoll(pollPiStatus, 20000, ['bench']);
+      safePoll(pollHermesStatus, 20000, ['bench']);
+      safePoll(pollGpuTab, 6000, ['gpu']);
+      // Refresh the newly active tab immediately when switching tabs
+      if ($('tabNav')) {
+        $('tabNav').addEventListener('click', ev => {
+          const b = ev.target.closest('.navtab');
+          if (!b) return;
+          const t = b.dataset.tab;
+          if (t === 'panel') { pollBasaltLive(); pollGpuPower(); }
+          else if (t === 'engines') { pollEngineMgr(true); pollBasaltLive(); pollBasaltConfig(); }
+          else if (t === 'models') { pollDownloads(); loadCatalog(); refreshModels(); }
+          else if (t === 'bench') { pollPiStatus(); pollHermesStatus(); refreshModels(); }
+          else if (t === 'gpu') { pollGpuTab(); pollGpuPower(); }
+          else if (t === 'settings') { loadConfig(); pollNetwork(); pollStorageInfo(); }
+        });
+      }
     }
     /* ===== Migración de almacenamiento de modelos (Tab Ajustes) ===== */
     let _stTimer = null;
