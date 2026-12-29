@@ -27,9 +27,9 @@ DEFAULTS: dict[str, Any] = {
     "disable_thinking": False,
     "concise_prompt": False,
     "max_thinking_chars": 0,
-    "loop_window_chars": 900,
-    "loop_min_chunk": 48,
-    "loop_min_repeats": 3,
+    "loop_window_chars": 1600,
+    "loop_min_chunk": 120,
+    "loop_min_repeats": 4,
 }
 
 _THINK_OPEN = re.compile(r"<think>", re.IGNORECASE)
