@@ -93,7 +93,7 @@ All local settings and secrets live in `config.json` (git-ignored). Common keys:
 | `sync_via_proxy` | — | `false` (enable in **Benchmark & Agents** to route Pi/Hermes via `:8765/v1`) |
 | `anti_loop` | — | Configurable in **Settings → Anti-loop Guard** |
 
-For architecture and Mermaid diagrams, see [docs/architecture.md](docs/architecture.md). For macOS Apple Silicon setup details, see [MACOS_DEPLOY.md](MACOS_DEPLOY.md).
+For architecture and Mermaid diagrams, see [docs/architecture.md](docs/architecture.md). For macOS Apple Silicon setup details, see [docs/MACOS_DEPLOY.md](docs/MACOS_DEPLOY.md).
 
 ---
 

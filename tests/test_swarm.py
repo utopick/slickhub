@@ -1,5 +1,9 @@
-"""Chequeos rápidos del módulo swarm (ver swar_design.md §8). Run: uv run python test_swarm.py"""
+"""Chequeos rápidos del módulo swarm. Run: python tests/test_swarm.py"""
+import sys
 import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import swarm
 
 

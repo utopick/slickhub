@@ -17,6 +17,7 @@ click-click-chat/
 ├── static/index.html    # Single-page web UI
 ├── docs/
 │   ├── architecture.md  # This document
+│   ├── MACOS_DEPLOY.md  # macOS Apple Silicon guide
 │   └── screenshots/
 ├── setup/
 │   ├── start-tray.ps1   # Windows systray launcher (zero extra deps)
@@ -24,7 +25,9 @@ click-click-chat/
 │   ├── start.cmd        # Localhost launcher
 │   ├── start-lan.cmd    # LAN launcher
 │   └── setup.ps1 / .sh  # OS bootstrap & autostart scripts
-└── test_*.py            # Domain unit tests
+└── tests/
+    ├── test_anti_loop.py
+    └── test_swarm.py
 ```
 
 ## Hexagonal Architecture

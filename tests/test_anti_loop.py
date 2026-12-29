@@ -1,4 +1,8 @@
-"""Chequeos rápidos del guard anti-bucle (anti_loop.py). Run: uv run python test_anti_loop.py"""
+"""Chequeos rápidos del guard anti-bucle (anti_loop.py). Run: python tests/test_anti_loop.py"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import anti_loop
 
 
