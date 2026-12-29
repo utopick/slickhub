@@ -4,6 +4,7 @@ import asyncio
 import json
 import sqlite3
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -264,8 +265,16 @@ def _num(v: str) -> float | None:
 _gpu_name_cache: str | None = None
 
 
+def _is_apple_silicon() -> bool:
+    return sys.platform == "darwin" and platform.machine().lower() in ("arm64", "aarch64")
+
+
 def _detect_gpu_form_factor(name: str | None) -> str:
     low = (name or "").lower()
+    if any(k in low for k in ("apple", "mlx", "metal")) or re.search(r"\bm[1-5]\b", low):
+        return "mlx"
+    if _is_apple_silicon() and not low:
+        return "mlx"
     if any(k in low for k in ("laptop", "mobile", "max-q", "maxq")):
         return "laptop"
     try:
@@ -276,6 +285,58 @@ def _detect_gpu_form_factor(name: str | None) -> str:
     return "pcie"
 
 
+def _sample_apple_gpu_sync() -> dict[str, Any] | None:
+    global _gpu_name_cache
+    if not _is_apple_silicon():
+        return None
+    name = "Apple Silicon"
+    try:
+        r = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True, timeout=2)
+        if r.returncode == 0 and r.stdout.strip():
+            name = r.stdout.strip()
+    except Exception:
+        pass
+    vram_total_mb: float | None = None
+    try:
+        r = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=2)
+        if r.returncode == 0 and r.stdout.strip().isdigit():
+            vram_total_mb = round(int(r.stdout.strip()) / (1024 * 1024), 1)
+    except Exception:
+        pass
+    vm = psutil.virtual_memory()
+    if vram_total_mb is None:
+        vram_total_mb = round(vm.total / (1024 * 1024), 1)
+    vram_used_mb = round(vm.used / (1024 * 1024), 1)
+    util_gpu: float | None = None
+    try:
+        r = subprocess.run(["ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"], capture_output=True, text=True, timeout=2)
+        if r.returncode == 0 and r.stdout:
+            m = re.search(r'"PerformanceStatistics"\s*=\s*\{([^}]*)\}', r.stdout)
+            if m:
+                stats = m.group(1)
+                mu = re.search(r'"Device Utilization %"\s*=\s*(\d+(?:\.\d+)?)', stats) or re.search(r'"Renderer Utilization %"\s*=\s*(\d+(?:\.\d+)?)', stats)
+                if mu:
+                    util_gpu = float(mu.group(1))
+    except Exception:
+        pass
+    util_mem = round((vram_used_mb / vram_total_mb) * 100.0, 1) if vram_total_mb else None
+    _gpu_name_cache = name
+    return {
+        "name": name,
+        "draw_w": None,
+        "limit_w": None,
+        "temp_c": None,
+        "fan_pct": None,
+        "util_gpu": util_gpu,
+        "util_mem": util_mem,
+        "vram_used_mb": vram_used_mb,
+        "vram_total_mb": vram_total_mb,
+        "clk_core_mhz": None,
+        "clk_mem_mhz": None,
+        "pstate": "MLX",
+    }
+
+
 def _sample_gpu_sync() -> dict[str, Any] | None:
     global _gpu_name_cache
     try:
@@ -283,12 +344,12 @@ def _sample_gpu_sync() -> dict[str, Any] | None:
             ["nvidia-smi", "--query-gpu=name,power.draw,power.limit,temperature.gpu,fan.speed,utilization.gpu,utilization.memory,memory.used,memory.total,clocks.current.graphics,clocks.current.memory,pstate", "--format=csv,noheader,nounits"],
             capture_output=True, text=True, timeout=5)
     except Exception:
-        return None
+        return _sample_apple_gpu_sync()
     if res.returncode != 0 or not res.stdout.strip():
-        return None
+        return _sample_apple_gpu_sync()
     p = [x.strip() for x in res.stdout.strip().splitlines()[0].split(",")]
     if len(p) < 12:
-        return None
+        return _sample_apple_gpu_sync()
     if p[0]:
         _gpu_name_cache = p[0]
     return {"name": p[0], "draw_w": _num(p[1]), "limit_w": _num(p[2]), "temp_c": _num(p[3]),
@@ -2211,6 +2272,17 @@ def _query_gpu_power() -> dict[str, Any]:
 
 @app.get("/api/gpu/power")
 async def get_gpu_power() -> dict[str, Any]:
+    if _is_apple_silicon():
+        return {
+            "name": _gpu_name_cache or "Apple Silicon",
+            "supported": False,
+            "draw_w": None,
+            "limit_w": None,
+            "min_w": None,
+            "default_w": None,
+            "max_w": None,
+            "is_admin": False,
+        }
     try:
         return await asyncio.to_thread(_query_gpu_power)
     except Exception as exc:

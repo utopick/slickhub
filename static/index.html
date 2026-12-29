@@ -171,7 +171,7 @@
     #page-frontends.active { grid-template-columns: minmax(0, 1fr); align-content: start; overflow-y: auto; padding-right: 4px; }
     #page-gpu.active { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); align-items: stretch; overflow: hidden; min-height: 0; height: 100%; }
     #page-gpu .col { display: flex; flex-direction: column; gap: 10px; min-height: 0; height: 100%; overflow: hidden; padding-right: 0; }
-    #page-gpu #gpuSvgPcie, #page-gpu #gpuSvgLaptop { max-height: clamp(140px, 24vh, 225px); width: 100%; }
+    #page-gpu #gpuSvgPcie, #page-gpu #gpuSvgLaptop, #page-gpu #gpuSvgMac { max-height: clamp(140px, 24vh, 225px); width: 100%; }
     #page-gpu .gpu-chart-card { flex: 1 1 0; min-height: 130px; display: flex; flex-direction: column; }
     #page-gpu .gpu-chart-card .gpu-chart-wrap { flex: 1 1 auto; height: auto; min-height: 85px; }
     #page-gpu .gpu-temp-card { flex: 0 0 auto; display: flex; flex-direction: column; }
@@ -1403,6 +1403,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
                 <button class="subtab active" data-gpu-form="auto" type="button" style="padding:2px 7px;font-size:10px">Auto</button>
                 <button class="subtab" data-gpu-form="pcie" type="button" style="padding:2px 7px;font-size:10px">PCIe</button>
                 <button class="subtab" data-gpu-form="laptop" type="button" style="padding:2px 7px;font-size:10px">Portátil</button>
+                <button class="subtab" data-gpu-form="mlx" type="button" style="padding:2px 7px;font-size:10px">MLX</button>
               </span>
             </span>
           </div>
@@ -1597,6 +1598,62 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
 
             <!-- Subtle touchpad hint -->
             <rect x="262" y="180" width="76" height="14" rx="3" fill="#0f1725" stroke="#243044" stroke-width="1"/>
+          </svg>
+
+          <!-- Gráfico 3: Apple Silicon SoC / Memoria Unificada (MLX) -->
+          <svg id="gpuSvgMac" viewBox="0 0 600 225" style="width:100%;height:auto;display:none;background:radial-gradient(ellipse at 50% 50%, rgba(60,229,180,0.09), var(--card-inner) 68%);border:1px solid var(--border);border-radius:10px" role="img" aria-label="Apple Silicon MLX">
+            <defs>
+              <linearGradient id="macPkg" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#222b38"/>
+                <stop offset="50%" stop-color="#141a24"/>
+                <stop offset="100%" stop-color="#0c1119"/>
+              </linearGradient>
+              <linearGradient id="macDie" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#2b384e"/>
+                <stop offset="100%" stop-color="#101827"/>
+              </linearGradient>
+              <radialGradient id="macGlow" cx="50%" cy="50%" r="55%">
+                <stop offset="0%" stop-color="#3ce5b4" stop-opacity="0.55"/>
+                <stop offset="60%" stop-color="#3b82f6" stop-opacity="0.18"/>
+                <stop offset="100%" stop-color="#3b82f6" stop-opacity="0"/>
+              </radialGradient>
+            </defs>
+            <!-- Interconnect traces -->
+            <g stroke="#29364d" stroke-width="1.2" opacity="0.75">
+              <line x1="158" y1="68" x2="220" y2="68"/>
+              <line x1="158" y1="92" x2="220" y2="92"/>
+              <line x1="158" y1="116" x2="220" y2="116"/>
+              <line x1="158" y1="140" x2="220" y2="140"/>
+              <line x1="380" y1="68" x2="442" y2="68"/>
+              <line x1="380" y1="92" x2="442" y2="92"/>
+              <line x1="380" y1="116" x2="442" y2="116"/>
+              <line x1="380" y1="140" x2="442" y2="140"/>
+            </g>
+            <!-- Outer substrate -->
+            <rect x="118" y="24" width="364" height="176" rx="14" fill="#0d131d" stroke="#2d3b52" stroke-width="1.5"/>
+            <!-- Unified memory banks (left & right) -->
+            <rect x="134" y="54" width="44" height="100" rx="5" fill="#172030" stroke="#3b82f6" stroke-opacity="0.5" stroke-width="1.2"/>
+            <text x="156" y="101" text-anchor="middle" fill="#93c5fd" font-family="ui-monospace,monospace" font-size="7.5" font-weight="700" transform="rotate(-90 156 101)">UNIFIED RAM</text>
+            <rect x="422" y="54" width="44" height="100" rx="5" fill="#172030" stroke="#3b82f6" stroke-opacity="0.5" stroke-width="1.2"/>
+            <text x="444" y="101" text-anchor="middle" fill="#93c5fd" font-family="ui-monospace,monospace" font-size="7.5" font-weight="700" transform="rotate(90 444 101)">UNIFIED RAM</text>
+            <!-- Reactive glow behind GPU/Neural die -->
+            <rect id="gpuMacDieGlow" x="206" y="42" width="188" height="128" rx="12" fill="url(#macGlow)" opacity="0.28"/>
+            <!-- Central SoC package -->
+            <rect x="218" y="48" width="164" height="114" rx="10" fill="url(#macPkg)" stroke="#475569" stroke-width="1.5"/>
+            <rect x="232" y="60" width="136" height="58" rx="6" fill="url(#macDie)" stroke="#3ce5b4" stroke-opacity="0.5" stroke-width="1"/>
+            <text id="gpuMacBrand" x="300" y="76" text-anchor="middle" fill="#64748b" font-family="ui-monospace,monospace" font-size="8" font-weight="700" letter-spacing="1.6">APPLE SILICON · MLX</text>
+            <text id="gpuMacModel" x="300" y="96" text-anchor="middle" fill="#e2e8f0" font-family="ui-monospace,monospace" font-size="13.5" font-weight="700">--</text>
+            <text id="gpuMacSub" x="300" y="111" text-anchor="middle" fill="#3ce5b4" font-family="ui-monospace,monospace" font-size="8.5">Metal · -- GB · -- %</text>
+            <!-- Sub-blocks inside SoC -->
+            <rect x="232" y="125" width="42" height="24" rx="4" fill="#0f172a" stroke="#3ce5b4" stroke-opacity="0.45" stroke-width="1"/>
+            <text x="253" y="140" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace,monospace" font-size="7.5" font-weight="700">GPU</text>
+            <rect x="279" y="125" width="42" height="24" rx="4" fill="#0f172a" stroke="#3b82f6" stroke-opacity="0.45" stroke-width="1"/>
+            <text x="300" y="140" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace,monospace" font-size="7.5" font-weight="700">CPU</text>
+            <rect x="326" y="125" width="42" height="24" rx="4" fill="#0f172a" stroke="#a78bfa" stroke-opacity="0.45" stroke-width="1"/>
+            <text x="347" y="140" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace,monospace" font-size="7.5" font-weight="700">NPU</text>
+            <!-- Unified memory bar -->
+            <rect x="190" y="176" width="220" height="8" rx="4" fill="#172030" stroke="#2d3b52" stroke-width="1"/>
+            <rect id="gpuMacMemBar" x="190" y="176" width="0" height="8" rx="4" fill="#3ce5b4"/>
           </svg>
           <div class="chip-row" id="gpuTabBadges">
             <span class="badge ok" id="gpuTabTemp">-- °C</span>
@@ -4519,15 +4576,17 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
     function _splitGpuBrandModel(fullName) {
       const clean = String(fullName || '').trim();
       if (!clean) return { brand: 'NVIDIA GPU', model: '--' };
+      if (/apple|mlx|metal|\bm[1-5]\b/i.test(clean)) return { brand: 'APPLE SILICON · MLX', model: clean };
       const m = clean.match(/^(NVIDIA\s+GeForce\s+RTX|GeForce\s+RTX|NVIDIA\s+RTX|NVIDIA\s+GeForce|NVIDIA\s+Quadro|NVIDIA\s+Tesla|NVIDIA\s+A\d+|NVIDIA)\s*(.*)$/i);
       if (m && m[2]) return { brand: m[1].toUpperCase(), model: m[2].trim() };
       return { brand: 'NVIDIA GPU', model: clean };
     }
     function _applyGpuGraphicMode() {
       const mode = _gpuFormMode === 'auto' ? _gpuAutoForm : _gpuFormMode;
-      const pcie = $('gpuSvgPcie'), lap = $('gpuSvgLaptop');
-      if (pcie) pcie.style.display = mode === 'laptop' ? 'none' : 'block';
+      const pcie = $('gpuSvgPcie'), lap = $('gpuSvgLaptop'), mac = $('gpuSvgMac');
+      if (pcie) pcie.style.display = mode === 'pcie' ? 'block' : 'none';
       if (lap) lap.style.display = mode === 'laptop' ? 'block' : 'none';
+      if (mac) mac.style.display = mode === 'mlx' ? 'block' : 'none';
     }
     if ($('gpuFormToggle')) {
       $('gpuFormToggle').addEventListener('click', e => {
@@ -4627,7 +4686,19 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         setText('gpuPcieModel', model);
         setText('gpuLapModel', gpuName);
         setText('gpuLapSub', `${d.temp_c != null ? Number(d.temp_c).toFixed(0) : '--'} °C · ${d.draw_w != null ? Number(d.draw_w).toFixed(0) : '--'} W · ${d.clk_core_mhz != null ? Number(d.clk_core_mhz).toFixed(0) : '--'} MHz`);
-        _gpuAutoForm = d.form_factor === 'laptop' ? 'laptop' : 'pcie';
+        setText('gpuMacModel', gpuName);
+        const memUsedGb = d.vram_used_mb != null ? (Number(d.vram_used_mb) / 1024).toFixed(1) : '--';
+        const memTotGb = d.vram_total_mb != null ? (Number(d.vram_total_mb) / 1024).toFixed(0) : '--';
+        setText('gpuMacSub', `Metal · ${memUsedGb}/${memTotGb} GB · ${d.util_gpu != null ? Number(d.util_gpu).toFixed(0) : '--'}%`);
+        const macGlow = $('gpuMacDieGlow');
+        if (macGlow) macGlow.setAttribute('opacity', String(d.util_gpu != null ? Math.max(0.15, Math.min(0.95, 0.15 + Number(d.util_gpu) * 0.008)) : 0.25));
+        const macBar = $('gpuMacMemBar');
+        if (macBar) {
+          const pct = (d.vram_used_mb != null && d.vram_total_mb > 0) ? Math.max(0, Math.min(1, Number(d.vram_used_mb) / Number(d.vram_total_mb))) : 0;
+          macBar.setAttribute('width', String(Math.round(pct * 220)));
+        }
+        const isMacGpu = d.form_factor === 'mlx' || /apple|mlx|metal|\bm[1-5]\b/i.test(gpuName);
+        _gpuAutoForm = isMacGpu ? 'mlx' : (d.form_factor === 'laptop' ? 'laptop' : 'pcie');
         _applyGpuGraphicMode();
         const num = v => v == null ? '--' : Number(v).toFixed(0);
         setText('gpuTabTemp', `${num(d.temp_c)} °C`);
@@ -5929,6 +6000,8 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       ['cargando...', 'loading...'],
       ['Todos', 'All'],
       ['Portátil', 'Laptop'],
+      ['Memoria Unificada', 'Unified Memory'],
+      ['Unificada', 'Unified'],
       ['Rango:', 'Range:'],
       // Pi & Hermes sync cards
       ['↻ Auto-actualizar modelos', '↻ Auto-update models'],
