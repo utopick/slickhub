@@ -5178,8 +5178,19 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
           tt.style.display = 'block';
           tt.style.left = `${Math.min(rect.width - 170, Math.max(8, ev.clientX - rect.left + 12))}px`;
           tt.style.top = '10px';
+          let nearTok = Number(pt.tokens_per_s || 0);
+          if (tokEvents.length) {
+            let bestEv = tokEvents[0], evDist = Math.abs(Number(tokEvents[0].ts) - targetTs);
+            for (let j = 1; j < tokEvents.length; j++) {
+              const ed = Math.abs(Number(tokEvents[j].ts) - targetTs);
+              if (ed < evDist) { evDist = ed; bestEv = tokEvents[j]; }
+            }
+            // Use the nearest real request tok/s within a reasonable window
+            const windowS = Math.max(120, (tMax - tMin) * 0.04);
+            if (evDist <= windowS) nearTok = Number(bestEv.tok_s || 0);
+          }
           tt.innerHTML = `<div style="color:#94a3b8">${new Date(pt.ts * 1000).toLocaleTimeString()}</div>
-            <div style="color:var(--mint)">Vel: ${(pt.tokens_per_s || 0).toFixed(1)} tok/s</div>
+            <div style="color:var(--mint)">Vel: ${nearTok.toFixed(1)} tok/s</div>
             <div style="color:#93c5fd">VRAM: ${((pt.vram_used_mb || 0) / 1024).toFixed(1)} GB</div>
             <div style="color:var(--amber)">Pot: ${(pt.draw_w || 0).toFixed(0)} W</div>`;
         }
