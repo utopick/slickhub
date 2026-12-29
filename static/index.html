@@ -2602,7 +2602,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       }
       btns.push(`<button class="sm danger" onclick="dlAction('${item.id}','delete')">✕</button>`);
       const sw = item.stale_warning;
-      const staleBox = sw
+      const staleBox = (sw && item.stale_choice_required && !item.allow_stale)
         ? `<div class="row" style="margin-top:5px;padding:6px 8px;border:1px solid var(--amber);border-radius:6px;background:rgba(251,191,36,0.08);justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">
              <span style="font-size:11px;color:var(--amber)">⚠ Torrent stale: rev <code>${esc((sw.torrent_rev || '?').slice(0,12))}</code> vs HuggingFace <code>${esc((sw.hf_rev || '?').slice(0,12))}</code></span>
              <span class="row" style="gap:5px">
