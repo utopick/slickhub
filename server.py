@@ -1306,7 +1306,7 @@ def _refresh_engines_snapshot_sync() -> dict[str, Any]:
             "running": len(procs) > 0,
             "procs": procs,
             "can_install": bool(spec["can_install"]),
-            "can_start": bool(found_path) and eid in ("basalt-ada", "basalt-ampere", "strata", "wizza", "qengine", "unsloth", "ollama", "acestep", "heartmula", "hermes"),
+            "can_start": bool(found_path) and eid in ("basalt-ada", "basalt-ampere", "strata", "wizza", "qengine", "unsloth", "ollama", "mlx-lm", "mlx-vlm", "acestep", "heartmula", "hermes"),
             "autostart": eid in autostart_set,
             "arch_compat": _engine_arch_compat(eid, gpu_arch),
             "install_status": job["status"] if job else None,
@@ -1606,6 +1606,17 @@ async def engine_start(eid: str) -> dict[str, Any]:
                 )
             else:
                 raise HTTPException(status_code=404, detail="No se encontró lanzador en heartmula-lab.")
+            _managed_procs[eid] = proc
+        elif eid in ("mlx-lm", "mlx-vlm"):
+            mod = "mlx_lm.server" if eid == "mlx-lm" else "mlx_vlm.server"
+            port = "8082" if eid == "mlx-lm" else "8084"
+            cfg = load_config()
+            model_arg = str(cfg.get("mlx_lm_model" if eid == "mlx-lm" else "mlx_vlm_model") or "").strip()
+            cmd = [sys.executable, "-m", mod, "--host", "127.0.0.1", "--port", port]
+            if model_arg:
+                cmd += ["--model", model_arg]
+            log_f = open(DB_DIR / f"{eid}.log", "w", encoding="utf-8", errors="replace")
+            proc = subprocess.Popen(cmd, stdout=log_f, stderr=subprocess.STDOUT)
             _managed_procs[eid] = proc
         elif eid == "hermes":
             exe = _find_engine_path("hermes")
@@ -2219,7 +2230,7 @@ async def list_frontends() -> dict[str, Any]:
             online = True if item["id"] == "hub" else _tcp_open(port)
             eid = item["engine_id"]
             installed = bool(_find_engine_path(eid)) if eid and eid in ENGINE_SPECS else None
-            can_start = bool(installed) and eid in ("basalt-ada", "basalt-ampere", "strata", "wizza", "qengine", "unsloth", "ollama", "acestep", "heartmula", "hermes")
+            can_start = bool(installed) and eid in ("basalt-ada", "basalt-ampere", "strata", "wizza", "qengine", "unsloth", "ollama", "mlx-lm", "mlx-vlm", "acestep", "heartmula", "hermes")
             arch_compat = _engine_arch_compat(eid, gpu_arch) if eid and eid in ENGINE_SPECS else None
             out.append({
                 **item,
@@ -6449,6 +6460,69 @@ class StorageMigrateRequest(BaseModel):
     target_dir: str
     mode: str = "copy"  # copy | move | link
     update_basalt: bool = True
+
+
+class PickFolderRequest(BaseModel):
+    initial_dir: str = ""
+    title: str = "Seleccionar carpeta"
+
+
+def _pick_folder_native(initial_dir: str = "", title: str = "Seleccionar carpeta") -> dict[str, Any]:
+    init = (initial_dir or "").strip()
+    if init and not os.path.isdir(init):
+        parent = os.path.dirname(init)
+        init = parent if parent and os.path.isdir(parent) else ""
+    safe_title = (title or "Seleccionar carpeta").replace('"', "'")
+    if sys.platform == "darwin":
+        script = f'POSIX path of (choose folder with prompt "{safe_title}"'
+        if init:
+            safe_init = init.replace('"', '\\"')
+            script += f' default location (POSIX file "{safe_init}")'
+        script += ")"
+        r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:
+            err = (r.stderr or "").strip()
+            if "-128" in err or "User canceled" in err:
+                return {"ok": False, "cancelled": True, "path": ""}
+            raise RuntimeError(err or "No se pudo abrir el selector de carpetas")
+        chosen = (r.stdout or "").strip().rstrip("/")
+        return {"ok": bool(chosen), "cancelled": not bool(chosen), "path": chosen or ""}
+    if sys.platform == "win32":
+        ps_init = init.replace("'", "''")
+        ps_title = safe_title.replace("'", "''")
+        ps = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+            f"$d.Description = '{ps_title}'; "
+            "$d.ShowNewFolderButton = $true; "
+            + (f"$d.SelectedPath = '{ps_init}'; " if ps_init else "")
+            + "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }"
+        )
+        r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True, timeout=120)
+        chosen = (r.stdout or "").strip()
+        return {"ok": bool(chosen), "cancelled": not bool(chosen), "path": chosen}
+    if shutil.which("zenity"):
+        cmd = ["zenity", "--file-selection", "--directory", f"--title={safe_title}"]
+        if init:
+            cmd.append(f"--filename={init.rstrip('/')}/")
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        chosen = (r.stdout or "").strip()
+        return {"ok": bool(chosen), "cancelled": not bool(chosen), "path": chosen}
+    if shutil.which("kdialog"):
+        cmd = ["kdialog", "--getexistingdirectory", init or os.path.expanduser("~"), "--title", safe_title]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        chosen = (r.stdout or "").strip()
+        return {"ok": bool(chosen), "cancelled": not bool(chosen), "path": chosen}
+    raise RuntimeError("No hay selector nativo de carpetas disponible en este sistema")
+
+
+@app.post("/api/system/pick-folder")
+async def pick_folder(req: PickFolderRequest | None = None) -> dict[str, Any]:
+    r = req or PickFolderRequest()
+    try:
+        return await asyncio.to_thread(_pick_folder_native, r.initial_dir, r.title)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @app.get("/api/storage/info")

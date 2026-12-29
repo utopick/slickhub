@@ -1214,7 +1214,10 @@
         <div class="settings-grid2">
           <div class="field">
             <label for="cfgDownloadDir">Carpeta de descargas HuggingFace</label>
-            <input id="cfgDownloadDir" style="width:100%" placeholder="D:\AI\models" />
+            <div style="display:flex;gap:6px;align-items:center">
+              <input id="cfgDownloadDir" style="flex:1;min-width:0" placeholder="D:\AI\models" />
+              <button class="sm" id="btnCfgPickDownload" type="button" style="white-space:nowrap">📁 Elegir…</button>
+            </div>
           </div>
           <div class="field">
             <label for="cfgHfToken">HF Token (opcional, repos privados/gated)</label>
@@ -1330,7 +1333,10 @@
           </div>
           <div class="field">
             <label for="stTargetDir">Carpeta destino (ej. E:\AI\models)</label>
-            <input id="stTargetDir" style="width:100%;font-family:var(--mono)" placeholder="E:\AI\models" />
+            <div style="display:flex;gap:6px;align-items:center">
+              <input id="stTargetDir" style="flex:1;min-width:0;font-family:var(--mono)" placeholder="E:\AI\models" />
+              <button class="sm" id="btnStPickTarget" type="button" style="white-space:nowrap">📁 Elegir…</button>
+            </div>
           </div>
           <div class="field">
             <label for="stMode">Modo de migración</label>
@@ -3298,11 +3304,36 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
     }
 
     function renderEngineList() {
-      const engines = window._enginesManageCache || [];
-      if (!engines.length) return;
+      const rawEngines = window._enginesManageCache || [];
+      if (!rawEngines.length) return;
+      const engineGroup = e => {
+        const st = (e.arch_compat && e.arch_compat.status) || 'warn';
+        if (st === 'ok') return 0; // Compatibles
+        if (st === 'off') return 3; // No compatibles
+        return (e.installed || e.running) ? 1 : 2; // Instalados / No instalados
+      };
+      const engines = [...rawEngines].sort((a, b) => {
+        const ga = engineGroup(a), gb = engineGroup(b);
+        if (ga !== gb) return ga - gb;
+        const ra = (a.arch_compat && a.arch_compat.recommended) ? 0 : 1;
+        const rb = (b.arch_compat && b.arch_compat.recommended) ? 0 : 1;
+        if (ra !== rb) return ra - rb;
+        if (!!a.running !== !!b.running) return a.running ? -1 : 1;
+        if (!!a.installed !== !!b.installed) return a.installed ? -1 : 1;
+        return String(a.name || '').localeCompare(String(b.name || ''));
+      });
+      const groupLabels = ['Compatibles', 'Instalados', 'No instalados', 'No compatibles'];
+      const groupCounts = [0, 0, 0, 0];
+      engines.forEach(e => { groupCounts[engineGroup(e)]++; });
       window._engineLogs = {};
       setText('enginesCount', `${engines.filter(e => e.installed).length}/${engines.length} instalados`);
+      let lastGroup = -1;
       setHtml('enginesList', engines.map(e => {
+        const g = engineGroup(e);
+        const header = g !== lastGroup
+          ? `<div class="muted" style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;margin:${lastGroup === -1 ? '0' : '8px'} 0 2px;display:flex;justify-content:space-between"><span>${groupLabels[g]}</span><span class="mono">${groupCounts[g]}</span></div>`
+          : '';
+        lastGroup = g;
         window._engineLogs[e.id] = (e.install_log_full || e.install_log || []).join('\n');
         const actions = [];
         if (!e.installed && e.can_install && e.install_status !== 'installing' && e.install_status !== 'queued')
@@ -3330,7 +3361,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
           : '';
         const procs = (e.procs || []).map(p => `<span class="badge formula" title="Proceso: ${esc(p.name)} · RAM usada: ${(p.ram_mb / 1024).toFixed(2)} GB">pid ${p.pid} · ${(p.ram_mb / 1024).toFixed(1)} GB</span>`).join(' ');
         const isSel = e.id === (window._selectedEngineId || 'basalt-ada');
-        return `
+        return `${header}
           <div class="rack-row${isSel ? ' selected' : ''}" style="align-items:flex-start;cursor:pointer" onclick="if(!event.target.closest('button')) selectEngine('${e.id}')">
             <div style="min-width:0">
               <div class="rack-name">${esc(e.name)}</div>
@@ -5656,7 +5687,9 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         const targetVal = ($('stTargetDir')?.value || '').trim().toUpperCase();
         if (dl) {
           dl.innerHTML = (d.drives || []).map(dr => {
-            const suggested = `${dr.root.replace(/[\\\/]+$/, '')}\\AI\\models`;
+            const isPosix = dr.root.startsWith('/');
+            const base = dr.root.replace(/[\\\/]+$/, '');
+            const suggested = isPosix ? `${base}/AI/models` : `${base}\\AI\\models`;
             const isSel = targetVal && targetVal.startsWith(dr.root.toUpperCase());
             return `<button type="button" class="drive-chip ${isSel ? 'active' : ''}" data-st-drive="${esc(suggested)}" title="${esc(dr.root)} (${dr.free_gb} GB libres / ${dr.total_gb} GB)"><b>${esc(dr.root)}</b><span>${dr.free_gb} GB libres</span></button>`;
           }).join('') || '<span class="muted">--</span>';
@@ -5689,6 +5722,29 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         }
       } catch (e) { console.error(e); }
     }
+    async function pickNativeFolder(inputEl, title, btnEl) {
+      if (!inputEl) return;
+      if (btnEl) btnEl.disabled = true;
+      try {
+        const res = await fetch('/api/system/pick-folder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ initial_dir: inputEl.value.trim(), title: title || 'Seleccionar carpeta' }),
+        });
+        const d = await res.json();
+        if (!res.ok) { showErrorToast(d.detail || 'No se pudo abrir el selector de carpetas.'); return; }
+        if (d.ok && d.path) {
+          inputEl.value = d.path;
+          inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      } catch (e) {
+        showErrorToast('Error al elegir carpeta: ' + e.message);
+      } finally {
+        if (btnEl) btnEl.disabled = false;
+      }
+    }
+    if ($('btnStPickTarget')) $('btnStPickTarget').addEventListener('click', () => pickNativeFolder($('stTargetDir'), 'Elegir carpeta destino de modelos', $('btnStPickTarget')));
+    if ($('btnCfgPickDownload')) $('btnCfgPickDownload').addEventListener('click', () => pickNativeFolder($('cfgDownloadDir'), 'Elegir carpeta de descargas', $('btnCfgPickDownload')));
     if ($('btnRefreshStorage')) $('btnRefreshStorage').addEventListener('click', pollStorageInfo);
     if ($('btnMigrateStorage')) $('btnMigrateStorage').addEventListener('click', async () => {
       const target = ($('stTargetDir')?.value || '').trim();
@@ -6082,6 +6138,11 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       // Settings & Frontends
       ['config.json — Configuración global', 'config.json — Global Configuration'],
       ['Carpeta de descargas HuggingFace', 'HuggingFace download folder'],
+      ['📁 Elegir…', '📁 Browse…'],
+      ['Compatibles', 'Compatible'],
+      ['Instalados', 'Installed'],
+      ['No instalados', 'Not installed'],
+      ['No compatibles', 'Incompatible'],
       ['HF Token (opcional, repos privados/gated)', 'HF Token (optional, private/gated repos)'],
       ['Pirate Face (BitTorrent acelerado)', 'Pirate Face (accelerated BitTorrent)'],
       ['Activar torrent', 'Enable torrent'],
