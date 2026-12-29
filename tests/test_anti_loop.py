@@ -23,13 +23,13 @@ def test_apply_request_guards_defaults_and_override() -> None:
     assert b2["temperature"] == 0.0  # avoid_greedy=False por defecto
 
     # avoid_greedy=True reemplaza temperature=0
-    s_g = anti_loop.get_settings({"anti_loop": {"avoid_greedy": True, "default_temperature": 0.7}})
+    s_g = anti_loop.get_settings({"anti_loop": {"enabled": True, "avoid_greedy": True, "default_temperature": 0.7}})
     b3 = anti_loop.apply_request_guards({"model": "qwen4", "temperature": 0.0}, s_g)
     assert b3["temperature"] == 0.7
 
 
 def test_disable_thinking_and_concise_prompt() -> None:
-    s = anti_loop.get_settings({"anti_loop": {"disable_thinking": False, "concise_prompt": True}})
+    s = anti_loop.get_settings({"anti_loop": {"enabled": True, "disable_thinking": False, "concise_prompt": True}})
     b1 = anti_loop.apply_request_guards(
         {"model": "qwen4", "messages": [{"role": "user", "content": "hola"}]},
         s,
