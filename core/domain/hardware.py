@@ -85,6 +85,10 @@ def engine_arch_compat(eid: str, gpu_arch: dict[str, str]) -> dict[str, Any]:
         if arch == "blackwell":
             return {"status": "warn", "recommended": False, "label": f"Revisar · {lbl}", "tooltip": "Wizza Engine usa binarios CUDA 12; en Blackwell (sm_120) comprueba que la release incluya kernels sm_120."}
         return {"status": "warn", "recommended": False, "label": f"Parcial · {lbl}", "tooltip": "Comprueba que la versión de CUDA de Wizza soporte tu arquitectura."}
+    if eid == "strata":
+        if arch in ("ada", "ampere", "blackwell", "mlx"):
+            return {"status": "ok", "recommended": False, "label": f"Compatible · {lbl}", "tooltip": "Strata (Niko1221/Strata) soporta CUDA, Metal y offloading híbrido VRAM/RAM/SSD para MoE grandes."}
+        return {"status": "ok", "recommended": False, "label": f"Multiplataforma · {lbl}", "tooltip": "Strata soporta NVIDIA, AMD, Intel y CPU con offloading inteligente."}
     if eid in ("ollama", "hermes"):
         return {"status": "ok", "recommended": False, "label": f"Compatible · {lbl}", "tooltip": "Funciona tanto en GPU NVIDIA moderna como con offloading a RAM/CPU."}
     return {"status": "ok", "recommended": False, "label": f"Compatible · {lbl}", "tooltip": f"Compatible con {lbl} mediante PyTorch/CUDA (ajusta el tamaño del modelo a tu VRAM)."}

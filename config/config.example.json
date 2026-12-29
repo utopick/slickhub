@@ -24,6 +24,12 @@
       "health_url": "http://127.0.0.1:8083/v1/models"
     },
     {
+      "name": "Strata",
+      "formula": "strata",
+      "base_url": "http://127.0.0.1:8085/v1",
+      "health_url": "http://127.0.0.1:8085/v1/models"
+    },
+    {
       "name": "Wizza Engine",
       "formula": "wizza",
       "base_url": "http://127.0.0.1:8090/v1",

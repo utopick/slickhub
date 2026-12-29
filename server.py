@@ -554,6 +554,64 @@ async def telemetry() -> dict[str, Any]:
     return data
 
 
+_GGUF_SHARD_RE = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.I)
+_GGUF_AUX_RE = re.compile(r"(^|[-_])(mmproj|dflash\d*|imatrix|mtp|lora)([-_.]|$)", re.I)
+
+
+def _gguf_shard_parts(path: Path) -> tuple[int, int, str] | None:
+    """Return (shard_index, shard_total, prefix) for split GGUFs, else None."""
+    m = _GGUF_SHARD_RE.search(path.name)
+    if not m:
+        return None
+    return int(m.group(1)), int(m.group(2)), path.name[: m.start()]
+
+
+def _resolve_gguf_entrypoint(path: Path) -> Path:
+    """If path is a secondary shard (e.g. 00002-of-00002), map to 00001-of-N when present."""
+    parts = _gguf_shard_parts(path)
+    if not parts:
+        return path
+    idx, total, prefix = parts
+    if idx <= 1:
+        return path
+    first = path.with_name(f"{prefix}-00001-of-{total:05d}.gguf")
+    return first if first.exists() else path
+
+
+def _gguf_missing_shards(path: Path) -> list[str]:
+    """Return names of missing sibling shards for a split GGUF."""
+    parts = _gguf_shard_parts(path)
+    if not parts:
+        return []
+    _idx, total, prefix = parts
+    missing: list[str] = []
+    for n in range(1, total + 1):
+        part = path.with_name(f"{prefix}-{n:05d}-of-{total:05d}.gguf")
+        if not part.is_file():
+            missing.append(part.name)
+    return missing
+
+
+def _is_auxiliary_gguf(path: Path) -> bool:
+    return bool(_GGUF_AUX_RE.search(path.name))
+
+
+def _is_loadable_gguf(path: Path) -> bool:
+    """True for a complete main GGUF or shard 00001 of a complete split GGUF."""
+    if not path.is_file() or path.suffix.lower() != ".gguf":
+        return False
+    if _is_auxiliary_gguf(path):
+        return False
+    parts = _gguf_shard_parts(path)
+    if parts:
+        idx, _total, _prefix = parts
+        if idx > 1:
+            return False
+        if _gguf_missing_shards(path):
+            return False
+    return True
+
+
 def scan_local_models(cfg: dict[str, Any]) -> dict[str, Any]:
     extensions = {e.lower() for e in cfg.get("model_extensions", [])}
     found: list[dict[str, Any]] = []
@@ -585,24 +643,63 @@ def scan_local_models(cfg: dict[str, Any]) -> dict[str, Any]:
                 # Ignore tiny metadata/tokenizer files (< 50 MB)
                 if stat.st_size < 50 * 1024 * 1024:
                     continue
+
+                is_aux = ext == ".gguf" and _is_auxiliary_gguf(fpath)
+                shard_info = _gguf_shard_parts(fpath) if ext == ".gguf" else None
+                shard_total = 1
+                shard_index = 1
+                complete_shards = True
+                group_bytes = stat.st_size
+                missing_shards: list[str] = []
+
+                if shard_info:
+                    shard_index, shard_total, prefix = shard_info
+                    first_path = fpath.with_name(f"{prefix}-00001-of-{shard_total:05d}.gguf")
+                    # Hide secondary shards when part 1 exists; fold their size into part 1.
+                    if shard_index > 1 and first_path.is_file():
+                        continue
+                    missing_shards = _gguf_missing_shards(fpath)
+                    complete_shards = not missing_shards
+                    if shard_index == 1:
+                        total_sz = 0
+                        for n in range(1, shard_total + 1):
+                            p_part = fpath.with_name(f"{prefix}-{n:05d}-of-{shard_total:05d}.gguf")
+                            try:
+                                if p_part.is_file():
+                                    total_sz += p_part.stat().st_size
+                            except OSError:
+                                pass
+                        if total_sz > 0:
+                            group_bytes = total_sz
+
                 key = str(fpath).lower()
                 if key in seen:
                     continue
                 seen.add(key)
 
+                loadable = True
+                if ext == ".gguf":
+                    loadable = (not is_aux) and shard_index == 1 and complete_shards
+
                 formula_hint = detect_formula_from_text(str(fpath)) or MODEL_EXT_FORMULA_HINT.get(ext, "desconocida")
-                found.append(
-                    {
-                        "name": fname,
-                        "path": str(fpath),
-                        "dir": str(fpath.parent),
-                        "ext": ext,
-                        "size_bytes": stat.st_size,
-                        "size_human": human_bytes(stat.st_size),
-                        "modified": stat.st_mtime,
-                        "formula_hint": formula_hint,
-                    }
-                )
+                item: dict[str, Any] = {
+                    "name": fname,
+                    "path": str(fpath),
+                    "dir": str(fpath.parent),
+                    "ext": ext,
+                    "size_bytes": group_bytes,
+                    "size_human": human_bytes(group_bytes),
+                    "modified": stat.st_mtime,
+                    "formula_hint": formula_hint,
+                    "is_auxiliary": is_aux,
+                    "loadable": loadable,
+                    "shard_index": shard_index,
+                    "shard_total": shard_total,
+                    "complete_shards": complete_shards,
+                }
+                if missing_shards:
+                    item["missing_shards"] = missing_shards
+                found.append(item)
 
     found.sort(key=lambda x: x["size_bytes"], reverse=True)
     total_bytes = sum(x["size_bytes"] for x in found)
@@ -687,6 +784,16 @@ BASALT_ROOT = Path(_BOOT_CFG.get("basalt_root") or os.environ.get("HUB_BASALT_RO
 BASALT_EXE = BASALT_ROOT / "bin" / "basalt.exe"
 BASALT_AMPERE_ROOT = Path(_BOOT_CFG.get("basalt_ampere_root") or os.environ.get("HUB_BASALT_AMPERE_ROOT") or (ENGINES_DIR / "basalt-ampere" / "basalt-v0.11.0-ampere.4-windows-x64"))
 BASALT_AMPERE_EXE = BASALT_AMPERE_ROOT / "bin" / "basalt.exe"
+STRATA_DIR = Path(_BOOT_CFG.get("strata_dir") or os.environ.get("HUB_STRATA_DIR") or (ENGINES_DIR / "strata"))
+STRATA_EXES = [
+    STRATA_DIR / "strata.exe",
+    STRATA_DIR / "Strata.exe",
+    STRATA_DIR / "bin" / "strata.exe",
+    Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Strata" / "Strata.exe",
+    Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Strata" / "strata.exe",
+    Path(os.environ.get("ProgramFiles", "C:\\Program Files")) / "Strata" / "Strata.exe",
+]
+_STRATA_DIR_PS = str(STRATA_DIR).replace("'", "''")
 WIZZA_DIR = Path(_BOOT_CFG.get("wizza_dir") or os.environ.get("HUB_WIZZA_DIR") or (ENGINES_DIR / "wizza-engine"))
 WIZZA_DESKTOP_EXE = WIZZA_DIR / "Wizza Desktop.exe"
 WIZZA_CMD = WIZZA_DIR / "WIZZA.cmd"
@@ -762,6 +869,28 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
             "Write-Host \"Basalt-Ampere instalado en $root\"",
         ],
         "check_paths": [BASALT_AMPERE_EXE],
+    },
+    "strata": {
+        "name": "Strata",
+        "category": "LLM / MoE (Multiplataforma · CUDA / Metal / HIP)",
+        "desc": "Motor upstream Niko1221/Strata con offloading VRAM/RAM/SSD para MoE grandes (Qwen, NemoChonk, etc.) en :8085.",
+        "port": 8085,
+        "can_install": True,
+        "install_cmd": [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "$ErrorActionPreference='Stop'; "
+            f"$dest='{_STRATA_DIR_PS}'; "
+            "New-Item -ItemType Directory -Force -Path $dest | Out-Null; "
+            "$psUrl='https://github.com/Niko1221/Strata/releases/latest/download/install.ps1'; "
+            "$psFile=Join-Path $dest 'install.ps1'; "
+            "Write-Host 'Descargando instalador oficial de Strata...'; "
+            "if (Get-Command curl.exe -ErrorAction SilentlyContinue) { & curl.exe -L --fail --retry 3 -o $psFile $psUrl; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } "
+            "else { Invoke-WebRequest -Uri $psUrl -OutFile $psFile -UseBasicParsing }; "
+            "powershell -NoProfile -ExecutionPolicy Bypass -File $psFile",
+        ],
+        "check_paths": STRATA_EXES,
     },
     "wizza": {
         "name": "Wizza Engine",
@@ -933,6 +1062,7 @@ def _engine_running_procs(eid: str) -> list[dict[str, Any]]:
     keys = {
         "basalt-ada": ["basalt.exe", "basalt-ada"],
         "basalt-ampere": ["basalt-ampere", "basalt_ampere"],
+        "strata": ["strata.exe", "strata-control", "strata"],
         "wizza": ["wizza desktop", "wizza-engine", "wizza_server", "wizza_launcher"],
         "qengine": ["qengine-serve", "qengine.exe", "qengine", "qwengine"],
         "unsloth": ["unsloth-studio", "unsloth"],
@@ -994,7 +1124,7 @@ async def engines_manage_status() -> dict[str, Any]:
             "running": len(procs) > 0,
             "procs": procs,
             "can_install": bool(spec["can_install"]),
-            "can_start": bool(found_path) and eid in ("basalt-ada", "basalt-ampere", "wizza", "qengine", "unsloth", "ollama", "acestep", "heartmula", "hermes"),
+            "can_start": bool(found_path) and eid in ("basalt-ada", "basalt-ampere", "strata", "wizza", "qengine", "unsloth", "ollama", "acestep", "heartmula", "hermes"),
             "autostart": eid in autostart_set,
             "arch_compat": _engine_arch_compat(eid, gpu_arch),
             "install_status": job["status"] if job else None,
@@ -1112,6 +1242,18 @@ async def engine_start(eid: str) -> dict[str, Any]:
                 creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
             )
             _managed_procs[eid] = proc
+        elif eid == "strata":
+            exe = next((p for p in STRATA_EXES if p.exists()), None)
+            if not exe and STRATA_DIR.exists():
+                exe = next((p for pat in ("strata.exe", "Strata.exe") for p in STRATA_DIR.rglob(pat) if p.is_file()), None)
+            if not exe:
+                raise HTTPException(status_code=404, detail=f"Strata no encontrado en {STRATA_DIR}. Pulsa Instalar en Motores.")
+            proc = subprocess.Popen(
+                [str(exe)],
+                cwd=str(exe.parent),
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
+            _managed_procs[eid] = proc
         elif eid == "wizza":
             wizza_py = WIZZA_DIR / "python" / "python.exe"
             wizza_srv = WIZZA_DIR / "server" / "wizza_server.py"
@@ -1120,16 +1262,21 @@ async def engine_start(eid: str) -> dict[str, Any]:
                 cfg = load_config()
                 model_arg = str(cfg.get("wizza_model") or "").strip()
                 cmd = [str(wizza_py), str(wizza_srv), "--host", "0.0.0.0", "--port", "8090"]
-                if model_arg and Path(model_arg).exists():
-                    cmd += ["--model", model_arg]
+                chosen_model: Path | None = None
+                if model_arg:
+                    cand = _resolve_gguf_entrypoint(Path(model_arg))
+                    if _is_loadable_gguf(cand):
+                        chosen_model = cand
+                if chosen_model is not None:
+                    cmd += ["--model", str(chosen_model)]
                 else:
-                    # Auto-pick a complete single-file .gguf from download_dir (preferring Muse-Glimmer, skipping mmproj/dflash/shards)
+                    # Auto-pick a complete main .gguf or shard 00001 from download_dir (preferring Qwen4 / Muse-Glimmer)
                     dl_dir = Path(cfg.get("download_dir") or (ENGINES_DIR / "models"))
                     ggufs = [
                         p for p in (dl_dir.rglob("*.gguf") if dl_dir.exists() else [])
-                        if not re.search(r"mmproj|dflash|imatrix|-\d{5}-of-\d{5}\.gguf$", p.name, re.I)
+                        if _is_loadable_gguf(p)
                     ]
-                    ggufs.sort(key=lambda p: (0 if "muse" in p.name.lower() else 1, -p.stat().st_size))
+                    ggufs.sort(key=lambda p: (0 if "qwen4" in p.name.lower() else (1 if "muse" in p.name.lower() else 2), -p.stat().st_size))
                     if ggufs:
                         cmd += ["--model", str(ggufs[0])]
                     else:
@@ -1443,9 +1590,36 @@ async def load_model_action(req: ModelLoadRequest) -> dict[str, Any]:
             return {"ok": False, "message": f"No se pudo cargar en Basalt-Ampere: {exc}"}
 
     if formula in ("wizza", "wizza-engine"):
-        if not _engine_running_procs("wizza"):
+        target: Path | None = None
+        if req.model_path and req.model_path.strip():
+            raw_p = Path(req.model_path.strip())
+            if raw_p.suffix.lower() != ".gguf":
+                raise HTTPException(status_code=400, detail="Wizza Engine solo admite archivos .gguf.")
+            target = _resolve_gguf_entrypoint(raw_p)
+            if not target.is_file():
+                raise HTTPException(status_code=404, detail=f"No se encuentra el archivo: {target}")
+            if _is_auxiliary_gguf(target):
+                raise HTTPException(status_code=400, detail=f"{target.name} es un archivo auxiliar (mmproj/dflash/mtp), no un modelo principal.")
+            missing = _gguf_missing_shards(target)
+            if missing:
+                raise HTTPException(status_code=400, detail=f"Faltan partes del modelo: {', '.join(missing)}")
+            cfg = load_config()
+            cfg["wizza_model"] = str(target)
+            save_config(cfg)
+
+        was_running = bool(_engine_running_procs("wizza"))
+        if was_running and target is not None:
+            await engine_stop("wizza")
+            for _ in range(25):
+                if not _engine_running_procs("wizza"):
+                    break
+                await asyncio.sleep(0.2)
             await engine_start("wizza")
-            return {"ok": True, "message": "Iniciando Wizza Engine (:8090) para cargar tu GGUF..."}
+            return {"ok": True, "message": f"Reiniciando Wizza Engine (:8090) con {target.name}..."}
+        if not was_running:
+            await engine_start("wizza")
+            label = target.name if target else "tu GGUF"
+            return {"ok": True, "message": f"Iniciando Wizza Engine (:8090) con {label}..."}
         return {"ok": True, "message": "Wizza Engine ya está activo en :8090; selecciona el modelo GGUF en su interfaz Studio."}
 
     if formula in ("unsloth", "gguf", "unsloth / gguf"):
@@ -1488,10 +1662,8 @@ async def unload_model_action(req: ModelLoadRequest) -> dict[str, Any]:
             raise HTTPException(status_code=502, detail=f"Basalt-Ampere no responde: {exc}")
 
     if formula in ("wizza", "wizza-engine"):
-        if not _engine_running_procs("wizza"):
-            await engine_start("wizza")
-            return {"ok": True, "message": "Iniciando Wizza Engine (:8090) para cargar tu GGUF..."}
-        return {"ok": True, "message": "Wizza Engine ya está activo en :8090; selecciona el modelo GGUF en su interfaz Studio."}
+        res = await engine_stop("wizza")
+        return {"ok": True, "stopped": res.get("stopped", 0), "message": "Wizza Engine detenido para liberar VRAM."}
 
     if formula in ("unsloth", "gguf", "unsloth / gguf"):
         if not _engine_running_procs("unsloth"):
@@ -1775,6 +1947,7 @@ async def list_frontends() -> dict[str, Any]:
         {"id": "hermes-dash", "name": "Hermes Dashboard (legacy)", "category": "Agente AI", "desc": "Dashboard web clásico de Hermes Agent.", "port": 9119, "path": "/", "api_path": None, "engine_id": "hermes"},
         {"id": "basalt-ada", "name": "Basalt-Ada / Strata", "category": "LLM / Visión", "desc": "Motor principal para modelos .basalt (API OpenAI).", "port": 8080, "path": "/", "api_path": "/v1", "engine_id": "basalt-ada"},
         {"id": "basalt-ampere", "name": "Basalt-Ampere", "category": "LLM / Visión (Ampere)", "desc": "Motor .basalt optimizado para NVIDIA Ampere (RTX 30xx / A100 / A6000).", "port": 8083, "path": "/", "api_path": "/v1", "engine_id": "basalt-ampere"},
+        {"id": "strata", "name": "Strata", "category": "LLM / MoE", "desc": "Motor multiplataforma Niko1221/Strata con offloading VRAM/RAM/SSD.", "port": 8085, "path": "/", "api_path": "/v1", "engine_id": "strata"},
         {"id": "wizza", "name": "Wizza Engine", "category": "LLM / Visión", "desc": "Motor GGUF CUDA con Auto Pack y AutoTune.", "port": 8090, "path": "/", "api_path": "/v1", "engine_id": "wizza"},
         {"id": "qengine", "name": "QEngine (Blackwell)", "category": "LLM / MoE", "desc": "Motor MIT para RTX 30/40/50 y Blackwell (API OpenAI + Anthropic).", "port": 8004, "path": "/", "api_path": "/v1", "engine_id": "qengine"},
         {"id": "llama-server", "name": "llama-server (llama.cpp)", "category": "LLM", "desc": "Interfaz web y API OpenAI de llama.cpp.", "port": 8081, "path": "/", "api_path": "/v1", "engine_id": None},
@@ -1797,7 +1970,7 @@ async def list_frontends() -> dict[str, Any]:
             online = True if item["id"] == "hub" else _tcp_open(port)
             eid = item["engine_id"]
             installed = bool(_find_engine_path(eid)) if eid and eid in ENGINE_SPECS else None
-            can_start = bool(installed) and eid in ("basalt-ada", "basalt-ampere", "wizza", "qengine", "unsloth", "ollama", "acestep", "heartmula", "hermes")
+            can_start = bool(installed) and eid in ("basalt-ada", "basalt-ampere", "strata", "wizza", "qengine", "unsloth", "ollama", "acestep", "heartmula", "hermes")
             arch_compat = _engine_arch_compat(eid, gpu_arch) if eid and eid in ENGINE_SPECS else None
             out.append({
                 **item,
@@ -1964,6 +2137,75 @@ async def gpu_history(rng: str = Query("1h", alias="range")) -> dict[str, Any]:
             # Clamp large gaps (e.g. PC asleep/off) so phantom energy isn't added
             kwh += ((w0 + w1) * 0.5) * min(dt, 300.0) / 3.6e6
     return {"range": rng, "points": points, "token_events": events, "energy_kwh": round(kwh, 4)}
+
+
+@app.get("/api/bench/efficiency")
+async def bench_efficiency() -> dict[str, Any]:
+    """Aggregate persistent token_events for engine/model efficiency comparison."""
+    def _query() -> dict[str, Any]:
+        with sqlite3.connect(TELEMETRY_PATH) as conn:
+            lb_rows = conn.execute(
+                """
+                SELECT
+                    COALESCE(engine, 'unknown') AS engine,
+                    COALESCE(model, 'unknown') AS model,
+                    COUNT(*) AS runs,
+                    AVG(tok_s) AS avg_tok_s,
+                    MAX(tok_s) AS max_tok_s,
+                    SUM(COALESCE(completion_tokens, 0)) AS total_tokens,
+                    SUM(COALESCE(energy_wh, 0)) AS total_energy_wh,
+                    AVG(COALESCE(duration_s, 0)) AS avg_duration_s,
+                    MAX(ts) AS last_ts
+                FROM token_events
+                GROUP BY engine, model
+                ORDER BY COALESCE(AVG(tok_s), 0) DESC
+                """
+            ).fetchall()
+            recent_rows = conn.execute(
+                """
+                SELECT ts, engine, model, prompt_tokens, completion_tokens, duration_s, tok_s, energy_wh
+                FROM token_events
+                ORDER BY ts DESC
+                LIMIT 20
+                """
+            ).fetchall()
+        leaderboard = []
+        for r in lb_rows:
+            tot_tok = int(r[5] or 0)
+            tot_wh = float(r[6] or 0.0)
+            avg_tpw = round(tot_tok / (tot_wh * 3600.0), 3) if tot_wh > 0 and tot_tok > 0 else None
+            leaderboard.append({
+                "engine": r[0],
+                "model": r[1],
+                "runs": int(r[2] or 0),
+                "avg_tok_s": round(float(r[3] or 0.0), 1),
+                "max_tok_s": round(float(r[4] or 0.0), 1),
+                "avg_tok_per_w": avg_tpw,
+                "total_tokens": tot_tok,
+                "total_energy_wh": round(tot_wh, 5),
+                "avg_duration_s": round(float(r[7] or 0.0), 2),
+                "last_ts": float(r[8] or 0.0),
+            })
+        leaderboard.sort(key=lambda x: ((x["avg_tok_per_w"] or 0.0), x["avg_tok_s"]), reverse=True)
+        recent = []
+        for r in recent_rows:
+            c_tok = int(r[4] or 0)
+            e_wh = float(r[7]) if r[7] is not None else None
+            tpw = round(c_tok / (e_wh * 3600.0), 3) if e_wh and e_wh > 0 and c_tok > 0 else None
+            recent.append({
+                "ts": float(r[0] or 0.0),
+                "engine": r[1] or "unknown",
+                "model": r[2] or "unknown",
+                "prompt_tokens": int(r[3] or 0),
+                "completion_tokens": c_tok,
+                "duration_s": round(float(r[5] or 0.0), 2),
+                "tok_s": round(float(r[6] or 0.0), 1),
+                "energy_wh": round(e_wh, 5) if e_wh is not None else None,
+                "tok_per_w": tpw,
+            })
+        return {"leaderboard": leaderboard, "recent": recent}
+
+    return await asyncio.to_thread(_query)
 
 
 @app.get("/api/gpu/logs")
