@@ -2526,6 +2526,13 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       } else if ((st === 'paused' || st === 'error') && !item.stale_choice_required) {
         btns.push(`<button class="sm mint-btn" onclick="dlAction('${item.id}','resume')">▶ Reanudar</button>`);
       }
+      if (!item.stale_warning && (st === 'paused' || st === 'error' || st === 'queued') && item.repo && item.url) {
+        if (isPf) {
+          btns.push(`<button class="sm" type="button" title="Cambiar a descarga directa HTTP desde HuggingFace (última revisión)" onclick="dlChooseSource('${item.id}','http')">↓ HF</button>`);
+        } else {
+          btns.push(`<button class="sm" type="button" title="Cambiar a descarga vía Pirate Face (BitTorrent)" onclick="dlChooseSource('${item.id}','torrent')">⚡ PF</button>`);
+        }
+      }
       btns.push(`<button class="sm danger" onclick="dlAction('${item.id}','delete')">✕</button>`);
       const sw = item.stale_warning;
       const staleBox = sw
