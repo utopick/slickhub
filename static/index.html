@@ -1735,9 +1735,9 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
     });
 
     /* ===== Telemetría ===== */
-    async function pollTelemetry() {
+    async function pollTelemetry(prefetched) {
       try {
-        const d = await (await fetch('/api/telemetry')).json();
+        const d = prefetched || await (await fetch('/api/telemetry')).json();
 
         // Mini-telemetría del header
         const gpuName = d.gpus?.length ? d.gpus[0].name.replace('NVIDIA GeForce ', '') : 'Sin GPU';
@@ -2610,9 +2610,9 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       `;
     }
 
-    async function pollDownloads() {
+    async function pollDownloads(prefetched) {
       try {
-        const d = await (await fetch('/api/downloads')).json();
+        const d = prefetched || await (await fetch('/api/downloads')).json();
         window._downloadsCache = d.downloads || [];
         window._dlDir = d.download_dir || window._dlDir;
         setText('dlDirLabel', `Destino: ${d.download_dir}`);
@@ -3444,10 +3444,41 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
     }
 
     /* ===== Carga inicial + polling sin solapamientos ===== */
-    function safePoll(fn, ms, tabs) {
+    let _wsLive = null;
+    let _wsConnected = false;
+    function connectLiveWs() {
+      if (_wsLive && (_wsLive.readyState === WebSocket.OPEN || _wsLive.readyState === WebSocket.CONNECTING)) return;
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      try {
+        const ws = new WebSocket(`${proto}//${location.host}/ws`);
+        _wsLive = ws;
+        ws.onopen = () => { _wsConnected = true; };
+        ws.onmessage = ev => {
+          if (document.hidden) return;
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === 'snapshot') {
+              if (msg.telemetry) pollTelemetry(msg.telemetry);
+              if (msg.downloads) pollDownloads(msg.downloads);
+            }
+          } catch (e) {}
+        };
+        ws.onclose = () => {
+          _wsConnected = false;
+          _wsLive = null;
+          setTimeout(connectLiveWs, 2500);
+        };
+        ws.onerror = () => { try { ws.close(); } catch (e) {} };
+      } catch (e) {
+        _wsConnected = false;
+      }
+    }
+
+    function safePoll(fn, ms, tabs, skipIfWs) {
       let running = false;
       const shouldRun = () => {
         if (document.hidden) return false;
+        if (skipIfWs && _wsConnected) return false;
         if (Array.isArray(tabs) && tabs.length && !tabs.includes(activeTab)) return false;
         return true;
       };
@@ -4162,17 +4193,16 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       if (bp) bp.addEventListener('input', () => { _basaltFormDirty = true; });
       const bs = $('btnSaveBasalt');
       if (bs) bs.addEventListener('click', () => { _basaltFormDirty = false; });
+      connectLiveWs();
       await Promise.allSettled([
-        pollTelemetry(),
-        pollDownloads(),
         loadConfig(),
         loadCatalog(),
         refreshModels(),
         renderAgentSnippets(),
       ]);
-      // Only poll what belongs to the visible tab (and never when document.hidden)
-      safePoll(pollTelemetry, 5000);
-      safePoll(pollDownloads, 2500, ['models', 'panel']);
+      // telemetry & downloads stream over /ws; HTTP polling only acts as fallback if WS drops
+      safePoll(pollTelemetry, 5000, null, true);
+      safePoll(pollDownloads, 2500, ['models', 'panel'], true);
       safePoll(pollBasaltLive, 5000, ['panel', 'engines']);
       safePoll(refreshModels, 20000, ['panel', 'models', 'bench']);
       safePoll(pollEngineMgr, 8000, ['engines', 'panel']);

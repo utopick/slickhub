@@ -19,7 +19,7 @@ import psutil
 import anti_loop
 import swarm
 from core.domain import hardware as hw_domain
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -2140,6 +2140,58 @@ async def swarm_info(req: Request) -> dict[str, Any]:
     except Exception:
         pass
     return {"id": me["id"], "name": me["name"], "os": me["os"], "online": True, "models": models, "gpu": gpu}
+
+
+# ==================== Live WebSocket Stream (/ws) ====================
+_ws_clients: set[WebSocket] = set()
+
+
+async def _build_ws_snapshot() -> dict[str, Any]:
+    tel, dls = await asyncio.gather(telemetry(), list_downloads(), return_exceptions=True)
+    return {
+        "type": "snapshot",
+        "telemetry": None if isinstance(tel, Exception) else tel,
+        "downloads": None if isinstance(dls, Exception) else dls,
+    }
+
+
+async def _ws_broadcast_loop() -> None:
+    while True:
+        await asyncio.sleep(2.5)
+        if not _ws_clients:
+            continue
+        try:
+            payload = await _build_ws_snapshot()
+        except Exception:
+            continue
+        dead: list[WebSocket] = []
+        for ws in list(_ws_clients):
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            _ws_clients.discard(ws)
+
+
+@app.on_event("startup")
+async def _startup_ws_broadcaster() -> None:
+    asyncio.create_task(_ws_broadcast_loop())
+
+
+@app.websocket("/ws")
+async def live_ws(ws: WebSocket) -> None:
+    await ws.accept()
+    _ws_clients.add(ws)
+    try:
+        await ws.send_json(await _build_ws_snapshot())
+        while True:
+            # Wait for client keepalive/messages until disconnect
+            await ws.receive_text()
+    except (WebSocketDisconnect, Exception):
+        pass
+    finally:
+        _ws_clients.discard(ws)
 
 
 @app.on_event("startup")
