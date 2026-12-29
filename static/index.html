@@ -830,12 +830,12 @@
           <div class="bar-row" style="margin-top:8px"><span style="color:#8ec5ff">System RAM</span><span class="mono" id="ramTxt">-- / -- GB</span></div>
           <div class="bar-track"><i class="seg-used" id="ramFill" style="width:0%"></i></div>
           <svg class="spark" id="sparkRam" viewBox="0 0 200 22" preserveAspectRatio="none" style="height:22px"></svg>
-          <div class="chip-row">
+          <div class="chip-row" id="dashBasaltChips">
             <span class="chip" id="chipPle" title="Tabla PLE n-gram de Basalt-Ada">PLE: --</span>
             <span class="chip" id="chipVision" title="Torre de visión de Basalt-Ada">Visión: --</span>
             <span class="chip" id="chipLazy" title="Lazy load (0 VRAM en reposo)">Lazy: --</span>
           </div>
-          <div style="margin-top:10px;padding-top:9px;border-top:1px solid var(--border)">
+          <div id="dashPowerLimitBox" style="margin-top:10px;padding-top:9px;border-top:1px solid var(--border)">
             <div class="bar-row" style="align-items:center">
               <span style="color:#c7d2e6;font-family:var(--sans);font-size:11px;font-weight:600">⚡ Power Limit GPU</span>
               <span class="mono" id="gpuPlTxt">-- / -- W</span>
@@ -909,7 +909,7 @@
       <div class="col col-right">
         <div class="card" style="flex:0 0 65%;display:flex;flex-direction:column;min-height:0">
           <div class="card-title">
-            <span>Terminal · Basalt-Ada (:8080)</span>
+            <span id="dashTermTitle">Terminal · Basalt-Ada (:8080)</span>
             <span class="t-right row" style="gap:7px">
               <span id="basaltStateBadge" class="badge off">OFFLINE</span>
               <a id="basaltWebLink" href="#" target="_blank" style="color:var(--mint);font-size:10.5px;font-family:var(--mono);text-decoration:none">Abrir UI :8080 ↗</a>
@@ -2411,10 +2411,23 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
     }
 
     function renderHero(d) {
+      const isMac = isAppleSilicon();
+      const plBox = $('dashPowerLimitBox'), bChips = $('dashBasaltChips');
+      if (plBox) plBox.style.display = isMac ? 'none' : '';
+      if (bChips) bChips.style.display = isMac ? 'none' : '';
+
       const live = window._basaltLive;
       const loaded = d.loaded || [];
-      const loadedBasalt = loaded.find(l => String(l.formula).includes('basalt')) || loaded[0] || null;
-      window._heroLoadedEntry = loadedBasalt;
+      const managed = window._enginesManageCache || [];
+      const runningEng = managed.find(e => e.running);
+      const bestCompat = managed.find(e => e.installed && e.arch_compat && e.arch_compat.status === 'ok')
+        || managed.find(e => e.arch_compat && e.arch_compat.recommended)
+        || managed.find(e => e.id === 'basalt-ada')
+        || managed[0]
+        || null;
+      const activeEng = runningEng || bestCompat;
+      const loadedHit = loaded.find(l => String(l.formula).includes('basalt')) || loaded[0] || null;
+      window._heroLoadedEntry = loadedHit;
       const badge = $('heroBadge');
       const nameEl = $('heroModelName');
       const metaEl = $('heroMeta');
@@ -2425,26 +2438,67 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       if (live?.online && live.loaded) {
         badge.innerHTML = '<span class="badge ok">ONLINE · CARGADO</span>';
         const liveModel = (live.models || []).find(m => m.status === 'loaded');
-        window._heroModelId = liveModel?.id || loadedBasalt?.id || window._basaltCfg?.alias || 'modelo';
+        window._heroModelId = liveModel?.id || loadedHit?.id || window._basaltCfg?.alias || 'modelo';
         nameEl.textContent = window._heroModelId;
         metaEl.innerHTML = [
           ctx ? `<span class="badge formula">${esc(ctx)}</span>` : '',
-          loadedBasalt?.latency_ms != null ? `<span class="badge ok">${loadedBasalt.latency_ms} ms</span>` : '',
+          loadedHit?.latency_ms != null ? `<span class="badge ok">${loadedHit.latency_ms} ms</span>` : '',
           live.load_percent != null ? `<span class="badge standby">carga ${live.load_percent}%</span>` : '',
         ].join('');
         if (btnUnload) btnUnload.disabled = false;
+      } else if (runningEng) {
+        badge.innerHTML = `<span class="badge ok">ONLINE${runningEng.port ? ' (:' + runningEng.port + ')' : ''}</span>`;
+        window._heroModelId = loadedHit?.id || runningEng.id;
+        nameEl.textContent = loadedHit ? loadedHit.id : `${runningEng.name} activo`;
+        metaEl.innerHTML = [
+          `<span class="badge formula">${esc(runningEng.name)}</span>`,
+          loadedHit?.latency_ms != null ? `<span class="badge ok">${loadedHit.latency_ms} ms</span>` : '',
+        ].join('');
+        if (btnUnload) btnUnload.disabled = !loadedHit;
       } else if (live?.online) {
         badge.innerHTML = '<span class="badge standby">EN REPOSO · LAZY</span>';
         window._heroModelId = window._basaltCfg?.alias || 'qwen4';
         nameEl.textContent = `${window._heroModelId} (0 GB VRAM en reposo)`;
         metaEl.innerHTML = ctx ? `<span class="badge formula">${esc(ctx)}</span>` : '';
         if (btnUnload) btnUnload.disabled = true;
+      } else if (activeEng) {
+        badge.innerHTML = `<span class="badge off">OFFLINE${activeEng.port ? ' (:' + activeEng.port + ')' : ''}</span>`;
+        window._heroModelId = loadedHit?.id || '';
+        nameEl.textContent = loadedHit ? loadedHit.id : `${activeEng.name} apagado`;
+        metaEl.innerHTML = `<span class="badge formula">${esc(activeEng.category || '')}</span>`;
+        if (btnUnload) btnUnload.disabled = !loadedHit;
       } else {
-        badge.innerHTML = '<span class="badge off">OFFLINE (:8080)</span>';
-        window._heroModelId = loadedBasalt?.id || '';
-        nameEl.textContent = loadedBasalt ? loadedBasalt.id : 'Basalt-Ada apagado';
-        metaEl.innerHTML = loadedBasalt && loadedBasalt.latency_ms != null ? `<span class="badge standby">${loadedBasalt.latency_ms} ms</span>` : '';
-        if (btnUnload) btnUnload.disabled = !loadedBasalt;
+        badge.innerHTML = '<span class="badge off">OFFLINE</span>';
+        window._heroModelId = '';
+        nameEl.textContent = 'Sin motor activo';
+        metaEl.innerHTML = '';
+        if (btnUnload) btnUnload.disabled = true;
+      }
+
+      const termTitle = $('dashTermTitle');
+      const termConsole = $('basaltConsole');
+      const termLink = $('basaltWebLink');
+      const termBadge = $('basaltStateBadge');
+      if (activeEng && activeEng.id !== 'basalt-ada') {
+        if (termTitle) termTitle.textContent = `Terminal · ${activeEng.name}${activeEng.port ? ' (:' + activeEng.port + ')' : ''}`;
+        if (termLink && activeEng.port) {
+          termLink.textContent = `Abrir UI :${activeEng.port} ↗`;
+          termLink.href = `http://${location.hostname}:${activeEng.port}`;
+        }
+        if (termBadge) {
+          termBadge.className = activeEng.running ? 'badge ok' : 'badge off';
+          termBadge.textContent = activeEng.running ? 'ONLINE' : 'OFFLINE';
+        }
+        if (termConsole && (!window._lastTermPollEng || window._lastTermPollEng !== activeEng.id)) {
+          window._lastTermPollEng = activeEng.id;
+          fetch(`/api/engines/${activeEng.id}/logs`).then(r => r.ok ? r.json() : null).then(lg => {
+            if (!termConsole || !lg) return;
+            const lines = lg.lines || [];
+            termConsole.textContent = lines.length ? lines.join('\n') : `${activeEng.name} está ${activeEng.running ? 'activo' : 'apagado'}. Sin líneas de log aún.`;
+          }).catch(() => {});
+        }
+      } else if (termTitle) {
+        termTitle.textContent = 'Terminal · Basalt-Ada (:8080)';
       }
     }
 
@@ -2487,11 +2541,27 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
     function renderRack() {
       const box = $('rackList');
       if (!box) return;
-      const managed = window._enginesManageCache || [];
-      if (!managed.length) {
+      const rawManaged = window._enginesManageCache || [];
+      if (!rawManaged.length) {
         box.innerHTML = '<div class="empty">Cargando gestor de motores...</div>';
         return;
       }
+      const rackGroup = e => {
+        const st = (e.arch_compat && e.arch_compat.status) || 'warn';
+        if (st === 'ok') return 0;
+        if (st === 'off') return 3;
+        return (e.installed || e.running) ? 1 : 2;
+      };
+      const managed = [...rawManaged].sort((a, b) => {
+        const ga = rackGroup(a), gb = rackGroup(b);
+        if (ga !== gb) return ga - gb;
+        const ra = (a.arch_compat && a.arch_compat.recommended) ? 0 : 1;
+        const rb = (b.arch_compat && b.arch_compat.recommended) ? 0 : 1;
+        if (ra !== rb) return ra - rb;
+        if (!!a.running !== !!b.running) return a.running ? -1 : 1;
+        if (!!a.installed !== !!b.installed) return a.installed ? -1 : 1;
+        return String(a.name || '').localeCompare(String(b.name || ''));
+      });
       setText('rackCount', `${managed.filter(e => e.running).length}/${managed.length} corriendo`);
       box.innerHTML = managed.map(e => {
         const ep = cachedEndpoints.find(x => String(x.formula).includes(e.id) || e.id.includes(String(x.formula)));
@@ -3654,7 +3724,13 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       try {
         const res = await fetch(`/api/engines/${id}/${action}`, { method: 'POST' });
         const data = await res.json();
-        if (!res.ok) { showErrorToast(data.detail || ('Error ' + res.status)); return; }
+        if (!res.ok) {
+          const msg = data.detail || ('Error ' + res.status);
+          showErrorToast(msg);
+          setText('engineMgrMsg', `${id}: ${msg}`);
+          window._lastTermPollEng = '';
+          return;
+        }
         if (action === 'install') setText('engineMgrMsg', `${id}: instalación en cola...`);
         else if (action === 'start') setText('engineMgrMsg', data.already_running ? `${id} ya estaba corriendo` : `${id} iniciado`);
         else if (action === 'restart') setText('engineMgrMsg', `${id} reiniciado`);

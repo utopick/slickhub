@@ -374,7 +374,26 @@ def get_gpu_info() -> list[dict[str, Any]]:
             stderr=subprocess.DEVNULL,
         )
     except Exception:
-        return []
+        s = _os.sample_gpu()
+        if not s:
+            return []
+        used = float(s.get("vram_used_mb") or 0.0)
+        total = float(s.get("vram_total_mb") or 0.0)
+        return [
+            {
+                "index": 0,
+                "name": s.get("name") or "Apple Silicon",
+                "driver": "Metal/MLX",
+                "util_gpu": float(s.get("util_gpu") or 0.0),
+                "util_mem": float(s.get("util_mem") or 0.0),
+                "mem_used_mib": used,
+                "mem_total_mib": total,
+                "mem_pct": round((used / total) * 100, 1) if total else 0.0,
+                "temp_c": s.get("temp_c"),
+                "power_w": s.get("draw_w"),
+                "power_limit_w": s.get("limit_w"),
+            }
+        ]
 
     gpus: list[dict[str, Any]] = []
     for line in out.strip().splitlines():
@@ -408,6 +427,14 @@ def get_gpu_info() -> list[dict[str, Any]]:
     return gpus
 
 
+def _is_hidden_mountpoint(mp: str) -> bool:
+    if sys.platform == "darwin" and mp.startswith("/System/Volumes/"):
+        return True
+    if mp.startswith(("/snap/", "/boot/efi", "/run/", "/dev/")):
+        return True
+    return False
+
+
 def get_disk_metrics() -> dict[str, Any]:
     global _prev_disk_io, _prev_disk_ts
     now = time.monotonic()
@@ -416,9 +443,13 @@ def get_disk_metrics() -> dict[str, Any]:
     # Disk space per mounted partition
     partitions = []
     for p in psutil.disk_partitions(all=False):
+        if _is_hidden_mountpoint(p.mountpoint):
+            continue
         try:
             u = psutil.disk_usage(p.mountpoint)
         except Exception:
+            continue
+        if u.total < 1 * (1024 ** 3):
             continue
         partitions.append(
             {
@@ -1018,13 +1049,13 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
         "desc": "Servidor MLX de alto rendimiento con caché KV paginada en SSD NVMe, continuous batching, MTP y API OpenAI/Anthropic en :8000.",
         "port": 8000,
         "can_install": sys.platform == "darwin",
-        "install_cmd": ["brew", "install", "jundot/omlx/omlx"],
+        "install_cmd": ["sh", "-c", "brew tap jundot/omlx https://github.com/jundot/omlx && brew trust --formula jundot/omlx/omlx && brew install omlx"],
         "check_paths": [Path("/Applications/oMLX.app")],
     },
     "splash": {
         "name": "Splash (Metal)",
-        "category": "LLM (Apple Silicon · Metal)",
-        "desc": "Motor nativo Metal/Apple Silicon de Inco AI orientado a máximo throughput (tok/s) y API OpenAI/Anthropic en :8005.",
+        "category": "LLM (Apple Silicon · Metal · macOS 26.4+)",
+        "desc": "Motor nativo Metal/Apple Silicon de Inco AI orientado a máximo throughput (tok/s) y API OpenAI/Anthropic en :8005. Requiere macOS Tahoe 26.4+.",
         "port": 8005,
         "can_install": sys.platform == "darwin",
         "install_cmd": ["brew", "install", "incoai/tap/splash"],
@@ -1192,6 +1223,8 @@ async def get_engine_logs(eid: str) -> dict[str, Any]:
     candidates: list[Path] = []
     if eid == "wizza":
         candidates.append(WIZZA_DIR / "wizza_hub.log")
+    elif eid in ("omlx", "splash", "mtplx", "mlx-lm", "mlx-vlm"):
+        candidates.append(DB_DIR / f"{eid}.log")
     elif eid == "basalt-ampere" and BASALT_AMPERE_ROOT.exists():
         candidates.extend(sorted(BASALT_AMPERE_ROOT.glob("*.log"), key=lambda p: p.stat().st_mtime, reverse=True)[:1])
     elif eid == "strata" and STRATA_DIR.exists():
@@ -1639,7 +1672,7 @@ async def engine_start(eid: str) -> dict[str, Any]:
         elif eid == "omlx":
             exe = _find_engine_path("omlx")
             if not exe:
-                raise HTTPException(status_code=404, detail="oMLX no está instalado (brew install jundot/omlx/omlx).")
+                raise HTTPException(status_code=404, detail="oMLX no está instalado (brew tap jundot/omlx https://github.com/jundot/omlx && brew install omlx).")
             env = dict(os.environ)
             env["OMLX_PORT"] = "8000"
             log_f = open(DB_DIR / "omlx.log", "w", encoding="utf-8", errors="replace")
@@ -1664,9 +1697,19 @@ async def engine_start(eid: str) -> dict[str, Any]:
             exe = _find_engine_path("mtplx")
             if not exe:
                 raise HTTPException(status_code=404, detail="MTPLX no está instalado (uv pip install -U mtplx).")
-            log_f = open(DB_DIR / "mtplx.log", "w", encoding="utf-8", errors="replace")
-            proc = subprocess.Popen([exe, "quickstart", "--port", "8006"], stdout=log_f, stderr=subprocess.STDOUT, start_new_session=True)
+            cfg = load_config()
+            model_arg = str(cfg.get("mtplx_model") or "").strip()
+            cmd = [exe, "start", "--model", model_arg, "--port", "8006"] if model_arg else [exe, "quickstart", "--port", "8006"]
+            log_path = DB_DIR / "mtplx.log"
+            log_f = open(log_path, "w", encoding="utf-8", errors="replace")
+            proc = subprocess.Popen(cmd, stdout=log_f, stderr=subprocess.STDOUT, start_new_session=True)
             _managed_procs[eid] = proc
+            await asyncio.sleep(0.8)
+            rc = proc.poll()
+            if rc is not None and rc != 0:
+                log_f.close()
+                tail = " | ".join(l.strip() for l in log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-5:] if l.strip())
+                raise HTTPException(status_code=500, detail=f"MTPLX salió al arrancar (exit {rc}): {tail or 'revisa db/mtplx.log'}")
         elif eid in ("mlx-lm", "mlx-vlm"):
             mod = "mlx_lm.server" if eid == "mlx-lm" else "mlx_vlm.server"
             port = "8082" if eid == "mlx-lm" else "8084"
@@ -4329,7 +4372,7 @@ CURATED_CATALOG: list[dict[str, Any]] = [
         "filename": "",
         "size_human": "~3.5 GiB",
         "size_bytes": 0,
-        "formula": "mlx-lm",
+        "formula": "mlx-lm / omlx",
         "fit": "Mac ≥ 16 GB (M4 Air / Mini base)",
         "ctx": "32K–128K",
         "desc": "Ligero, muy rápido y cero swap en Macs de 16 GB con navegador + IDE abiertos. Ideal para Air sin ventilador.",
@@ -4343,7 +4386,7 @@ CURATED_CATALOG: list[dict[str, Any]] = [
         "filename": "",
         "size_human": "~2.2 GiB",
         "size_bytes": 0,
-        "formula": "mlx-lm",
+        "formula": "mlx-lm / omlx",
         "fit": "Mac ≥ 8–16 GB (M4 Air / Mini base)",
         "ctx": "32K–128K",
         "desc": "Ultrarrápido para tareas ágiles y resúmenes con mínimo consumo de memoria unificada.",
@@ -4357,7 +4400,7 @@ CURATED_CATALOG: list[dict[str, Any]] = [
         "filename": "",
         "size_human": "~3.0 GiB",
         "size_bytes": 0,
-        "formula": "mlx-lm",
+        "formula": "mlx-lm / omlx / mtplx",
         "fit": "Mac ≥ 16 GB (M4 Air / Mini base)",
         "ctx": "32K–128K",
         "desc": "Cuantización mixta OptiQ para Apple Silicon: excelente velocidad y calidad sin presión de RAM.",
@@ -4371,7 +4414,7 @@ CURATED_CATALOG: list[dict[str, Any]] = [
         "filename": "",
         "size_human": "~6.0 GiB",
         "size_bytes": 0,
-        "formula": "mlx-lm",
+        "formula": "mlx-lm / omlx / mtplx",
         "fit": "Mac ≥ 16 GB (M4 Air / Mini base)",
         "ctx": "32K–128K",
         "desc": "Favorito para M4 Air / Mini 16 GB: gran equilibrio entre razonamiento, código y margen de memoria.",
@@ -4385,7 +4428,7 @@ CURATED_CATALOG: list[dict[str, Any]] = [
         "filename": "",
         "size_human": "~7.8 GiB",
         "size_bytes": 0,
-        "formula": "mlx-lm",
+        "formula": "mlx-lm / omlx",
         "fit": "Mac ≥ 16–24 GB (Air/Mini con ctx moderado)",
         "ctx": "32K–64K",
         "desc": "Muy capaz para redacción y chat general; en 16 GB conviene cerrar apps pesadas y moderar el contexto.",
@@ -4399,7 +4442,7 @@ CURATED_CATALOG: list[dict[str, Any]] = [
         "filename": "",
         "size_human": "~8.8 GiB",
         "size_bytes": 0,
-        "formula": "mlx-lm",
+        "formula": "mlx-lm / omlx",
         "fit": "Mac ≥ 16–24 GB (justo en 16 GB)",
         "ctx": "32K",
         "desc": "Gran calidad de instrucciones y razonamiento en 14B. En 16 GB va justo; óptimo en 24 GB+.",
@@ -4414,7 +4457,7 @@ CURATED_CATALOG: list[dict[str, Any]] = [
         "filename": "",
         "size_human": "~15.5 GiB",
         "size_bytes": 0,
-        "formula": "mlx-lm",
+        "formula": "mlx-lm / omlx",
         "fit": "Mac ≥ 24–32 GB (M4 Pro / Mini 24GB+)",
         "ctx": "32K–128K",
         "desc": "MoE rápido (4B activos) para Macs de 24–32 GB. Excede la memoria útil de un Air/Mini de 16 GB.",
@@ -4422,30 +4465,30 @@ CURATED_CATALOG: list[dict[str, Any]] = [
     {
         "id": "mlx-qwen4-35b-a3b-3bit",
         "title": "Qwen4-35B-A3B · MLX 3-bit",
-        "badge": "MLX",
+        "badge": "oMLX · 32GB",
         "badge_type": "ok",
         "repo": "mlx-community/Qwen4-35B-A3B-3bit",
         "filename": "",
         "size_human": "~25 GiB",
         "size_bytes": 0,
-        "formula": "mlx-lm",
-        "fit": "Apple Silicon ≥ 32 GB",
+        "formula": "omlx / splash / mtplx",
+        "fit": "Mac ≥ 32 GB (M4 Pro / Studio)",
         "ctx": "32K–128K",
-        "desc": "Qwen4 MoE 35B (3B activos) en formato MLX 3-bit para Macs con memoria unificada ajustada (32 GB+).",
+        "desc": "Qwen4 MoE 35B (3B activos) en 3-bit para Macs de 32 GB con caché KV en SSD (oMLX) o Splash (macOS 26.4+).",
     },
     {
         "id": "mlx-qwen4-35b-a3b-4bit",
         "title": "Qwen4-35B-A3B · MLX 4-bit",
-        "badge": "MLX",
+        "badge": "oMLX · 48GB",
         "badge_type": "ok",
         "repo": "mlx-community/Qwen4-35B-A3B-4bit",
         "filename": "",
         "size_human": "~32 GiB",
         "size_bytes": 0,
-        "formula": "mlx-lm",
-        "fit": "Apple Silicon ≥ 48 GB",
+        "formula": "omlx / splash / mtplx",
+        "fit": "Mac ≥ 48 GB (M4 Pro/Max / Studio)",
         "ctx": "32K–128K",
-        "desc": "Qwen4 MoE 35B (3B activos) en formato MLX 4-bit. Punto dulce para Macs Pro/Max/Studio con 48 GB+.",
+        "desc": "Qwen4 MoE 35B (3B activos) en 4-bit. Punto dulce para Macs Pro/Max/Studio con 48 GB+.",
     },
     {
         "id": "mlx-qwen3-30b-a3b",
@@ -6754,8 +6797,12 @@ async def storage_info() -> dict[str, Any]:
     def _collect() -> dict[str, Any]:
         drives = []
         for p in psutil.disk_partitions(all=False):
+            if _is_hidden_mountpoint(p.mountpoint):
+                continue
             try:
                 u = psutil.disk_usage(p.mountpoint)
+                if u.total < 1 * (1024 ** 3):
+                    continue
                 drives.append({
                     "root": p.mountpoint,
                     "fstype": p.fstype,

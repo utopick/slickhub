@@ -49,9 +49,24 @@ def engine_arch_compat(eid: str, gpu_arch: dict[str, str]) -> dict[str, Any]:
     lbl = gpu_arch["label"]
     if eid in ("mlx-lm", "mlx-vlm", "omlx", "splash", "mtplx"):
         if arch == "mlx":
+            if eid == "splash":
+                import platform
+                mac_v = platform.mac_ver()[0]
+                try:
+                    parts = [int(x) for x in mac_v.split(".")[:2]]
+                    ver_ok = len(parts) >= 2 and (parts[0] > 26 or (parts[0] == 26 and parts[1] >= 4))
+                except Exception:
+                    ver_ok = False
+                if not ver_ok:
+                    return {
+                        "status": "warn",
+                        "recommended": False,
+                        "label": "Requiere macOS 26.4+",
+                        "tooltip": f"Splash (Inco AI) requiere macOS Tahoe 26.4 o superior (detectado: {mac_v or 'desconocido'}). En Sequoia usa oMLX, MTPLX o MLX LM.",
+                    }
             desc = {
                 "omlx": "oMLX añade caché KV en dos niveles (RAM + SSD NVMe), continuous batching y soporte MTP nativo en Apple Silicon.",
-                "splash": "Splash (Inco AI) está optimizado para máximo throughput Metal/Apple Silicon en M3/M4/M5.",
+                "splash": "Splash (Inco AI) está optimizado para máximo throughput Metal/Apple Silicon en M3/M4/M5 (macOS 26.4+).",
                 "mtplx": "MTPLX ejecuta Multi-Token Prediction (MTP) nativo sobre MLX en Apple Silicon.",
             }.get(eid, "MLX está diseñado nativamente para Apple Silicon (Metal / memoria unificada).")
             return {"status": "ok", "recommended": True, "label": f"Óptimo · {lbl}", "tooltip": desc}
@@ -132,7 +147,7 @@ def evaluate_model_fit(entry: dict[str, Any], hw: dict[str, Any]) -> dict[str, A
     elif disk_tier == "hdd":
         disk_note = f"⚠ HDD ({disk_mbs:.0f} MB/s) · carga lenta"
 
-    if formula in ("mlx-lm", "mlx-vlm") and arch != "mlx":
+    if any(k in formula for k in ("mlx-lm", "mlx-vlm", "omlx", "mtplx", "splash")) and arch != "mlx":
         return {
             "tier": "incompatible",
             "recommended": False,
