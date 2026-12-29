@@ -1,0 +1,5482 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+import httpx
+import psutil
+import anti_loop
+import swarm
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+BASE_DIR = Path(__file__).resolve().parent
+CONFIG_PATH = BASE_DIR / "config.json"
+DOWNLOADS_PATH = BASE_DIR / "downloads.json"
+STATIC_DIR = BASE_DIR / "static"
+
+app = FastAPI(title="click-click-chat", version="0.2.0")
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+# State for delta-based IOPS and throughput metrics
+_prev_disk_io: dict[str, Any] = {}
+_prev_disk_ts: float = 0.0
+_prev_net_io: Any = None
+_prev_net_ts: float = 0.0
+
+# In-memory active download tasks & pause signals
+_downloads: dict[str, dict[str, Any]] = {}
+_dl_tasks: dict[str, asyncio.Task[Any]] = {}
+_dl_procs: dict[str, subprocess.Popen[Any]] = {}
+_dl_cancel_flags: dict[str, str] = {}  # id -> "pause" | "cancel"
+
+# Known inference process patterns -> formula label
+FORMULA_SIGNATURES = [
+    ("basalt-ampere", ["basalt-ampere", "basalt_ampere"]),
+    ("basalt-ada", ["basalt-ada", "basalt_ada"]),
+    ("basalt", ["basalt"]),
+    ("strata", ["strata"]),
+    ("wizza", ["wizza-engine", "wizza_server", "wizza desktop", "wizza"]),
+    ("qengine", ["qengine-serve", "qengine", "qwengine"]),
+    ("unsloth", ["unsloth"]),
+    ("llama-server", ["llama-server", "llama.cpp", "llama-cli"]),
+    ("ollama", ["ollama"]),
+    ("lmstudio", ["lm studio", "lmstudio", "lms.exe"]),
+    ("mlx-vlm", ["mlx_vlm.server", "mlx-vlm", "mlx_vlm"]),
+    ("mlx-lm", ["mlx_lm.server", "mlx-lm", "mlx_lm"]),
+    ("vllm", ["vllm"]),
+    ("sglang", ["sglang"]),
+    ("koboldcpp", ["koboldcpp"]),
+]
+
+MODEL_EXT_FORMULA_HINT = {
+    ".basalt": "basalt-ada / basalt-ampere / strata",
+    ".gguf": "llama-server / ollama / unsloth / wizza",
+    ".safetensors": "unsloth / vllm / sglang / mlx",
+    ".onnx": "onnxruntime",
+    ".pt": "pytorch / unsloth",
+    ".pth": "pytorch / unsloth",
+    ".bin": "transformers / llama.cpp",
+}
+
+
+def _load_dotenv(env_path: Path) -> None:
+    if not env_path.exists():
+        return
+    try:
+        for raw in env_path.read_text(encoding="utf-8-sig").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            if k:
+                os.environ.setdefault(k, v)
+    except Exception:
+        pass
+
+
+_load_dotenv(Path(__file__).resolve().parent / ".env")
+
+
+def _default_engines_root() -> Path:
+    env_dir = os.environ.get("HUB_ENGINES_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir)
+    return Path.home() / "AI"
+
+
+def _default_download_dir() -> str:
+    env_dl = os.environ.get("HUB_DOWNLOAD_DIR", "").strip()
+    if env_dl:
+        return env_dl
+    return str(_default_engines_root() / "models")
+
+
+def load_config() -> dict[str, Any]:
+    if CONFIG_PATH.exists():
+        with CONFIG_PATH.open("r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not data.get("download_dir"):
+            data["download_dir"] = _default_download_dir()
+        return data
+    dl_dir = _default_download_dir()
+    return {
+        "scan_paths": [dl_dir],
+        "endpoints": [],
+        "model_extensions": [".gguf", ".basalt", ".safetensors"],
+        "download_dir": dl_dir,
+        "hf_token": os.environ.get("HUB_HF_TOKEN", ""),
+        "pirateface_enabled": True,
+        "pirateface_hf_first": False,
+        "pirateface_no_upload": False,
+        "pirateface_max_upload_mbs": 0,
+        "pirateface_max_download_mbs": 0,
+        "max_concurrent_downloads": 2,
+    }
+
+
+def save_config(cfg: dict[str, Any]) -> None:
+    with CONFIG_PATH.open("w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2, ensure_ascii=False)
+
+
+def _get_hf_token(cfg: dict[str, Any] | None = None) -> str:
+    cfg = cfg or load_config()
+    return (cfg.get("hf_token") or os.environ.get("HF_TOKEN") or "").strip()
+
+
+def load_downloads() -> None:
+    global _downloads
+    if not DOWNLOADS_PATH.exists():
+        return
+    try:
+        data = json.loads(DOWNLOADS_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            for k, v in data.items():
+                if v.get("status") == "downloading":
+                    v["status"] = "queued"
+                    v["speed_mbs"] = 0.0
+                    v["eta_s"] = None
+                    v["connections"] = 0
+                v.setdefault("mode", "http")
+                if v["mode"] == "http":
+                    v.setdefault("http_bytes", int(v.get("downloaded_bytes") or 0))
+                    v.setdefault("torrent_bytes", 0)
+                else:
+                    v.setdefault("http_bytes", 0)
+                    v.setdefault("torrent_bytes", 0)
+                v.setdefault("peers", 0)
+                v["connections"] = 0
+                _downloads[k] = v
+    except Exception:
+        pass
+
+
+def save_downloads() -> None:
+    try:
+        DOWNLOADS_PATH.write_text(json.dumps(_downloads, indent=2, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+load_downloads()
+
+
+# ===== Telemetría GPU (SQLite, stdlib) =====
+TELEMETRY_PATH = BASE_DIR / "telemetry.db"
+_GPU_RANGES = {"1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800}
+_gpu_temp_warned = False
+
+
+def _telemetry_conn() -> sqlite3.Connection:
+    conn = sqlite3.connect(str(TELEMETRY_PATH), timeout=5)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=5000")
+    return conn
+
+
+def _init_telemetry_db() -> None:
+    with _telemetry_conn() as conn:
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS gpu_samples (
+                ts REAL NOT NULL, draw_w REAL, limit_w REAL, temp_c REAL, fan_pct REAL,
+                util_gpu REAL, util_mem REAL, vram_used_mb REAL, vram_total_mb REAL,
+                clk_core_mhz REAL, clk_mem_mhz REAL, pstate TEXT, active_model TEXT,
+                tokens_per_s REAL);
+            CREATE TABLE IF NOT EXISTS token_events (
+                ts REAL NOT NULL, engine TEXT, model TEXT, prompt_tokens INTEGER,
+                completion_tokens INTEGER, duration_s REAL, tok_s REAL, energy_wh REAL);
+            CREATE TABLE IF NOT EXISTS gpu_logs (
+                ts REAL NOT NULL, level TEXT, event TEXT, details TEXT);
+            CREATE INDEX IF NOT EXISTS idx_gpu_samples_ts ON gpu_samples(ts);
+            CREATE INDEX IF NOT EXISTS idx_token_events_ts ON token_events(ts);
+            CREATE INDEX IF NOT EXISTS idx_gpu_logs_ts ON gpu_logs(ts);
+        """)
+        _prune_telemetry(conn)
+
+
+def _prune_telemetry(conn: sqlite3.Connection) -> None:
+    cutoff = time.time() - 30 * 86400
+    for tbl in ("gpu_samples", "token_events", "gpu_logs"):
+        conn.execute(f"DELETE FROM {tbl} WHERE ts < ?", (cutoff,))
+    conn.commit()
+
+
+def _log_gpu(level: str, event: str, details: str = "") -> None:
+    try:
+        with _telemetry_conn() as conn:
+            conn.execute("INSERT INTO gpu_logs(ts, level, event, details) VALUES (?, ?, ?, ?)",
+                         (time.time(), level, event, details))
+            conn.commit()
+    except Exception:
+        pass
+
+
+def _num(v: str) -> float | None:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+_gpu_name_cache: str | None = None
+
+
+def _detect_gpu_form_factor(name: str | None) -> str:
+    low = (name or "").lower()
+    if any(k in low for k in ("laptop", "mobile", "max-q", "maxq")):
+        return "laptop"
+    try:
+        if psutil.sensors_battery() is not None:
+            return "laptop"
+    except Exception:
+        pass
+    return "pcie"
+
+
+def _sample_gpu_sync() -> dict[str, Any] | None:
+    global _gpu_name_cache
+    try:
+        res = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,power.draw,power.limit,temperature.gpu,fan.speed,utilization.gpu,utilization.memory,memory.used,memory.total,clocks.current.graphics,clocks.current.memory,pstate", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=5)
+    except Exception:
+        return None
+    if res.returncode != 0 or not res.stdout.strip():
+        return None
+    p = [x.strip() for x in res.stdout.strip().splitlines()[0].split(",")]
+    if len(p) < 12:
+        return None
+    if p[0]:
+        _gpu_name_cache = p[0]
+    return {"name": p[0], "draw_w": _num(p[1]), "limit_w": _num(p[2]), "temp_c": _num(p[3]),
+            "fan_pct": _num(p[4]), "util_gpu": _num(p[5]), "util_mem": _num(p[6]),
+            "vram_used_mb": _num(p[7]), "vram_total_mb": _num(p[8]),
+            "clk_core_mhz": _num(p[9]), "clk_mem_mhz": _num(p[10]), "pstate": p[11]}
+
+
+def _insert_gpu_sample(s: dict[str, Any]) -> None:
+    with _telemetry_conn() as conn:
+        conn.execute("INSERT INTO gpu_samples(ts, draw_w, limit_w, temp_c, fan_pct, util_gpu, util_mem, vram_used_mb, vram_total_mb, clk_core_mhz, clk_mem_mhz, pstate, active_model, tokens_per_s) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     (time.time(), s.get("draw_w"), s.get("limit_w"), s.get("temp_c"), s.get("fan_pct"), s.get("util_gpu"), s.get("util_mem"), s.get("vram_used_mb"), s.get("vram_total_mb"), s.get("clk_core_mhz"), s.get("clk_mem_mhz"), s.get("pstate"), None, None))
+        conn.commit()
+
+
+async def _gpu_sampler_loop() -> None:
+    global _gpu_temp_warned
+    while True:
+        try:
+            s = await asyncio.to_thread(_sample_gpu_sync)
+            if s:
+                await asyncio.to_thread(_insert_gpu_sample, s)
+                t = s.get("temp_c")
+                if t is not None and t > 80 and not _gpu_temp_warned:
+                    _log_gpu("warn", "thermal_peak", f"Temperatura {t:.0f} °C > 80 °C")
+                    _gpu_temp_warned = True
+                elif t is not None and t < 75 and _gpu_temp_warned:
+                    _log_gpu("info", "thermal_cooled", f"Temperatura bajó a {t:.0f} °C")
+                    _gpu_temp_warned = False
+        except Exception:
+            pass
+        await asyncio.sleep(5)
+
+
+def human_bytes(n: int | float) -> str:
+    units = ["B", "KB", "MB", "GB", "TB"]
+    v = float(n)
+    for u in units:
+        if v < 1024 or u == units[-1]:
+            return f"{v:.1f} {u}" if u != "B" else f"{int(v)} B"
+        v /= 1024
+    return f"{v:.1f} TB"
+
+
+def detect_formula_from_text(text: str) -> str | None:
+    low = text.lower()
+    for formula, tokens in FORMULA_SIGNATURES:
+        if any(t in low for t in tokens):
+            return formula
+    return None
+
+
+def get_gpu_info() -> list[dict[str, Any]]:
+    query = (
+        "index,name,driver_version,utilization.gpu,utilization.memory,"
+        "memory.used,memory.total,temperature.gpu,power.draw,power.limit"
+    )
+    try:
+        out = subprocess.check_output(
+            ["nvidia-smi", f"--query-gpu={query}", "--format=csv,noheader,nounits"],
+            text=True,
+            timeout=3,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        return []
+
+    gpus: list[dict[str, Any]] = []
+    for line in out.strip().splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 10:
+            continue
+
+        def _f(val: str) -> float | None:
+            try:
+                return float(val)
+            except Exception:
+                return None
+
+        mem_used = _f(parts[5]) or 0.0
+        mem_total = _f(parts[6]) or 1.0
+        gpus.append(
+            {
+                "index": int(_f(parts[0]) or 0),
+                "name": parts[1],
+                "driver": parts[2],
+                "util_gpu": _f(parts[3]) or 0.0,
+                "util_mem": _f(parts[4]) or 0.0,
+                "mem_used_mib": mem_used,
+                "mem_total_mib": mem_total,
+                "mem_pct": round((mem_used / mem_total) * 100, 1) if mem_total else 0.0,
+                "temp_c": _f(parts[7]),
+                "power_w": _f(parts[8]),
+                "power_limit_w": _f(parts[9]),
+            }
+        )
+    return gpus
+
+
+def get_disk_metrics() -> dict[str, Any]:
+    global _prev_disk_io, _prev_disk_ts
+    now = time.monotonic()
+    dt = max(now - _prev_disk_ts, 1e-3) if _prev_disk_ts else 0.0
+
+    # Disk space per mounted partition
+    partitions = []
+    for p in psutil.disk_partitions(all=False):
+        try:
+            u = psutil.disk_usage(p.mountpoint)
+        except Exception:
+            continue
+        partitions.append(
+            {
+                "device": p.device,
+                "mountpoint": p.mountpoint,
+                "fstype": p.fstype,
+                "total_bytes": u.total,
+                "used_bytes": u.used,
+                "free_bytes": u.free,
+                "pct": round(u.percent, 1),
+            }
+        )
+
+    # Real-time IOPS and MB/s per physical disk
+    counters = psutil.disk_io_counters(perdisk=True) or {}
+    io_stats = []
+    total_read_iops = 0.0
+    total_write_iops = 0.0
+    total_read_mbs = 0.0
+    total_write_mbs = 0.0
+
+    for disk_name, c in counters.items():
+        prev = _prev_disk_io.get(disk_name)
+        if prev and dt > 0:
+            r_iops = max(0.0, (c.read_count - prev.read_count) / dt)
+            w_iops = max(0.0, (c.write_count - prev.write_count) / dt)
+            r_mbs = max(0.0, (c.read_bytes - prev.read_bytes) / dt / (1024 * 1024))
+            w_mbs = max(0.0, (c.write_bytes - prev.write_bytes) / dt / (1024 * 1024))
+        else:
+            r_iops = w_iops = r_mbs = w_mbs = 0.0
+
+        total_read_iops += r_iops
+        total_write_iops += w_iops
+        total_read_mbs += r_mbs
+        total_write_mbs += w_mbs
+
+        io_stats.append(
+            {
+                "disk": disk_name,
+                "read_iops": round(r_iops, 1),
+                "write_iops": round(w_iops, 1),
+                "total_iops": round(r_iops + w_iops, 1),
+                "read_mbs": round(r_mbs, 2),
+                "write_mbs": round(w_mbs, 2),
+            }
+        )
+
+    _prev_disk_io = dict(counters)
+    _prev_disk_ts = now
+
+    return {
+        "partitions": partitions,
+        "io": io_stats,
+        "totals": {
+            "read_iops": round(total_read_iops, 1),
+            "write_iops": round(total_write_iops, 1),
+            "total_iops": round(total_read_iops + total_write_iops, 1),
+            "read_mbs": round(total_read_mbs, 2),
+            "write_mbs": round(total_write_mbs, 2),
+        },
+    }
+
+
+_TELEMETRY_CACHE: dict[str, Any] | None = None
+_TELEMETRY_CACHE_TS: float = 0.0
+_TELEMETRY_TTL_S: float = 2.5
+
+
+def _sample_processes(limit: int = 8) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Single-pass process scan returning (engines, top_processes)."""
+    engines: list[dict[str, Any]] = []
+    top_items: list[dict[str, Any]] = []
+    for proc in psutil.process_iter(["pid", "name", "memory_info", "cpu_percent"]):
+        try:
+            name = proc.info.get("name") or "?"
+            mem = proc.info.get("memory_info")
+            rss_mb = round((mem.rss / (1024 * 1024)), 1) if mem else 0.0
+            cpu_pct = round(proc.info.get("cpu_percent") or 0.0, 1)
+            top_items.append({"pid": proc.info["pid"], "name": name, "ram_mb": rss_mb, "cpu_pct": cpu_pct})
+
+            # Only fetch expensive cmdline for candidate names or small check
+            low_name = name.lower()
+            if any(k in low_name for k in ("basalt", "strata", "wizza", "qengine", "qwengine", "unsloth", "llama", "ollama", "lm studio", "lmstudio", "lms", "vllm", "sglang", "kobold", "python")):
+                try:
+                    cmdline = " ".join(proc.cmdline() or [])
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    cmdline = ""
+                formula = detect_formula_from_text(f"{name} {cmdline}")
+                if formula:
+                    engines.append(
+                        {
+                            "pid": proc.info["pid"],
+                            "name": name,
+                            "formula": formula,
+                            "ram_mb": rss_mb,
+                            "cpu_pct": cpu_pct,
+                            "cmdline": cmdline[:240],
+                        }
+                    )
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    top_items.sort(key=lambda x: (x["cpu_pct"], x["ram_mb"]), reverse=True)
+    return engines, top_items[:limit]
+
+
+def get_running_engines() -> list[dict[str, Any]]:
+    engines, _ = _sample_processes(8)
+    return engines
+
+
+def get_top_processes(limit: int = 8) -> list[dict[str, Any]]:
+    _, top_items = _sample_processes(limit)
+    return top_items
+
+
+def _collect_telemetry_sync() -> dict[str, Any]:
+    global _prev_net_io, _prev_net_ts
+    cpu_total = psutil.cpu_percent(interval=None)
+    cpu_cores = psutil.cpu_percent(interval=None, percpu=True)
+    cpu_freq = psutil.cpu_freq()
+    vm = psutil.virtual_memory()
+    swap = psutil.swap_memory()
+
+    # Network throughput delta
+    now = time.monotonic()
+    net = psutil.net_io_counters()
+    if _prev_net_io and _prev_net_ts:
+        dt = max(now - _prev_net_ts, 1e-3)
+        rx_mbs = max(0.0, (net.bytes_recv - _prev_net_io.bytes_recv) / dt / (1024 * 1024))
+        tx_mbs = max(0.0, (net.bytes_sent - _prev_net_io.bytes_sent) / dt / (1024 * 1024))
+    else:
+        rx_mbs = tx_mbs = 0.0
+    _prev_net_io = net
+    _prev_net_ts = now
+
+    engines, top_procs = _sample_processes(8)
+    return {
+        "ts": time.time(),
+        "cpu": {
+            "total_pct": round(cpu_total, 1),
+            "cores_pct": [round(c, 1) for c in cpu_cores],
+            "physical_cores": psutil.cpu_count(logical=False) or 0,
+            "logical_cores": psutil.cpu_count(logical=True) or 0,
+            "freq_mhz": round(cpu_freq.current, 0) if cpu_freq else None,
+        },
+        "ram": {
+            "total_bytes": vm.total,
+            "used_bytes": vm.used,
+            "available_bytes": vm.available,
+            "pct": round(vm.percent, 1),
+            "swap_pct": round(swap.percent, 1),
+        },
+        "gpus": get_gpu_info(),
+        "disk": get_disk_metrics(),
+        "net": {"rx_mbs": round(rx_mbs, 2), "tx_mbs": round(tx_mbs, 2)},
+        "engines": engines,
+        "top_processes": top_procs,
+    }
+
+
+@app.get("/")
+async def index() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/telemetry")
+async def telemetry() -> dict[str, Any]:
+    global _TELEMETRY_CACHE, _TELEMETRY_CACHE_TS
+    now = time.monotonic()
+    if _TELEMETRY_CACHE is not None and (now - _TELEMETRY_CACHE_TS) < _TELEMETRY_TTL_S:
+        return _TELEMETRY_CACHE
+    data = await asyncio.to_thread(_collect_telemetry_sync)
+    _TELEMETRY_CACHE = data
+    _TELEMETRY_CACHE_TS = time.monotonic()
+    return data
+
+
+def scan_local_models(cfg: dict[str, Any]) -> dict[str, Any]:
+    extensions = {e.lower() for e in cfg.get("model_extensions", [])}
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    scanned_roots: list[dict[str, Any]] = []
+
+    for raw_root in cfg.get("scan_paths", []):
+        root = Path(raw_root)
+        exists = root.exists()
+        scanned_roots.append({"path": str(root), "exists": exists})
+        if not exists:
+            continue
+
+        # Walk with reasonable depth limit to avoid slow scans on huge trees
+        for dirpath, dirnames, filenames in os.walk(root):
+            rel_depth = len(Path(dirpath).relative_to(root).parts)
+            if rel_depth > 5:
+                dirnames[:] = []
+                continue
+            for fname in filenames:
+                fpath = Path(dirpath) / fname
+                ext = fpath.suffix.lower()
+                if ext not in extensions:
+                    continue
+                try:
+                    stat = fpath.stat()
+                except OSError:
+                    continue
+                # Ignore tiny metadata/tokenizer files (< 50 MB)
+                if stat.st_size < 50 * 1024 * 1024:
+                    continue
+                key = str(fpath).lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+
+                formula_hint = detect_formula_from_text(str(fpath)) or MODEL_EXT_FORMULA_HINT.get(ext, "desconocida")
+                found.append(
+                    {
+                        "name": fname,
+                        "path": str(fpath),
+                        "dir": str(fpath.parent),
+                        "ext": ext,
+                        "size_bytes": stat.st_size,
+                        "size_human": human_bytes(stat.st_size),
+                        "modified": stat.st_mtime,
+                        "formula_hint": formula_hint,
+                    }
+                )
+
+    found.sort(key=lambda x: x["size_bytes"], reverse=True)
+    total_bytes = sum(x["size_bytes"] for x in found)
+    return {
+        "models": found,
+        "total_bytes": total_bytes,
+        "total_human": human_bytes(total_bytes),
+        "scanned_roots": scanned_roots,
+    }
+
+
+async def probe_endpoint(ep: dict[str, Any]) -> dict[str, Any]:
+    url = ep.get("health_url") or (ep["base_url"].rstrip("/") + "/models")
+    result = {
+        "name": ep["name"],
+        "formula": ep.get("formula", "custom"),
+        "base_url": ep["base_url"],
+        "online": False,
+        "latency_ms": None,
+        "models": [],
+        "error": None,
+    }
+    t0 = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=1.5) as client:
+            r = await client.get(url)
+        result["latency_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+        if r.status_code == 200:
+            result["online"] = True
+            data = r.json()
+            if isinstance(data, dict) and isinstance(data.get("data"), list):
+                result["models"] = [m.get("id") for m in data["data"] if isinstance(m, dict) and m.get("id")]
+            elif isinstance(data, dict) and isinstance(data.get("models"), list):
+                result["models"] = [
+                    m.get("name") or m.get("model") for m in data["models"] if isinstance(m, dict)
+                ]
+        else:
+            result["error"] = f"HTTP {r.status_code}"
+    except Exception as exc:
+        result["error"] = type(exc).__name__
+    return result
+
+
+@app.get("/api/models")
+async def models() -> dict[str, Any]:
+    cfg = load_config()
+    local_data = await asyncio.to_thread(scan_local_models, cfg)
+    ep_results = await asyncio.gather(*(probe_endpoint(ep) for ep in cfg.get("endpoints", [])))
+    loaded = []
+    for ep in ep_results:
+        if ep["online"]:
+            for mid in ep["models"]:
+                loaded.append(
+                    {
+                        "id": mid,
+                        "endpoint_name": ep["name"],
+                        "formula": ep["formula"],
+                        "base_url": ep["base_url"],
+                        "latency_ms": ep["latency_ms"],
+                    }
+                )
+    return {
+        "local": local_data,
+        "endpoints": ep_results,
+        "loaded": loaded,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Engine Manager (Install / Start / Stop) & Model Load / Unload
+# ---------------------------------------------------------------------------
+
+_install_jobs: dict[str, dict[str, Any]] = {}
+_managed_procs: dict[str, subprocess.Popen[Any]] = {}
+
+_BOOT_CFG = load_config()
+_DEFAULT_ENGINES_ROOT = _default_engines_root()
+ENGINES_DIR = Path(_BOOT_CFG.get("engines_dir") or os.environ.get("HUB_ENGINES_DIR") or _DEFAULT_ENGINES_ROOT)
+TP_ROOT = Path(_BOOT_CFG.get("workspace_dir") or os.environ.get("HUB_WORKSPACE_DIR") or BASE_DIR.parent)
+
+BASALT_ROOT = Path(_BOOT_CFG.get("basalt_root") or os.environ.get("HUB_BASALT_ROOT") or (ENGINES_DIR / "basalt-ada" / "basalt-v0.11.0-ada.3-windows-x64"))
+BASALT_EXE = BASALT_ROOT / "bin" / "basalt.exe"
+BASALT_AMPERE_ROOT = Path(_BOOT_CFG.get("basalt_ampere_root") or os.environ.get("HUB_BASALT_AMPERE_ROOT") or (ENGINES_DIR / "basalt-ampere" / "basalt-v0.11.0-ampere.4-windows-x64"))
+BASALT_AMPERE_EXE = BASALT_AMPERE_ROOT / "bin" / "basalt.exe"
+WIZZA_DIR = Path(_BOOT_CFG.get("wizza_dir") or os.environ.get("HUB_WIZZA_DIR") or (ENGINES_DIR / "wizza-engine"))
+WIZZA_DESKTOP_EXE = WIZZA_DIR / "Wizza Desktop.exe"
+WIZZA_CMD = WIZZA_DIR / "WIZZA.cmd"
+QENGINE_DIR = Path(_BOOT_CFG.get("qengine_dir") or os.environ.get("HUB_QENGINE_DIR") or (ENGINES_DIR / "qengine"))
+QENGINE_EXES = [
+    QENGINE_DIR / "qengine-serve.exe",
+    QENGINE_DIR / "qengine.exe",
+    QENGINE_DIR / "QEngine.exe",
+    QENGINE_DIR / "bin" / "qengine-serve.exe",
+    QENGINE_DIR / "bin" / "qengine.exe",
+    QENGINE_DIR / "bin" / "QEngine.exe",
+    Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "QEngine" / "QEngine.exe",
+    Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "QEngine" / "qengine-serve.exe",
+    Path(os.environ.get("ProgramFiles", "C:\\Program Files")) / "QEngine" / "QEngine.exe",
+]
+UNSLOTH_EXE = Path(os.environ.get("LOCALAPPDATA", "")) / "Unsloth Studio (Desktop)" / "unsloth-studio.exe"
+COMFYUI_DIR = Path(_BOOT_CFG.get("comfyui_dir") or os.environ.get("HUB_COMFYUI_DIR") or (ENGINES_DIR / "ComfyUI"))
+
+_BASALT_PARENT_PS = str(BASALT_ROOT.parent).replace("'", "''")
+_BASALT_ROOT_PS = str(BASALT_ROOT).replace("'", "''")
+_BASALT_AMPERE_PARENT_PS = str(BASALT_AMPERE_ROOT.parent).replace("'", "''")
+_BASALT_AMPERE_ROOT_PS = str(BASALT_AMPERE_ROOT).replace("'", "''")
+_QENGINE_DIR_PS = str(QENGINE_DIR).replace("'", "''")
+_WIZZA_DIR_PS = str(WIZZA_DIR).replace("'", "''")
+
+ENGINE_SPECS: dict[str, dict[str, Any]] = {
+    "basalt-ada": {
+        "name": "Basalt-Ada",
+        "category": "LLM / Visión (.basalt)",
+        "desc": "Motor principal ultrarrápido para GPUs NVIDIA (Qwen4, Muse Glimmer, NemoChonk).",
+        "port": 8080,
+        "can_install": True,
+        "install_cmd": [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            f"New-Item -ItemType Directory -Force -Path '{_BASALT_PARENT_PS}' | Out-Null; "
+            f"$z='{_BASALT_PARENT_PS}\\basalt.zip'; "
+            "Invoke-WebRequest -Uri 'https://github.com/KurrynDev13/Basalt-Ada/releases/download/v0.11.0-ada.3/basalt-v0.11.0-ada.3-windows-x64.zip' -OutFile $z -UseBasicParsing; "
+            f"Expand-Archive -Path $z -DestinationPath '{_BASALT_PARENT_PS}' -Force; Remove-Item $z -Force; "
+            f"Set-Location '{_BASALT_ROOT_PS}'; uv sync",
+        ],
+        "check_paths": [BASALT_EXE],
+    },
+    "basalt-ampere": {
+        "name": "Basalt-Ampere",
+        "category": "LLM / Visión (.basalt · Ampere sm_86/sm_80)",
+        "desc": "Fork de Basalt afinado para GPUs NVIDIA Ampere (RTX 30xx, A100, A6000/A4000) con kernels int8 NVFP4/MoE en :8083.",
+        "port": 8083,
+        "can_install": True,
+        "install_cmd": [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "$ErrorActionPreference='Stop'; "
+            f"New-Item -ItemType Directory -Force -Path '{_BASALT_AMPERE_PARENT_PS}' | Out-Null; "
+            f"$z='{_BASALT_AMPERE_PARENT_PS}\\basalt-v0.11.0-ampere.4-windows-x64.zip'; "
+            "$u='https://github.com/dunkman/Basalt-Ampere/releases/download/v0.11.0-ampere.4/basalt-v0.11.0-ampere.4-windows-x64.zip'; "
+            "Write-Host 'Descargando Basalt-Ampere (~88 MB)...'; "
+            "if (Get-Command curl.exe -ErrorAction SilentlyContinue) { & curl.exe -L --fail --retry 3 -o $z $u; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } "
+            "else { Invoke-WebRequest -Uri $u -OutFile $z -UseBasicParsing }; "
+            "Write-Host 'Extrayendo Basalt-Ampere...'; "
+            f"Expand-Archive -Path $z -DestinationPath '{_BASALT_AMPERE_PARENT_PS}' -Force; Remove-Item $z -Force; "
+            f"$root='{_BASALT_AMPERE_ROOT_PS}'; "
+            f"if (-not (Test-Path \"$root\\bin\\basalt.exe\")) {{ "
+            f"  $sub = Get-ChildItem -Path '{_BASALT_AMPERE_PARENT_PS}' -Directory | Where-Object {{ Test-Path \"$($_.FullName)\\bin\\basalt.exe\" }} | Select-Object -First 1; "
+            "  if ($sub) { $root = $sub.FullName } "
+            "}; "
+            "if (-not (Test-Path \"$root\\bin\\basalt.exe\")) { throw \"No se encontró bin\\basalt.exe tras extraer en $root\" }; "
+            "Set-Location $root; "
+            "if (Test-Path 'tools\\get-cublas.ps1') { Write-Host 'Descargando librerías cuBLAS CUDA 13...'; powershell -NoProfile -ExecutionPolicy Bypass -File 'tools\\get-cublas.ps1' }; "
+            "if (Test-Path 'pyproject.toml') { uv sync }; "
+            "Write-Host \"Basalt-Ampere instalado en $root\"",
+        ],
+        "check_paths": [BASALT_AMPERE_EXE],
+    },
+    "wizza": {
+        "name": "Wizza Engine",
+        "category": "LLM / Visión (GGUF Auto Pack)",
+        "desc": "Motor CUDA 12 con Auto Pack y AutoTune en :8090. No soporta arranque sin modelo (modo lazy): al iniciar carga el .gguf de download_dir (o wizza_model en config.json) y luego abre :8090 (log en wizza_hub.log).",
+        "port": 8090,
+        "can_install": True,
+        "install_cmd": [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "$ErrorActionPreference='Stop'; "
+            f"New-Item -ItemType Directory -Force -Path '{_WIZZA_DIR_PS}' | Out-Null; "
+            f"$p1='{_WIZZA_DIR_PS}\\wizza-engine-v2.5.19-windows-x64.7z.001'; "
+            f"$p2='{_WIZZA_DIR_PS}\\wizza-engine-v2.5.19-windows-x64.7z.002'; "
+            "Invoke-WebRequest -Uri 'https://github.com/siriwiz/wizza-engine/releases/download/v2.5.19/wizza-engine-v2.5.19-windows-x64.7z.001' -OutFile $p1 -UseBasicParsing; "
+            "Invoke-WebRequest -Uri 'https://github.com/siriwiz/wizza-engine/releases/download/v2.5.19/wizza-engine-v2.5.19-windows-x64.7z.002' -OutFile $p2 -UseBasicParsing; "
+            "$sz=if (Test-Path 'C:\\Program Files\\7-Zip\\7z.exe') {'C:\\Program Files\\7-Zip\\7z.exe'} else {'7z'}; "
+            f"& $sz x $p1 '-o{WIZZA_DIR}' -y; "
+            "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; "
+            "Remove-Item $p1,$p2 -Force",
+        ],
+        "check_paths": [WIZZA_DESKTOP_EXE, WIZZA_CMD],
+    },
+    "qengine": {
+        "name": "QEngine (Blackwell)",
+        "category": "LLM / MoE (RTX 30/40/50 · Blackwell)",
+        "desc": "Motor MIT optimizado para NVIDIA Blackwell (sm_120) y RTX 30/40/50 con API OpenAI y Anthropic en :8004. Instala el paquete portátil oficial win-x64 automáticamente.",
+        "port": 8004,
+        "can_install": True,
+        "install_cmd": [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "$ErrorActionPreference='Stop'; "
+            f"$dest='{_QENGINE_DIR_PS}'; "
+            "New-Item -ItemType Directory -Force -Path $dest | Out-Null; "
+            "$fallback='https://github.com/bpx03/QEngine/releases/download/v2.7.2/QEngine-2.7.2-win-x64.zip'; "
+            "$u=$fallback; $name='QEngine-2.7.2-win-x64.zip'; "
+            "try { "
+            "  $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/bpx03/QEngine/releases/latest' -Headers @{'User-Agent'='local-ai-hub'} -TimeoutSec 20; "
+            "  $asset = $rel.assets | Where-Object { $_.name -match 'win-x64\\.zip$' } | Select-Object -First 1; "
+            "  if ($asset -and $asset.browser_download_url) { $u = $asset.browser_download_url; $name = $asset.name } "
+            "} catch { Write-Host 'No se pudo consultar latest release; usando v2.7.2...' }; "
+            "$z = Join-Path $dest $name; "
+            "Write-Host \"Descargando $name (~700 MB)...\"; "
+            "if (Get-Command curl.exe -ErrorAction SilentlyContinue) { & curl.exe -L --fail --retry 3 -o $z $u; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } "
+            "else { Invoke-WebRequest -Uri $u -OutFile $z -UseBasicParsing }; "
+            "Write-Host \"Extrayendo $name en $dest...\"; "
+            "Expand-Archive -Path $z -DestinationPath $dest -Force; Remove-Item $z -Force; "
+            "$exe = Get-ChildItem -Path $dest -Recurse -File -Include 'qengine-serve.exe','qengine.exe','QEngine.exe' | Select-Object -First 1; "
+            "if (-not $exe) { throw \"No se encontró ejecutable de QEngine tras extraer en $dest\" }; "
+            "Write-Host \"QEngine instalado: $($exe.FullName)\"",
+        ],
+        "check_paths": QENGINE_EXES,
+    },
+    "unsloth": {
+        "name": "Unsloth Desktop",
+        "category": "LLM / QLoRA (GGUF)",
+        "desc": "App de escritorio con chat, API en :8888 y fine-tuning local.",
+        "port": 8888,
+        "can_install": True,
+        "install_cmd": ["winget", "install", "--id", "UnslothAI.Unsloth", "-e", "--accept-source-agreements", "--accept-package-agreements"],
+        "check_paths": [UNSLOTH_EXE],
+    },
+    "ollama": {
+        "name": "Ollama",
+        "category": "LLM (GGUF fácil)",
+        "desc": "Servidor CLI/API súper sencillo para modelos GGUF en :11434.",
+        "port": 11434,
+        "can_install": True,
+        "install_cmd": ["winget", "install", "--id", "Ollama.Ollama", "-e", "--accept-source-agreements", "--accept-package-agreements"],
+        "check_paths": [Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe"],
+    },
+    "mlx-lm": {
+        "name": "MLX LM Server",
+        "category": "LLM (Apple Silicon · MLX)",
+        "desc": "Servidor OpenAI-compatible nativo para Apple Silicon (Metal/MLX) en :8082.",
+        "port": 8082,
+        "can_install": sys.platform == "darwin",
+        "install_cmd": ["uv", "pip", "install", "mlx-lm"],
+        "check_paths": [],
+    },
+    "mlx-vlm": {
+        "name": "MLX VLM Server",
+        "category": "LLM / Visión (Apple Silicon · MLX)",
+        "desc": "Servidor OpenAI-compatible multimodal (texto + visión) para Apple Silicon (Metal/MLX) en :8084.",
+        "port": 8084,
+        "can_install": sys.platform == "darwin",
+        "install_cmd": ["uv", "pip", "install", "mlx-vlm"],
+        "check_paths": [],
+    },
+    "comfyui": {
+        "name": "ComfyUI",
+        "category": "Imagen / 3D (FLUX, TRELLIS.2)",
+        "desc": "Interfaz por nodos ideal para FLUX.1 y TRELLIS.2 en 12 GB VRAM.",
+        "port": 8188,
+        "can_install": True,
+        "install_cmd": ["git", "clone", "--progress", "https://github.com/comfyanonymous/ComfyUI.git", str(COMFYUI_DIR)],
+        "check_paths": [COMFYUI_DIR / "main.py", TP_ROOT / "ComfyUI" / "main.py"],
+    },
+    "acestep": {
+        "name": "ACE-Step 1.5",
+        "category": "Música (< 4 GB VRAM)",
+        "desc": "Generación musical rápida local detectada en tu workspace TP.",
+        "port": None,
+        "can_install": True,
+        "install_cmd": ["git", "clone", "https://github.com/ACE-Music/ACE-Step-1.5.git", str(TP_ROOT / "ACE-Step-1.5")],
+        "check_paths": [TP_ROOT / "ACE-Step-1.5"],
+    },
+    "heartmula": {
+        "name": "HeartMuLa Lab",
+        "category": "Música + Letra",
+        "desc": "Generación de canciones y covers detectada en tu workspace TP.",
+        "port": None,
+        "can_install": True,
+        "install_cmd": ["git", "clone", "https://github.com/HeartMuLa/heartlib.git", str(TP_ROOT / "heartlib")],
+        "check_paths": [TP_ROOT / "heartmula-lab", TP_ROOT / "heartlib"],
+    },
+    "hermes": {
+        "name": "Hermes Agent",
+        "category": "Agente AI (Telegram / Webapp)",
+        "desc": "Agente autónomo con gateway de Telegram y webapp en :9120. Conéctalo a tu API /v1 local.",
+        "port": 9120,
+        "can_install": True,
+        "install_cmd": [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "iex (irm https://hermesagent.com/install.ps1)",
+        ],
+        "check_paths": [
+            Path.home() / ".hermes" / "bin" / "hermes.exe",
+            Path.home() / ".local" / "bin" / "hermes.exe",
+        ],
+    },
+}
+
+
+def _find_engine_path(eid: str) -> str | None:
+    spec = ENGINE_SPECS[eid]
+    for p in spec["check_paths"]:
+        if p.exists():
+            return str(p)
+    if eid == "qengine" and QENGINE_DIR.exists():
+        for pat in ("qengine-serve.exe", "qengine.exe", "QEngine.exe"):
+            hit = next((p for p in QENGINE_DIR.rglob(pat) if p.is_file()), None)
+            if hit:
+                return str(hit)
+    if eid == "basalt-ampere" and BASALT_AMPERE_ROOT.parent.exists():
+        hit = next((p for p in BASALT_AMPERE_ROOT.parent.rglob("basalt.exe") if p.is_file()), None)
+        if hit:
+            return str(hit)
+    if eid in ("ollama", "hermes"):
+        import shutil
+        return shutil.which(eid)
+    if eid == "mlx-lm":
+        import importlib.util
+        import shutil
+        return shutil.which("mlx_lm.server") or (str(Path(spec_path)) if (s := importlib.util.find_spec("mlx_lm")) and (spec_path := s.origin) else None)
+    if eid == "mlx-vlm":
+        import importlib.util
+        import shutil
+        return shutil.which("mlx_vlm.server") or (str(Path(spec_path)) if (s := importlib.util.find_spec("mlx_vlm")) and (spec_path := s.origin) else None)
+    return None
+
+
+def _engine_running_procs(eid: str) -> list[dict[str, Any]]:
+    keys = {
+        "basalt-ada": ["basalt.exe", "basalt-ada"],
+        "basalt-ampere": ["basalt-ampere", "basalt_ampere"],
+        "wizza": ["wizza desktop", "wizza-engine", "wizza_server", "wizza_launcher"],
+        "qengine": ["qengine-serve", "qengine.exe", "qengine", "qwengine"],
+        "unsloth": ["unsloth-studio", "unsloth"],
+        "ollama": ["ollama"],
+        "mlx-lm": ["mlx_lm.server", "mlx_lm"],
+        "mlx-vlm": ["mlx_vlm.server", "mlx_vlm"],
+        "comfyui": ["comfyui"],
+        "acestep": ["ace-step", "acestep"],
+        "heartmula": ["heartmula"],
+        "hermes": ["hermes.exe", "hermes-agent", "hermes_agent", "hermes gateway", "hermes dashboard", "hermes webapp"],
+    }.get(eid, [eid])
+    hits = []
+    for p in psutil.process_iter(["pid", "name", "cmdline", "memory_info"]):
+        try:
+            text = f"{p.info.get('name') or ''} {' '.join(p.info.get('cmdline') or [])}".lower()
+            if any(k in text for k in keys):
+                # Avoid matching our own server.py or unrelated python check
+                if "server:app" in text:
+                    continue
+                if eid == "basalt-ada" and ("basalt-ampere" in text or "basalt_ampere" in text):
+                    continue
+                hits.append({
+                    "pid": p.info["pid"],
+                    "name": p.info.get("name") or "",
+                    "ram_mb": round((p.info["memory_info"].rss / (1024 * 1024)), 1) if p.info.get("memory_info") else 0.0,
+                })
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    return hits
+
+
+def _detect_gpu_arch(name: str | None = None) -> dict[str, str]:
+    nm = (name or _gpu_name_cache or "").lower()
+    if any(k in nm for k in ("apple", "mlx", "metal", "m1 ", "m2 ", "m3 ", "m4 ", "m5 ")) or (not nm and sys.platform == "darwin" and platform.machine().lower() == "arm64"):
+        return {"arch": "mlx", "sm": "metal", "label": "Apple Silicon (MLX)"}
+    if not nm:
+        return {"arch": "cpu", "sm": "cpu", "label": "CPU / sin NVIDIA"}
+    if any(k in nm for k in ("blackwell", "rtx 50", "rtx pro 6000", "rtx pro 4500", "rtx pro 4000", "rtx pro 2000", "rtx pro 1000", "rtx pro 500", "b100", "b200", "gb10")):
+        return {"arch": "blackwell", "sm": "sm_120", "label": "Blackwell (sm_120)"}
+    if any(k in nm for k in ("rtx 40", "l40", "l4", "ada", "rtx 6000 ada", "rtx 5000 ada", "rtx 4000 ada", "rtx 2000 ada")):
+        return {"arch": "ada", "sm": "sm_89", "label": "Ada (sm_89)"}
+    if any(k in nm for k in ("rtx 30", "a100", "a6000", "a5000", "a4000", "a2000", "a10", "a40")):
+        return {"arch": "ampere", "sm": "sm_86", "label": "Ampere (sm_86)"}
+    if any(k in nm for k in ("rtx 20", "gtx 16", "t4", "titan rtx")):
+        return {"arch": "turing", "sm": "sm_75", "label": "Turing (sm_75)"}
+    return {"arch": "nvidia", "sm": "cuda", "label": "NVIDIA CUDA"}
+
+
+def _engine_arch_compat(eid: str, gpu_arch: dict[str, str]) -> dict[str, Any]:
+    arch = gpu_arch["arch"]
+    lbl = gpu_arch["label"]
+    if eid in ("mlx-lm", "mlx-vlm"):
+        if arch == "mlx":
+            return {"status": "ok", "recommended": True, "label": f"Óptimo · {lbl}", "tooltip": "MLX está diseñado nativamente para Apple Silicon (Metal / memoria unificada)."}
+        return {"status": "off", "recommended": False, "label": "Requiere Apple Silicon", "tooltip": "MLX solo funciona en macOS con chips Apple Silicon (M1–M5). Usa un nodo Mac en Swarm."}
+    if arch == "mlx":
+        if eid in ("ollama", "hermes"):
+            return {"status": "ok", "recommended": False, "label": f"Compatible · {lbl}", "tooltip": f"{eid} funciona nativamente en macOS Apple Silicon."}
+        if eid in ("basalt-ada", "basalt-ampere", "qengine", "wizza"):
+            return {"status": "off", "recommended": False, "label": "Requiere NVIDIA", "tooltip": "Este motor usa kernels CUDA de NVIDIA. En Mac usa MLX LM/VLM u Ollama."}
+        return {"status": "warn", "recommended": False, "label": f"Revisar · {lbl}", "tooltip": f"Verifica soporte MPS/Metal en macOS para {eid}."}
+    if arch == "cpu":
+        if eid in ("ollama", "hermes"):
+            return {"status": "ok", "recommended": True, "label": "CPU OK", "tooltip": f"{eid} funciona en CPU sin GPU NVIDIA (más lento)."}
+        return {"status": "off", "recommended": False, "label": "Requiere NVIDIA", "tooltip": "No se detectó GPU NVIDIA. Este motor necesita CUDA para rendir correctamente."}
+    if eid == "basalt-ada":
+        if arch == "ada":
+            return {"status": "ok", "recommended": True, "label": f"Óptimo · {lbl}", "tooltip": "Basalt-Ada está compilado y afinado específicamente para arquitectura Ada Lovelace (sm_89, RTX 40xx)."}
+        if arch == "blackwell":
+            return {"status": "warn", "recommended": False, "label": f"Revisar · {lbl}", "tooltip": "Basalt-Ada está orientado a Ada (sm_89). En Blackwell (sm_120) puede fallar o rendir menos; prueba QEngine o llama-server."}
+        return {"status": "warn", "recommended": False, "label": f"Parcial · {lbl}", "tooltip": "Basalt-Ada está afinado para RTX 40xx (sm_89). En otras generaciones puede requerir compilación específica."}
+    if eid == "basalt-ampere":
+        if arch == "ampere":
+            return {"status": "ok", "recommended": True, "label": f"Óptimo · {lbl}", "tooltip": "Basalt-Ampere está compilado y afinado específicamente para arquitectura Ampere (sm_86/sm_80, RTX 30xx / A100 / A6000)."}
+        if arch in ("ada", "blackwell"):
+            return {"status": "warn", "recommended": False, "label": f"Revisar · {lbl}", "tooltip": "Basalt-Ampere está orientado a Ampere (sm_86/sm_80). En Ada usa Basalt-Ada; en Blackwell usa QEngine."}
+        return {"status": "warn", "recommended": False, "label": f"Parcial · {lbl}", "tooltip": "Basalt-Ampere está afinado para RTX 30xx / A100 (sm_86/sm_80). Verifica soporte CUDA en tu GPU."}
+    if eid == "qengine":
+        if arch == "blackwell":
+            return {"status": "ok", "recommended": True, "label": f"Óptimo · {lbl}", "tooltip": "QEngine está optimizado nativamente para Blackwell (sm_120) con kernels de alto rendimiento y API OpenAI/Anthropic."}
+        if arch in ("ada", "ampere"):
+            return {"status": "ok", "recommended": False, "label": f"Compatible · {lbl}", "tooltip": "QEngine soporta RTX 3000/4000/5000 (Ampere, Ada y Blackwell)."}
+        return {"status": "warn", "recommended": False, "label": f"Revisar · {lbl}", "tooltip": "QEngine está pensado para RTX 30/40/50 (sm_80+). Verifica compatibilidad CUDA en tu GPU."}
+    if eid == "wizza":
+        if arch in ("ada", "ampere"):
+            return {"status": "ok", "recommended": False, "label": f"Compatible · {lbl}", "tooltip": "Wizza Engine usa CUDA 12 con Auto Pack y AutoTune; compatible con Ampere y Ada."}
+        if arch == "blackwell":
+            return {"status": "warn", "recommended": False, "label": f"Revisar · {lbl}", "tooltip": "Wizza Engine usa binarios CUDA 12; en Blackwell (sm_120) comprueba que la release incluya kernels sm_120."}
+        return {"status": "warn", "recommended": False, "label": f"Parcial · {lbl}", "tooltip": "Comprueba que la versión de CUDA de Wizza soporte tu arquitectura."}
+    if eid in ("ollama", "hermes"):
+        return {"status": "ok", "recommended": False, "label": f"Compatible · {lbl}", "tooltip": "Funciona tanto en GPU NVIDIA moderna como con offloading a RAM/CPU."}
+    return {"status": "ok", "recommended": False, "label": f"Compatible · {lbl}", "tooltip": f"Compatible con {lbl} mediante PyTorch/CUDA (ajusta el tamaño del modelo a tu VRAM)."}
+
+
+@app.get("/api/engines/manage")
+async def engines_manage_status() -> dict[str, Any]:
+    if not _gpu_name_cache:
+        await asyncio.to_thread(_sample_gpu_sync)
+    gpu_arch = _detect_gpu_arch(_gpu_name_cache)
+    autostart_set = set(load_config().get("autostart_engines") or [])
+    out = []
+    for eid, spec in ENGINE_SPECS.items():
+        found_path = _find_engine_path(eid)
+        procs = _engine_running_procs(eid)
+        job = _install_jobs.get(eid)
+        out.append({
+            "id": eid,
+            "name": spec["name"],
+            "category": spec["category"],
+            "desc": spec["desc"],
+            "port": spec["port"],
+            "installed": bool(found_path),
+            "path": found_path,
+            "running": len(procs) > 0,
+            "procs": procs,
+            "can_install": bool(spec["can_install"]),
+            "can_start": bool(found_path) and eid in ("basalt-ada", "basalt-ampere", "wizza", "qengine", "unsloth", "ollama", "acestep", "heartmula", "hermes"),
+            "autostart": eid in autostart_set,
+            "arch_compat": _engine_arch_compat(eid, gpu_arch),
+            "install_status": job["status"] if job else None,
+            "install_log": (job.get("log") or [])[-8:] if job else [],
+            "install_log_full": list(job.get("log") or []) if job else [],
+        })
+    return {"engines": out, "gpu_arch": gpu_arch, "autostart_engines": sorted(autostart_set)}
+
+
+class AutostartEnginesRequest(BaseModel):
+    engines: list[str]
+
+
+@app.get("/api/engines/autostart")
+async def get_autostart_engines() -> dict[str, Any]:
+    cfg = load_config()
+    cur = [e for e in (cfg.get("autostart_engines") or []) if e in ENGINE_SPECS]
+    return {"autostart_engines": cur}
+
+
+@app.post("/api/engines/autostart")
+async def set_autostart_engines(req: AutostartEnginesRequest) -> dict[str, Any]:
+    valid = []
+    seen = set()
+    for eid in req.engines:
+        if eid in ENGINE_SPECS and eid not in seen:
+            valid.append(eid)
+            seen.add(eid)
+    cfg = load_config()
+    cfg["autostart_engines"] = valid
+    save_config(cfg)
+    return {"ok": True, "autostart_engines": valid, "message": f"Inicio automático actualizado ({len(valid)} motor/es)."}
+
+
+async def _run_engine_install(eid: str, cmd: list[str]) -> None:
+    job = _install_jobs[eid]
+    job["status"] = "installing"
+    job["log"].append("$ " + " ".join(cmd))
+
+    def _run_sync() -> int:
+        if eid == "comfyui":
+            COMFYUI_DIR.parent.mkdir(parents=True, exist_ok=True)
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        assert proc.stdout is not None
+        for raw_line in iter(proc.stdout.readline, b""):
+            text = raw_line.decode("utf-8", errors="replace").strip()
+            if text:
+                job["log"].append(text)
+                if len(job["log"]) > 200:
+                    job["log"] = job["log"][-200:]
+        return proc.wait()
+
+    try:
+        rc = await asyncio.to_thread(_run_sync)
+        job["status"] = "done" if rc == 0 else "error"
+        job["log"].append(f"[exit {rc}]")
+    except Exception as exc:
+        job["status"] = "error"
+        job["log"].append(f"ERROR: {type(exc).__name__}: {exc}")
+
+
+@app.post("/api/engines/{eid}/install")
+async def engine_install(eid: str) -> dict[str, Any]:
+    spec = ENGINE_SPECS.get(eid)
+    if not spec or not spec.get("install_cmd"):
+        raise HTTPException(status_code=400, detail="Este motor no tiene instalación automática configurada.")
+    if _install_jobs.get(eid, {}).get("status") == "installing":
+        return {"ok": True, "status": "installing"}
+    _install_jobs[eid] = {"status": "queued", "log": []}
+    asyncio.create_task(_run_engine_install(eid, list(spec["install_cmd"])))
+    return {"ok": True, "status": "queued"}
+
+
+@app.post("/api/engines/{eid}/start")
+async def engine_start(eid: str) -> dict[str, Any]:
+    if eid not in ENGINE_SPECS:
+        raise HTTPException(status_code=404, detail="Motor desconocido.")
+    if _engine_running_procs(eid):
+        return {"ok": True, "already_running": True}
+
+    try:
+        if eid == "basalt-ada":
+            if not BASALT_EXE.exists():
+                raise HTTPException(status_code=404, detail="basalt.exe no encontrado.")
+            for cp in BASALT_CONFIG_FILES:
+                _sanitize_basalt_config_file(cp)
+            cfg_file = BASALT_ROOT / "basalt_config_lan.json"
+            proc = subprocess.Popen(
+                [str(BASALT_EXE), "serve", "--config", str(cfg_file)],
+                cwd=str(BASALT_ROOT),
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
+            _managed_procs[eid] = proc
+        elif eid == "basalt-ampere":
+            if not BASALT_AMPERE_EXE.exists():
+                raise HTTPException(status_code=404, detail=f"basalt.exe no encontrado en {BASALT_AMPERE_ROOT}.")
+            cfg_candidates = [
+                BASALT_AMPERE_ROOT / "basalt_config_lan.json",
+                BASALT_AMPERE_ROOT / "basalt_config.json",
+            ]
+            cfg_file = next((p for p in cfg_candidates if p.exists()), None)
+            cmd = [str(BASALT_AMPERE_EXE), "serve"]
+            if cfg_file is not None:
+                _sanitize_basalt_config_file(cfg_file)
+                cmd += ["--config", str(cfg_file)]
+            else:
+                cmd += ["--port", "8083"]
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(BASALT_AMPERE_ROOT),
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
+            _managed_procs[eid] = proc
+        elif eid == "wizza":
+            wizza_py = WIZZA_DIR / "python" / "python.exe"
+            wizza_srv = WIZZA_DIR / "server" / "wizza_server.py"
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            if wizza_py.exists() and wizza_srv.exists():
+                cfg = load_config()
+                model_arg = str(cfg.get("wizza_model") or "").strip()
+                cmd = [str(wizza_py), str(wizza_srv), "--host", "0.0.0.0", "--port", "8090"]
+                if model_arg and Path(model_arg).exists():
+                    cmd += ["--model", model_arg]
+                else:
+                    # Auto-pick a complete single-file .gguf from download_dir (preferring Muse-Glimmer, skipping mmproj/dflash/shards)
+                    dl_dir = Path(cfg.get("download_dir") or (ENGINES_DIR / "models"))
+                    ggufs = [
+                        p for p in (dl_dir.rglob("*.gguf") if dl_dir.exists() else [])
+                        if not re.search(r"mmproj|dflash|imatrix|-\d{5}-of-\d{5}\.gguf$", p.name, re.I)
+                    ]
+                    ggufs.sort(key=lambda p: (0 if "muse" in p.name.lower() else 1, -p.stat().st_size))
+                    if ggufs:
+                        cmd += ["--model", str(ggufs[0])]
+                    else:
+                        default_cfg = WIZZA_DIR / "config" / "wizza-muse-glimmer-30b.json"
+                        if default_cfg.exists():
+                            cmd += ["--config", str(default_cfg)]
+                env = dict(os.environ)
+                env["PYTHONUTF8"] = "1"
+                env["PYTHONIOENCODING"] = "utf-8"
+                env["PYTHONUNBUFFERED"] = "1"
+                env["PATH"] = f"{WIZZA_DIR / 'bin'};{env.get('PATH', '')}"
+                log_f = open(WIZZA_DIR / "wizza_hub.log", "w", encoding="utf-8", errors="replace")
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(WIZZA_DIR),
+                    env=env,
+                    stdout=log_f,
+                    stderr=subprocess.STDOUT,
+                    creationflags=flags,
+                )
+            elif WIZZA_CMD.exists():
+                proc = subprocess.Popen(
+                    ["cmd", "/k", str(WIZZA_CMD)],
+                    cwd=str(WIZZA_DIR),
+                    creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+                )
+            elif WIZZA_DESKTOP_EXE.exists():
+                proc = subprocess.Popen([str(WIZZA_DESKTOP_EXE)], cwd=str(WIZZA_DIR))
+            else:
+                raise HTTPException(status_code=404, detail=f"WIZZA.cmd ni Wizza Desktop.exe encontrados en {WIZZA_DIR}.")
+            _managed_procs[eid] = proc
+        elif eid == "qengine":
+            exe = next((p for p in QENGINE_EXES if p.exists()), None)
+            if not exe and QENGINE_DIR.exists():
+                found = next(
+                    (
+                        p for pat in ("qengine-serve.exe", "qengine.exe", "QEngine.exe")
+                        for p in QENGINE_DIR.rglob(pat)
+                        if p.is_file()
+                    ),
+                    None,
+                )
+                exe = found
+            if not exe:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Binario de QEngine no encontrado en {QENGINE_DIR}. Pulsa Instalar en Motores.",
+                )
+            proc = subprocess.Popen(
+                [str(exe)],
+                cwd=str(exe.parent),
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
+            _managed_procs[eid] = proc
+        elif eid == "unsloth":
+            if not UNSLOTH_EXE.exists():
+                raise HTTPException(status_code=404, detail="unsloth-studio.exe no encontrado.")
+            proc = subprocess.Popen([str(UNSLOTH_EXE)], cwd=str(UNSLOTH_EXE.parent))
+            _managed_procs[eid] = proc
+        elif eid == "ollama":
+            exe = _find_engine_path("ollama")
+            if not exe:
+                raise HTTPException(status_code=404, detail="Ollama no está instalado.")
+            env = dict(os.environ)
+            env["OLLAMA_HOST"] = "0.0.0.0:11434"
+            proc = subprocess.Popen(
+                [exe, "serve"],
+                env=env,
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
+            _managed_procs[eid] = proc
+        elif eid == "acestep":
+            ace_dir = TP_ROOT / "ACE-Step-1.5"
+            ace_bat = ace_dir / "start_gradio_ui.bat"
+            if not ace_bat.exists():
+                raise HTTPException(status_code=404, detail="start_gradio_ui.bat no encontrado en ACE-Step-1.5.")
+            proc = subprocess.Popen(
+                ["cmd", "/c", str(ace_bat)],
+                cwd=str(ace_dir),
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
+            _managed_procs[eid] = proc
+        elif eid == "heartmula":
+            hm_dir = TP_ROOT / "heartmula-lab"
+            hm_cmd = hm_dir / "Start VocalAiD.cmd"
+            hm_ps1 = hm_dir / "start-studio.ps1"
+            if hm_cmd.exists():
+                proc = subprocess.Popen(
+                    ["cmd", "/c", str(hm_cmd)],
+                    cwd=str(hm_dir),
+                    creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+                )
+            elif hm_ps1.exists():
+                proc = subprocess.Popen(
+                    ["powershell", "-ExecutionPolicy", "Bypass", "-File", str(hm_ps1)],
+                    cwd=str(hm_dir),
+                    creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+                )
+            else:
+                raise HTTPException(status_code=404, detail="No se encontró lanzador en heartmula-lab.")
+            _managed_procs[eid] = proc
+        elif eid == "hermes":
+            exe = _find_engine_path("hermes")
+            if not exe:
+                raise HTTPException(status_code=404, detail="Hermes Agent no está instalado.")
+            proc = subprocess.Popen(
+                [exe, "gateway", "run"],
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
+            _managed_procs[eid] = proc
+        else:
+            raise HTTPException(status_code=400, detail=f"Arranque directo aún no configurado para {eid}.")
+        _log_gpu("info", "engine_start", f"Motor {eid} arrancado")
+        return {"ok": True, "started": eid}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/engines/{eid}/stop")
+async def engine_stop(eid: str) -> dict[str, Any]:
+    procs = _engine_running_procs(eid)
+    killed = 0
+    for info in procs:
+        try:
+            psutil.Process(info["pid"]).terminate()
+            killed += 1
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    _log_gpu("info", "engine_stop", f"Motor {eid}: {killed} proceso(s) detenido(s)")
+    return {"ok": True, "stopped": killed}
+
+
+class ModelLoadRequest(BaseModel):
+    formula: str
+    model: str = ""
+    model_path: str = ""
+
+
+def _suggest_basalt_alias(model_path: str) -> str:
+    stem = Path(model_path).stem.lower()
+    if "qwen4" in stem:
+        return "qwen4"
+    if "muse" in stem and "glimmer" in stem:
+        return "muse-glimmer"
+    if "mistral" in stem:
+        return "mistral"
+    cleaned = "".join(ch if (ch.isalnum() or ch == "-") else "-" for ch in stem)
+    while "--" in cleaned:
+        cleaned = cleaned.replace("--", "-")
+    return cleaned.strip("-")[:24] or "local"
+
+
+def _basalt_supports_qwen4_flags(model_path: str) -> bool:
+    """Only Qwen4 models in Basalt-Ada currently support --ple-io / --drafter / --vision."""
+    return "qwen4" in str(model_path or "").lower()
+
+
+def _sanitize_basalt_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    item = dict(entry)
+    mpath = str(item.get("model", ""))
+    if not _basalt_supports_qwen4_flags(mpath):
+        item.pop("ple-io", None)
+        item.pop("drafter", None)
+        item.pop("vision", None)
+    return item
+
+
+def _sanitize_basalt_config_file(cfg_path: Path) -> bool:
+    if not cfg_path.exists():
+        return False
+    try:
+        doc = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    models = doc.get("models")
+    if not isinstance(models, list):
+        return False
+    changed = False
+    new_models: list[dict[str, Any]] = []
+    for m in models:
+        if not isinstance(m, dict):
+            continue
+        cleaned = _sanitize_basalt_entry(m)
+        if cleaned != m:
+            changed = True
+        new_models.append(cleaned)
+    if changed:
+        doc["models"] = new_models
+        cfg_path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return changed
+
+
+def _build_basalt_models_list(
+    primary_entry: dict[str, Any],
+    existing_models: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    primary_entry = _sanitize_basalt_entry(primary_entry)
+    primary_path = str(primary_entry.get("model", "")).strip()
+    primary_key = primary_path.lower()
+    result: list[dict[str, Any]] = [primary_entry]
+    seen_paths: set[str] = {primary_key} if primary_key else set()
+    seen_aliases: set[str] = {str(primary_entry.get("alias", "")).strip().lower()}
+
+    def _add_entry(entry: dict[str, Any]) -> None:
+        mpath = str(entry.get("model", "")).strip()
+        if not mpath or mpath.lower() in seen_paths:
+            return
+        alias = str(entry.get("alias", "")).strip() or _suggest_basalt_alias(mpath)
+        base_alias = alias
+        n = 2
+        while alias.lower() in seen_aliases:
+            alias = f"{base_alias}-{n}"
+            n += 1
+        item = _sanitize_basalt_entry(entry)
+        item["alias"] = alias
+        result.append(item)
+        seen_paths.add(mpath.lower())
+        seen_aliases.add(alias.lower())
+
+    for m in (existing_models or []):
+        if isinstance(m, dict):
+            _add_entry(m)
+
+    try:
+        scanned = scan_local_models(load_config())
+        for m in scanned.get("models", []):
+            if str(m.get("ext", "")).lower() == ".basalt":
+                mpath = str(m["path"])
+                if mpath.lower() in seen_paths:
+                    continue
+                template: dict[str, Any] = {
+                    "model": mpath,
+                    "alias": _suggest_basalt_alias(mpath),
+                    "gpu": primary_entry.get("gpu", 0),
+                    "kv": primary_entry.get("kv", "int8"),
+                    "max-context": primary_entry.get("max-context", 131072),
+                }
+                if _basalt_supports_qwen4_flags(mpath):
+                    template["ple-io"] = primary_entry.get("ple-io", "ram")
+                    if "drafter" in primary_entry:
+                        template["drafter"] = primary_entry["drafter"]
+                    if "vision" in primary_entry:
+                        template["vision"] = primary_entry["vision"]
+                _add_entry(template)
+    except Exception:
+        pass
+
+    return result
+
+
+@app.post("/api/models/load")
+async def load_model_action(req: ModelLoadRequest) -> dict[str, Any]:
+    formula = req.formula.lower()
+    if formula in ("basalt-ada", "basalt"):
+        # If a specific .basalt path was passed, set it as primary while keeping all other .basalt models registered
+        chosen_alias = req.model.strip()
+        if req.model_path and req.model_path.lower().endswith(".basalt"):
+            local_p, lan_p = BASALT_CONFIG_FILES
+            suggested = _suggest_basalt_alias(req.model_path)
+            if not chosen_alias or (chosen_alias.lower() == "qwen4" and not _basalt_supports_qwen4_flags(req.model_path)):
+                chosen_alias = suggested
+            for cp in (local_p, lan_p):
+                if cp.exists():
+                    doc = json.loads(cp.read_text(encoding="utf-8"))
+                    existing = doc.get("models") or []
+                    base = dict(existing[0]) if existing and isinstance(existing[0], dict) else {"gpu": 0, "kv": "int8", "max-context": 131072}
+                    base["model"] = req.model_path
+                    base["alias"] = chosen_alias
+                    doc["models"] = _build_basalt_models_list(base, existing)
+                    cp.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+        # Ensure Basalt-Ada is running; if already running, wake & warm up
+        if not _engine_running_procs("basalt-ada"):
+            await engine_start("basalt-ada")
+            return {"ok": True, "message": "Iniciando Basalt-Ada en :8080 (modo lazy/arranque)..."}
+
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                await client.post("http://127.0.0.1:8080/wake", json={})
+                r = await client.post(
+                    "http://127.0.0.1:8080/v1/chat/completions",
+                    json={
+                        "model": chosen_alias or "local",
+                        "messages": [{"role": "user", "content": "ok"}],
+                        "max_tokens": 1,
+                    },
+                )
+            return {"ok": r.status_code == 200, "status_code": r.status_code, "message": "Petición de carga enviada a Basalt-Ada."}
+        except Exception as exc:
+            return {"ok": False, "message": f"No se pudo cargar en Basalt-Ada: {exc}"}
+
+    if formula == "basalt-ampere":
+        if not _engine_running_procs("basalt-ampere"):
+            await engine_start("basalt-ampere")
+            return {"ok": True, "message": "Iniciando Basalt-Ampere en :8083..."}
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                await client.post("http://127.0.0.1:8083/wake", json={})
+                r = await client.post(
+                    "http://127.0.0.1:8083/v1/chat/completions",
+                    json={
+                        "model": req.model.strip() or "local",
+                        "messages": [{"role": "user", "content": "ok"}],
+                        "max_tokens": 1,
+                    },
+                )
+            return {"ok": r.status_code == 200, "status_code": r.status_code, "message": "Petición de carga enviada a Basalt-Ampere."}
+        except Exception as exc:
+            return {"ok": False, "message": f"No se pudo cargar en Basalt-Ampere: {exc}"}
+
+    if formula in ("wizza", "wizza-engine"):
+        if not _engine_running_procs("wizza"):
+            await engine_start("wizza")
+            return {"ok": True, "message": "Iniciando Wizza Engine (:8090) para cargar tu GGUF..."}
+        return {"ok": True, "message": "Wizza Engine ya está activo en :8090; selecciona el modelo GGUF en su interfaz Studio."}
+
+    if formula in ("unsloth", "gguf", "unsloth / gguf"):
+        if not _engine_running_procs("unsloth"):
+            await engine_start("unsloth")
+            return {"ok": True, "message": "Abriendo Unsloth Desktop (:8888) para cargar tu GGUF..."}
+        return {"ok": True, "message": "Unsloth Desktop ya está abierto en :8888; selecciona el archivo GGUF ahí."}
+
+    if formula == "ollama":
+        try:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                r = await client.post(
+                    "http://127.0.0.1:11434/api/generate",
+                    json={"model": req.model, "keep_alive": "15m"},
+                )
+            return {"ok": r.status_code == 200, "status_code": r.status_code, "message": f"Modelo {req.model} cargado en Ollama."}
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
+
+    raise HTTPException(status_code=400, detail=f"Carga remota no implementada para {formula}.")
+
+
+@app.post("/api/models/unload")
+async def unload_model_action(req: ModelLoadRequest) -> dict[str, Any]:
+    formula = req.formula.lower()
+    if formula in ("basalt-ada", "basalt"):
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                r = await client.post("http://127.0.0.1:8080/pause", json={"unload": True})
+            return {"ok": r.status_code == 200, "detail": r.text[:240], "message": "Orden de descarga de VRAM enviada a Basalt-Ada."}
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Basalt-Ada no responde: {exc}")
+
+    if formula == "basalt-ampere":
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                r = await client.post("http://127.0.0.1:8083/pause", json={"unload": True})
+            return {"ok": r.status_code == 200, "detail": r.text[:240], "message": "Orden de descarga de VRAM enviada a Basalt-Ampere."}
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Basalt-Ampere no responde: {exc}")
+
+    if formula in ("wizza", "wizza-engine"):
+        if not _engine_running_procs("wizza"):
+            await engine_start("wizza")
+            return {"ok": True, "message": "Iniciando Wizza Engine (:8090) para cargar tu GGUF..."}
+        return {"ok": True, "message": "Wizza Engine ya está activo en :8090; selecciona el modelo GGUF en su interfaz Studio."}
+
+    if formula in ("unsloth", "gguf", "unsloth / gguf"):
+        if not _engine_running_procs("unsloth"):
+            await engine_start("unsloth")
+            return {"ok": True, "message": "Abriendo Unsloth Desktop (:8888) para cargar tu GGUF..."}
+        return {"ok": True, "message": "Unsloth Desktop ya está abierto en :8888; selecciona el archivo GGUF ahí."}
+
+    if formula == "ollama":
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                r = await client.post(
+                    "http://127.0.0.1:11434/api/generate",
+                    json={"model": req.model, "keep_alive": 0},
+                )
+            return {"ok": r.status_code == 200, "message": f"Modelo {req.model} descargado de Ollama."}
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
+
+    raise HTTPException(status_code=400, detail=f"Usa 'Detener' en el gestor de motores para liberar VRAM de {formula}.")
+
+
+# ---------------------------------------------------------------------------
+# Basalt-Ada Live Status & Console Log Tail (for headless remote use)
+# ---------------------------------------------------------------------------
+
+def _read_basalt_engine_log(max_lines: int = 40) -> tuple[str | None, list[str]]:
+    cache_root = Path.home() / ".cache" / "basalt"
+    if not cache_root.exists():
+        return None, []
+    logs = sorted(cache_root.glob("*/engine.log"), key=lambda p: p.stat().st_mtime, reverse=True)
+    if not logs:
+        return None, []
+    log_file = logs[0]
+    try:
+        raw = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+        return str(log_file), raw[-max_lines:]
+    except Exception:
+        return str(log_file), []
+
+
+@app.get("/api/basalt/live")
+async def basalt_live() -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "online": False,
+        "loaded": False,
+        "load_percent": None,
+        "load_gib": None,
+        "models": [],
+        "api_logs": [],
+        "engine_log_path": None,
+        "engine_log_lines": [],
+        "error": None,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=1.2) as client:
+            h = await client.get("http://127.0.0.1:8080/health")
+            out["online"] = h.status_code in (200, 503)
+            if h.status_code in (200, 503):
+                try:
+                    hd = h.json()
+                    out["loaded"] = bool(hd.get("loaded", False))
+                    load_obj = hd.get("load") or {}
+                    if isinstance(load_obj, dict):
+                        out["load_percent"] = load_obj.get("percent")
+                        out["load_gib"] = load_obj.get("gib")
+                    elif hd.get("progress") is not None:
+                        out["load_percent"] = round(float(hd["progress"]) * 100, 1)
+                except Exception:
+                    pass
+
+            try:
+                m = await client.get("http://127.0.0.1:8080/v1/models")
+                if m.status_code == 200:
+                    md = m.json()
+                    for item in (md.get("data") or []):
+                        if isinstance(item, dict):
+                            out["models"].append({
+                                "id": item.get("id", "?"),
+                                "status": item.get("status", "unknown"),
+                            })
+            except Exception:
+                pass
+
+            try:
+                lg = await client.get("http://127.0.0.1:8080/api/logs")
+                if lg.status_code == 200:
+                    ld = lg.json()
+                    if isinstance(ld, dict) and isinstance(ld.get("lines"), list):
+                        out["api_logs"] = [str(x) for x in ld["lines"][-40:]]
+                    elif isinstance(ld, list):
+                        out["api_logs"] = [str(x) for x in ld[-40:]]
+            except Exception:
+                pass
+    except Exception as exc:
+        out["error"] = type(exc).__name__
+
+    log_path, log_lines = _read_basalt_engine_log(40)
+    out["engine_log_path"] = log_path
+    out["engine_log_lines"] = log_lines
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Basalt-Ada Micro-Configurations Editor
+# ---------------------------------------------------------------------------
+
+BASALT_CONFIG_FILES = [
+    BASALT_ROOT / "basalt_config.json",
+    BASALT_ROOT / "basalt_config_lan.json",
+]
+
+
+@app.get("/api/basalt/config")
+async def get_basalt_config() -> dict[str, Any]:
+    local_cfg_p, lan_cfg_p = BASALT_CONFIG_FILES
+    if not lan_cfg_p.exists() and not local_cfg_p.exists():
+        return {"exists": False, "settings": None, "files": [str(p) for p in BASALT_CONFIG_FILES]}
+
+    src = lan_cfg_p if lan_cfg_p.exists() else local_cfg_p
+    data = json.loads(src.read_text(encoding="utf-8"))
+    models_list = data.get("models") or []
+    model_entry = models_list[0] if models_list else {}
+    model_path = str(model_entry.get("model", ""))
+    supports_q4 = _basalt_supports_qwen4_flags(model_path)
+    srv = data.get("server") or {}
+    return {
+        "exists": True,
+        "files": [str(p) for p in BASALT_CONFIG_FILES],
+        "models": [
+            {
+                "model": str(m.get("model", "")),
+                "alias": str(m.get("alias") or _suggest_basalt_alias(str(m.get("model", "")))),
+            }
+            for m in models_list
+            if isinstance(m, dict) and m.get("model")
+        ],
+        "settings": {
+            "model": model_path,
+            "alias": model_entry.get("alias") or _suggest_basalt_alias(model_path),
+            "kv": model_entry.get("kv", "int8"),
+            "max_context": int(model_entry.get("max-context", 131072)),
+            "ple_io": model_entry.get("ple-io", "ram") if supports_q4 else "off",
+            "drafter": model_entry.get("drafter", "mtp") if supports_q4 else "none",
+            "vision": model_entry.get("vision", "off") if supports_q4 else "off",
+            "supports_qwen4_flags": supports_q4,
+            "lazy": bool(srv.get("lazy", True)),
+            "port": int(srv.get("port", 8080)),
+        },
+    }
+
+
+class BasaltConfigUpdate(BaseModel):
+    model: str
+    alias: str = ""
+    kv: str = "int8"
+    max_context: int = 131072
+    ple_io: str = "ram"
+    drafter: str = "mtp"
+    vision: str = "dynamic"
+    lazy: bool = True
+    port: int = 8080
+
+
+@app.post("/api/basalt/config")
+async def save_basalt_config(req: BasaltConfigUpdate) -> dict[str, Any]:
+    local_cfg_p, lan_cfg_p = BASALT_CONFIG_FILES
+    if not local_cfg_p.parent.exists():
+        raise HTTPException(status_code=404, detail="No se encontró la carpeta de Basalt-Ada.")
+
+    mpath = req.model.strip()
+    supports_q4 = _basalt_supports_qwen4_flags(mpath)
+    alias = req.alias.strip() or _suggest_basalt_alias(mpath)
+    model_entry: dict[str, Any] = {
+        "model": mpath,
+        "alias": alias,
+        "gpu": 0,
+        "kv": req.kv,
+        "max-context": int(req.max_context),
+    }
+    if supports_q4:
+        if req.ple_io and req.ple_io != "off":
+            model_entry["ple-io"] = req.ple_io
+        if req.drafter and req.drafter != "none":
+            model_entry["drafter"] = req.drafter
+        if req.vision and req.vision != "off":
+            model_entry["vision"] = req.vision
+
+    existing_models: list[dict[str, Any]] = []
+    for cp in (lan_cfg_p, local_cfg_p):
+        if cp.exists():
+            try:
+                existing_models = json.loads(cp.read_text(encoding="utf-8")).get("models") or []
+                break
+            except Exception:
+                pass
+
+    models_list = _build_basalt_models_list(model_entry, existing_models)
+    primary = models_list[0]
+
+    local_doc = {
+        "version": 2,
+        "models": models_list,
+        "server": {
+            "host": "127.0.0.1",
+            "port": int(req.port),
+            "lazy": bool(req.lazy),
+        },
+    }
+    lan_doc = {
+        "version": 2,
+        "models": models_list,
+        "server": {
+            "host": "0.0.0.0",
+            "port": int(req.port),
+            "lazy": bool(req.lazy),
+            "allowed-host": ["*"],
+        },
+    }
+    local_cfg_p.write_text(json.dumps(local_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    lan_cfg_p.write_text(json.dumps(lan_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return {
+        "ok": True,
+        "files": [str(local_cfg_p), str(lan_cfg_p)],
+        "models_count": len(models_list),
+        "aliases": [m.get("alias") for m in models_list],
+        "settings": {
+            "model": primary.get("model", ""),
+            "alias": primary.get("alias", alias),
+            "kv": primary.get("kv", req.kv),
+            "max_context": int(primary.get("max-context", req.max_context)),
+            "ple_io": primary.get("ple-io", "off") if supports_q4 else "off",
+            "drafter": primary.get("drafter", "none") if supports_q4 else "none",
+            "vision": primary.get("vision", "off") if supports_q4 else "off",
+            "supports_qwen4_flags": supports_q4,
+            "lazy": bool(req.lazy),
+            "port": int(req.port),
+        },
+    }
+
+
+@app.get("/api/config")
+async def get_config() -> dict[str, Any]:
+    return load_config()
+
+
+def _detect_lan_ip() -> str:
+    import socket
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
+
+
+@app.get("/api/network")
+async def get_network() -> dict[str, Any]:
+    return {
+        "lan_ip": _detect_lan_ip(),
+        "hub_port": 8765,
+        "basalt_port": 8080,
+    }
+
+
+def _tcp_open(port: int, host: str = "127.0.0.1", timeout: float = 0.15) -> bool:
+    import socket
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+@app.get("/api/frontends")
+async def list_frontends() -> dict[str, Any]:
+    catalog = [
+        {"id": "hub", "name": "click-click-chat", "category": "Panel", "desc": "Este panel de control local.", "port": 8765, "path": "/", "api_path": None, "engine_id": None},
+        {"id": "hermes-web", "name": "Hermes Agent Webapp", "category": "Agente AI", "desc": "Interfaz web del gateway de Hermes Agent (además de Telegram).", "port": 9120, "path": "/", "api_path": None, "engine_id": "hermes"},
+        {"id": "hermes-dash", "name": "Hermes Dashboard (legacy)", "category": "Agente AI", "desc": "Dashboard web clásico de Hermes Agent.", "port": 9119, "path": "/", "api_path": None, "engine_id": "hermes"},
+        {"id": "basalt-ada", "name": "Basalt-Ada / Strata", "category": "LLM / Visión", "desc": "Motor principal para modelos .basalt (API OpenAI).", "port": 8080, "path": "/", "api_path": "/v1", "engine_id": "basalt-ada"},
+        {"id": "basalt-ampere", "name": "Basalt-Ampere", "category": "LLM / Visión (Ampere)", "desc": "Motor .basalt optimizado para NVIDIA Ampere (RTX 30xx / A100 / A6000).", "port": 8083, "path": "/", "api_path": "/v1", "engine_id": "basalt-ampere"},
+        {"id": "wizza", "name": "Wizza Engine", "category": "LLM / Visión", "desc": "Motor GGUF CUDA con Auto Pack y AutoTune.", "port": 8090, "path": "/", "api_path": "/v1", "engine_id": "wizza"},
+        {"id": "qengine", "name": "QEngine (Blackwell)", "category": "LLM / MoE", "desc": "Motor MIT para RTX 30/40/50 y Blackwell (API OpenAI + Anthropic).", "port": 8004, "path": "/", "api_path": "/v1", "engine_id": "qengine"},
+        {"id": "llama-server", "name": "llama-server (llama.cpp)", "category": "LLM", "desc": "Interfaz web y API OpenAI de llama.cpp.", "port": 8081, "path": "/", "api_path": "/v1", "engine_id": None},
+        {"id": "unsloth", "name": "Unsloth Server", "category": "LLM / QLoRA", "desc": "Servidor y API de Unsloth Desktop.", "port": 8888, "path": "/", "api_path": "/v1", "engine_id": "unsloth"},
+        {"id": "ollama", "name": "Ollama", "category": "LLM", "desc": "API local de modelos GGUF (Ollama).", "port": 11434, "path": "/", "api_path": "/v1", "engine_id": "ollama"},
+        {"id": "mlx-lm", "name": "MLX LM Server", "category": "LLM (MLX)", "desc": "Servidor OpenAI-compatible para Apple Silicon (Metal/MLX).", "port": 8082, "path": "/", "api_path": "/v1", "engine_id": "mlx-lm"},
+        {"id": "mlx-vlm", "name": "MLX VLM Server", "category": "LLM / Visión (MLX)", "desc": "Servidor multimodal OpenAI-compatible para Apple Silicon (Metal/MLX).", "port": 8084, "path": "/", "api_path": "/v1", "engine_id": "mlx-vlm"},
+        {"id": "lmstudio", "name": "LM Studio", "category": "LLM", "desc": "Servidor local OpenAI-compatible de LM Studio.", "port": 1234, "path": "/", "api_path": "/v1", "engine_id": "lmstudio"},
+        {"id": "comfyui", "name": "ComfyUI", "category": "Imagen / 3D", "desc": "Interfaz web por nodos (FLUX, TRELLIS.2).", "port": 8188, "path": "/", "api_path": None, "engine_id": "comfyui"},
+    ]
+
+    if not _gpu_name_cache:
+        await asyncio.to_thread(_sample_gpu_sync)
+    gpu_arch = _detect_gpu_arch(_gpu_name_cache)
+
+    def _probe_all() -> list[dict[str, Any]]:
+        out = []
+        for item in catalog:
+            port = int(item["port"])
+            online = True if item["id"] == "hub" else _tcp_open(port)
+            eid = item["engine_id"]
+            installed = bool(_find_engine_path(eid)) if eid and eid in ENGINE_SPECS else None
+            can_start = bool(installed) and eid in ("basalt-ada", "basalt-ampere", "wizza", "qengine", "unsloth", "ollama", "acestep", "heartmula", "hermes")
+            arch_compat = _engine_arch_compat(eid, gpu_arch) if eid and eid in ENGINE_SPECS else None
+            out.append({
+                **item,
+                "online": online,
+                "installed": installed,
+                "can_start": can_start,
+                "arch_compat": arch_compat,
+            })
+        return out
+
+    items = await asyncio.to_thread(_probe_all)
+    return {"frontends": items, "lan_ip": _detect_lan_ip(), "gpu_arch": gpu_arch}
+
+
+def _is_windows_admin() -> bool:
+    try:
+        import ctypes
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def _query_gpu_power() -> dict[str, Any]:
+    res = subprocess.run(
+        [
+            "nvidia-smi",
+            "--query-gpu=name,power.draw,power.limit,power.min_limit,power.default_limit,power.max_limit",
+            "--format=csv,noheader,nounits",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    if res.returncode != 0 or not res.stdout.strip():
+        raise RuntimeError(res.stderr.strip() or "nvidia-smi no devolvió datos")
+    line = res.stdout.strip().splitlines()[0]
+    parts = [p.strip() for p in line.split(",")]
+    if len(parts) < 6:
+        raise RuntimeError(f"Formato inesperado de nvidia-smi: {line}")
+    return {
+        "name": parts[0],
+        "draw_w": round(float(parts[1]), 1),
+        "limit_w": round(float(parts[2]), 1),
+        "min_w": int(round(float(parts[3]))),
+        "default_w": int(round(float(parts[4]))),
+        "max_w": int(round(float(parts[5]))),
+        "is_admin": _is_windows_admin(),
+    }
+
+
+@app.get("/api/gpu/power")
+async def get_gpu_power() -> dict[str, Any]:
+    try:
+        return await asyncio.to_thread(_query_gpu_power)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"No se pudo leer el Power Limit de la GPU: {exc}")
+
+
+class GpuPowerRequest(BaseModel):
+    limit_w: int
+
+
+@app.post("/api/gpu/power")
+async def set_gpu_power(req: GpuPowerRequest) -> dict[str, Any]:
+    try:
+        info = await asyncio.to_thread(_query_gpu_power)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"No se pudo consultar la GPU: {exc}")
+
+    target = int(req.limit_w)
+    if target < info["min_w"] or target > info["max_w"]:
+        raise HTTPException(
+            status_code=400,
+            detail=f"El límite debe estar entre {info['min_w']} W y {info['max_w']} W.",
+        )
+
+    cmd = ["nvidia-smi", "-pl", str(target)]
+    try:
+        res = await asyncio.to_thread(
+            lambda: subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    if res.returncode != 0:
+        msg = (res.stdout + " " + res.stderr).strip()
+        if "Insufficient Permissions" in msg or "permission" in msg.lower() or not info["is_admin"]:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Permisos insuficientes: ejecuta click-click-chat como Administrador o lanza 'nvidia-smi -pl {target}' en una terminal Admin.",
+            )
+        raise HTTPException(status_code=500, detail=msg or f"nvidia-smi salió con código {res.returncode}")
+
+    updated = await asyncio.to_thread(_query_gpu_power)
+    _log_gpu("info", "power_limit", f"Power Limit {info['limit_w']:.0f} W -> {target} W")
+    return {"ok": True, "gpu": updated, "message": f"Power Limit fijado en {target} W"}
+
+
+@app.get("/api/gpu/status")
+async def gpu_status() -> dict[str, Any]:
+    row = None
+    try:
+        with _telemetry_conn() as conn:
+            cur = conn.execute("SELECT * FROM gpu_samples ORDER BY ts DESC LIMIT 1")
+            cols = [d[0] for d in cur.description] if cur.description else []
+            r = cur.fetchone()
+            if r:
+                row = dict(zip(cols, r))
+    except Exception:
+        pass
+    if not row or not _gpu_name_cache:
+        s = await asyncio.to_thread(_sample_gpu_sync)
+        if s:
+            await asyncio.to_thread(_insert_gpu_sample, s)
+            row = {"ts": time.time(), **s}
+    gpu_name = (row or {}).get("name") or _gpu_name_cache
+    return {
+        **(row or {}),
+        "name": gpu_name,
+        "form_factor": _detect_gpu_form_factor(gpu_name),
+        "is_admin": _is_windows_admin(),
+    }
+
+
+@app.get("/api/gpu/history")
+async def gpu_history(rng: str = Query("1h", alias="range")) -> dict[str, Any]:
+    span = _GPU_RANGES.get(rng, _GPU_RANGES["1h"])
+    since = time.time() - span
+    cols = "ts,draw_w,limit_w,temp_c,fan_pct,util_gpu,util_mem,vram_used_mb,vram_total_mb,clk_core_mhz,clk_mem_mhz,pstate,active_model,tokens_per_s"
+    with _telemetry_conn() as conn:
+        cur = conn.execute(f"SELECT {cols} FROM gpu_samples WHERE ts >= ? ORDER BY ts", (since,))
+        names = [d[0] for d in cur.description]
+        raw = [dict(zip(names, r)) for r in cur.fetchall()]
+        cur = conn.execute("SELECT ts,engine,model,prompt_tokens,completion_tokens,duration_s,tok_s,energy_wh FROM token_events WHERE ts >= ? ORDER BY ts", (since,))
+        ev_names = [d[0] for d in cur.description]
+        events = [dict(zip(ev_names, r)) for r in cur.fetchall()]
+    # Downsample to <=240 buckets, averaging numerics and keeping last non-null strings
+    points: list[dict[str, Any]] = []
+    if len(raw) > 240:
+        bucket = span / 240
+        groups: dict[int, list[dict[str, Any]]] = {}
+        for r in raw:
+            groups.setdefault(int((r["ts"] - since) // bucket), []).append(r)
+        for k in sorted(groups):
+            g = groups[k]
+            avg: dict[str, Any] = {}
+            for c in names:
+                if c != "ts":
+                    vals = [x[c] for x in g if x.get(c) is not None]
+                    if not vals:
+                        avg[c] = None
+                    elif all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in vals):
+                        avg[c] = sum(vals) / len(vals)
+                    else:
+                        avg[c] = vals[-1]
+            points.append({"ts": sum(x["ts"] for x in g) / len(g), **avg})
+    else:
+        points = raw
+    kwh = 0.0
+    for i in range(1, len(raw)):
+        w0, w1 = raw[i - 1].get("draw_w"), raw[i].get("draw_w")
+        dt = raw[i]["ts"] - raw[i - 1]["ts"]
+        if w0 is not None and w1 is not None and dt > 0:
+            # Clamp large gaps (e.g. PC asleep/off) so phantom energy isn't added
+            kwh += ((w0 + w1) * 0.5) * min(dt, 300.0) / 3.6e6
+    return {"range": rng, "points": points, "token_events": events, "energy_kwh": round(kwh, 4)}
+
+
+@app.get("/api/gpu/logs")
+async def gpu_logs(limit: int = Query(100)) -> dict[str, Any]:
+    limit = max(1, min(int(limit), 500))
+    with _telemetry_conn() as conn:
+        cur = conn.execute("SELECT ts,level,event,details FROM gpu_logs ORDER BY ts DESC LIMIT ?", (limit,))
+        return {"logs": [{"ts": r[0], "level": r[1], "event": r[2], "details": r[3]} for r in cur.fetchall()]}
+
+
+class GpuTokenEvent(BaseModel):
+    engine: str = ""
+    model: str = ""
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    duration_s: float = 0
+    tok_s: float | None = None
+
+
+def _record_token_event(engine: str, model: str, prompt_tokens: int, completion_tokens: int, duration_s: float, tok_s: float | None) -> dict[str, Any]:
+    draw = None
+    try:
+        with _telemetry_conn() as conn:
+            r = conn.execute("SELECT draw_w FROM gpu_samples ORDER BY ts DESC LIMIT 1").fetchone()
+            draw = r[0] if r else None
+    except Exception:
+        pass
+    energy_wh = (draw or 0.0) * duration_s / 3600
+    with _telemetry_conn() as conn:
+        conn.execute("INSERT INTO token_events(ts, engine, model, prompt_tokens, completion_tokens, duration_s, tok_s, energy_wh) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                     (time.time(), engine, model, prompt_tokens, completion_tokens, duration_s, tok_s, energy_wh))
+        conn.commit()
+    _log_gpu("info", "token_event", f"{model}: {completion_tokens} tokens en {duration_s:.1f}s ({(tok_s or 0):.1f} tok/s)")
+    return {"tok_s": tok_s, "energy_wh": energy_wh}
+
+
+@app.post("/api/gpu/token-event")
+async def gpu_token_event(req: GpuTokenEvent) -> dict[str, Any]:
+    tok_s = req.tok_s if req.tok_s is not None else (req.completion_tokens / req.duration_s if req.duration_s else 0.0)
+    res = await asyncio.to_thread(_record_token_event, req.engine, req.model, req.prompt_tokens, req.completion_tokens, req.duration_s, tok_s)
+    return {"ok": True, **res}
+
+
+# ==================== Swarm LAN (ver swar_design.md) ====================
+
+def _is_local_request(req: Request) -> bool:
+    return swarm.is_local_host(req.client.host if req.client else None)
+
+
+def _public_peer(peer: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in peer.items() if k != "token"}
+
+
+@app.get("/api/swarm/status")
+async def swarm_status() -> dict[str, Any]:
+    peers = swarm.list_peers()
+    live = await asyncio.gather(*(swarm.peer_live(p) for p in peers))
+    paired = [{**_public_peer(p), "live": lv} for p, lv in zip(peers, live)]
+    return {
+        "self": swarm.self_info(),
+        "pin_active": True,
+        "discovered_peers": swarm.discovered_peers(),
+        "paired_peers": paired,
+    }
+
+
+@app.get("/api/swarm/pin")
+async def swarm_pin(req: Request) -> dict[str, Any]:
+    if not _is_local_request(req):
+        raise HTTPException(status_code=403, detail="El PIN solo es visible en el equipo servidor.")
+    return swarm.pairing.snapshot()
+
+
+@app.post("/api/swarm/pin/rotate")
+async def swarm_pin_rotate(req: Request) -> dict[str, Any]:
+    if not _is_local_request(req):
+        raise HTTPException(status_code=403, detail="El PIN solo es visible en el equipo servidor.")
+    return swarm.pairing.rotate()
+
+
+class SwarmPairAccept(BaseModel):
+    code: str = ""
+    peer_id: str = ""
+    peer_name: str = ""
+    peer_os: str = ""
+    peer_base_url: str = ""
+
+
+@app.post("/api/swarm/pair/accept")
+async def swarm_pair_accept(req: SwarmPairAccept) -> JSONResponse:
+    peer_id = req.peer_id.strip()
+    peer_url = req.peer_base_url.strip().rstrip("/")
+    if not peer_id or not re.match(r"^https?://", peer_url, re.IGNORECASE):
+        return JSONResponse(status_code=400, content={"ok": False, "error": "peer_id o peer_base_url inválido."})
+    status, payload = swarm.pairing.attempt(req.code)
+    if status != 200:
+        return JSONResponse(status_code=status, content=payload)
+    # Guardamos el peer con el token compartido que acabamos de generar.
+    swarm.add_peer({
+        "id": peer_id, "name": req.peer_name.strip() or peer_id, "os": req.peer_os.strip(),
+        "base_url": peer_url, "token": payload["token"],
+        "paired_at": time.time(), "enabled": True,
+    })
+    me = swarm.self_info()
+    _log_gpu("info", "swarm_pair", f"Peer '{req.peer_name}' ({peer_url}) emparejado")
+    return JSONResponse(status_code=200, content={
+        "ok": True, "token": payload["token"],
+        "node": {"id": me["id"], "name": me["name"], "os": me["os"]},
+    })
+
+
+class SwarmPairInitiate(BaseModel):
+    target_url: str
+    code: str
+
+
+@app.post("/api/swarm/pair/initiate")
+async def swarm_pair_initiate(req: SwarmPairInitiate, http_req: Request) -> Any:
+    if not _is_local_request(http_req):
+        raise HTTPException(status_code=403, detail="Solo disponible desde localhost.")
+    me = swarm.self_info()
+    target = req.target_url.strip().rstrip("/")
+    if not re.match(r"^https?://", target, re.IGNORECASE):
+        raise HTTPException(status_code=400, detail="target_url debe empezar por http:// o https://.")
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.post(f"{target}/api/swarm/pair/accept", json={
+                "code": req.code, "peer_id": me["id"], "peer_name": me["name"],
+                "peer_os": me["os"], "peer_base_url": swarm.lan_base_url(),
+            })
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"No se pudo contactar {target}: {exc}")
+    body = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {"error": resp.text[:200]}
+    if resp.status_code != 200:
+        return JSONResponse(status_code=resp.status_code, content=body)
+    # Guardamos el peer remoto con el token que nos devolvió (mismo secreto compartido).
+    swarm.add_peer({
+        "id": (body.get("node") or {}).get("id", ""), "name": (body.get("node") or {}).get("name", ""),
+        "os": (body.get("node") or {}).get("os", ""), "base_url": target,
+        "token": body.get("token", ""), "paired_at": time.time(), "enabled": True,
+    })
+    _log_gpu("info", "swarm_pair", f"Peer emparejado en {target}")
+    return {"ok": True, "node": body.get("node"), "peers": [_public_peer(p) for p in swarm.list_peers()]}
+
+
+@app.delete("/api/swarm/peers/{peer_id}")
+async def swarm_peer_delete(peer_id: str, http_req: Request) -> dict[str, Any]:
+    if not _is_local_request(http_req):
+        raise HTTPException(status_code=403, detail="Solo disponible desde localhost.")
+    removed = swarm.remove_peer(peer_id)
+    return {"ok": removed, "peers": [_public_peer(p) for p in swarm.list_peers()]}
+
+
+@app.get("/api/swarm/info")
+async def swarm_info(req: Request) -> dict[str, Any]:
+    auth = req.headers.get("authorization", "")
+    token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    if not swarm.verify_token(token):
+        raise HTTPException(status_code=403, detail="Token de peer inválido")
+    me = swarm.self_info()
+    cfg = load_config()
+    ep_results = await asyncio.gather(*(probe_endpoint(ep) for ep in cfg.get("endpoints", [])))
+    models = []
+    for ep in ep_results:
+        if ep["online"]:
+            for mid in ep["models"]:
+                models.append({"id": mid, "engine": ep.get("name"), "loaded": True, "max_context": None})
+    gpu: dict[str, Any] | None = None
+    try:
+        with _telemetry_conn() as conn:
+            cur = conn.execute("SELECT draw_w, vram_used_mb, vram_total_mb FROM gpu_samples ORDER BY ts DESC LIMIT 1")
+            if (r := cur.fetchone()):
+                gpu = {"name": _gpu_name_cache, "used_gb": round((r[1] or 0) / 1024, 1), "total_gb": round((r[2] or 0) / 1024, 1)}
+    except Exception:
+        pass
+    return {"id": me["id"], "name": me["name"], "os": me["os"], "online": True, "models": models, "gpu": gpu}
+
+
+@app.on_event("startup")
+async def _startup_swarm_beacon() -> None:
+    asyncio.create_task(swarm.beacon_main())
+
+
+# ==================== Proxy OpenAI-compatible (/v1/*) — swar_design.md §6 ====================
+# ponytail: sin auth en localhost; desde LAN solo con token de peer emparejado.
+
+def _proxy_allowed(req: Request) -> bool:
+    if _is_local_request(req):
+        return True
+    auth = req.headers.get("authorization", "")
+    token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    return swarm.verify_token(token)
+
+
+async def _online_endpoints() -> list[dict[str, Any]]:
+    cfg = load_config()
+    eps = await asyncio.gather(*(probe_endpoint(ep) for ep in cfg.get("endpoints", [])))
+    return [ep for ep in eps if ep["online"]]
+
+
+@app.get("/v1/models")
+async def v1_models(req: Request) -> JSONResponse:
+    if not _proxy_allowed(req):
+        raise HTTPException(status_code=403, detail="Token de peer requerido fuera de localhost.")
+    data: list[dict[str, Any]] = []
+    for ep in await _online_endpoints():
+        for mid in ep["models"]:
+            data.append({"id": mid, "object": "model", "owned_by": ep["name"]})
+    peers = swarm.list_peers()
+    live = await asyncio.gather(*(swarm.peer_live(p) for p in peers))
+    for p, lv in zip(peers, live):
+        if not lv.get("online"):
+            continue
+        for m in lv.get("models") or []:
+            mid = m.get("id") if isinstance(m, dict) else str(m)
+            data.append({"id": f"{p['name']}/{mid}", "object": "model", "owned_by": p["name"]})
+    return JSONResponse({"object": "list", "data": data})
+
+
+_PROXY_TIMEOUT = httpx.Timeout(connect=5.0, read=300.0, write=30.0, pool=10.0)
+
+
+@app.get("/api/anti-loop/config")
+async def get_anti_loop_config() -> dict[str, Any]:
+    return {"settings": anti_loop.get_settings(load_config())}
+
+
+@app.post("/api/anti-loop/config")
+async def save_anti_loop_config(req: Request) -> dict[str, Any]:
+    if not _is_local_request(req):
+        raise HTTPException(status_code=403, detail="Solo disponible desde localhost.")
+    body = await req.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="JSON inválido")
+    cfg = load_config()
+    merged = anti_loop.get_settings({"anti_loop": {**anti_loop.get_settings(cfg), **body}})
+    cfg["anti_loop"] = merged
+    save_config(cfg)
+    return {"ok": True, "settings": merged}
+
+
+@app.post("/v1/chat/completions")
+async def v1_chat(req: Request):
+    if not _proxy_allowed(req):
+        raise HTTPException(status_code=403, detail="Token de peer requerido fuera de localhost.")
+    try:
+        body = await req.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="JSON inválido")
+    model = str(body.get("model") or "")
+    stream = bool(body.get("stream"))
+    al_settings = anti_loop.get_settings(load_config())
+    no_think_hdr = str(req.headers.get("x-hub-no-think") or "").strip().lower() in ("1", "true", "yes")
+    peers = swarm.list_peers()
+    peer, real_model = swarm.split_peer_prefix(model, peers)
+    fwd = anti_loop.apply_request_guards({**body, "model": real_model}, al_settings, no_think_header=no_think_hdr)
+    url: str | None = None
+    headers: dict[str, str] = {"Content-Type": "application/json"}
+    if peer is not None:
+        url = str(peer["base_url"]).rstrip("/") + "/v1/chat/completions"
+        headers["Authorization"] = f"Bearer {peer.get('token') or ''}"
+    else:
+        ep = next((e for e in await _online_endpoints() if real_model in e["models"]), None)
+        if ep is not None:
+            url = ep["base_url"].rstrip("/") + "/chat/completions"
+            headers["Authorization"] = "Bearer local"
+        else:
+            live = await asyncio.gather(*(swarm.peer_live(p) for p in peers))
+            for p, lv in zip(peers, live):
+                if not lv.get("online"):
+                    continue
+                ids = [(m.get("id") if isinstance(m, dict) else str(m)) for m in (lv.get("models") or [])]
+                if real_model in ids:
+                    url = str(p["base_url"]).rstrip("/") + "/v1/chat/completions"
+                    headers["Authorization"] = f"Bearer {p.get('token') or ''}"
+                    break
+    if url is None:
+        raise HTTPException(status_code=404, detail=f"Modelo '{model}' no encontrado en local ni en peers emparejados.")
+    al_enabled = bool(al_settings.get("enabled", True))
+    if stream:
+        async def gen():
+            monitor = anti_loop.LoopMonitor(
+                max_thinking_chars=al_settings["max_thinking_chars"],
+                window_chars=al_settings["loop_window_chars"],
+                min_chunk=al_settings["loop_min_chunk"],
+                min_repeats=al_settings["loop_min_repeats"],
+            ) if al_enabled else None
+            sse_buf = ""
+            try:
+                async with httpx.AsyncClient(timeout=_PROXY_TIMEOUT) as client:
+                    async with client.stream("POST", url, headers=headers, json=fwd) as resp:
+                        if resp.status_code != 200:
+                            err = (await resp.aread()).decode("utf-8", errors="replace")[:400]
+                            yield f"data: {json.dumps({'error': {'message': f'HTTP {resp.status_code}: {err}'}})}\n\n"
+                            yield "data: [DONE]\n\n"
+                            return
+                        async for chunk in resp.aiter_bytes():
+                            if monitor is not None:
+                                sse_buf += chunk.decode("utf-8", errors="ignore")
+                                while "\n" in sse_buf:
+                                    line, sse_buf = sse_buf.split("\n", 1)
+                                    line = line.strip()
+                                    if not line.startswith("data:") or line == "data: [DONE]":
+                                        continue
+                                    try:
+                                        evt = json.loads(line[5:].strip())
+                                        for ch in evt.get("choices") or []:
+                                            delta = ch.get("delta") or {}
+                                            rc = delta.get("reasoning_content")
+                                            ct = delta.get("content")
+                                            reason = monitor.feed_reasoning(rc) if isinstance(rc, str) else None
+                                            if not reason and isinstance(ct, str):
+                                                reason = monitor.feed_content(ct)
+                                            if reason:
+                                                _log_gpu("warn", "anti_loop", f"Cortado '{real_model}' por {reason} ({monitor.reasoning_chars} chars thinking)")
+                                                note = f"\n\n[click-click-chat: generación cortada — {reason}]\n"
+                                                yield f"data: {json.dumps({'id': evt.get('id', 'hub-antiloop'), 'object': 'chat.completion.chunk', 'model': real_model, 'choices': [{'index': 0, 'delta': {'content': note}, 'finish_reason': 'stop'}]})}\n\n"
+                                                yield "data: [DONE]\n\n"
+                                                return
+                                    except Exception:
+                                        pass
+                            yield chunk
+            except httpx.HTTPError as exc:
+                yield f"data: {json.dumps({'error': {'message': f'Error de conexión con backend: {exc}'}})}\n\n"
+                yield "data: [DONE]\n\n"
+        return StreamingResponse(gen(), media_type="text/event-stream")
+    async with httpx.AsyncClient(timeout=_PROXY_TIMEOUT) as client:
+        resp = await client.post(url, headers=headers, json=fwd)
+    try:
+        content = resp.json()
+    except Exception:
+        content = {"error": {"message": resp.text[:400]}}
+    resp_headers: dict[str, str] = {}
+    if al_enabled and resp.status_code == 200 and isinstance(content, dict):
+        monitor = anti_loop.LoopMonitor(
+            max_thinking_chars=al_settings["max_thinking_chars"],
+            window_chars=al_settings["loop_window_chars"],
+            min_chunk=al_settings["loop_min_chunk"],
+            min_repeats=al_settings["loop_min_repeats"],
+        )
+        for ch in content.get("choices") or []:
+            msg = (ch.get("message") or {}) if isinstance(ch, dict) else {}
+            rc = msg.get("reasoning_content")
+            ct = msg.get("content")
+            reason = monitor.feed_reasoning(rc) if isinstance(rc, str) else None
+            if not reason and isinstance(ct, str):
+                reason = monitor.feed_content(ct)
+            if reason:
+                resp_headers["X-Hub-Loop-Cut"] = reason
+                _log_gpu("warn", "anti_loop", f"Detectado {reason} en respuesta no-stream de '{real_model}'")
+                break
+    return JSONResponse(status_code=resp.status_code, content=content, headers=resp_headers)
+
+
+PI_MODELS_PATH = Path.home() / ".pi" / "agent" / "models.json"
+
+
+def _pi_exe_path() -> str | None:
+    import shutil
+    found = shutil.which("pi")
+    if found:
+        return found
+    for cand in (
+        Path.home() / ".pi" / "bin" / "pi.exe",
+        Path.home() / ".local" / "bin" / "pi.exe",
+        Path(os.environ.get("APPDATA", "")) / "npm" / "pi.cmd",
+    ):
+        if cand.exists():
+            return str(cand)
+    return None
+
+
+def _collect_basalt_models_for_sync() -> tuple[list[dict[str, Any]], int]:
+    local_cfg_p, lan_cfg_p = BASALT_CONFIG_FILES
+    port = 8080
+    entries: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    for cp in (lan_cfg_p, local_cfg_p):
+        if cp.exists():
+            try:
+                doc = json.loads(cp.read_text(encoding="utf-8"))
+                port = int((doc.get("server") or {}).get("port", 8080))
+                for m in (doc.get("models") or []):
+                    if not isinstance(m, dict) or not m.get("model"):
+                        continue
+                    alias = str(m.get("alias") or _suggest_basalt_alias(str(m["model"]))).strip()
+                    if alias.lower() in seen_ids:
+                        continue
+                    seen_ids.add(alias.lower())
+                    entries.append({
+                        "id": alias,
+                        "name": f"{alias} (Basalt-Ada LAN)",
+                        "type": "chat",
+                        "maxContext": int(m.get("max-context", 131072)),
+                    })
+                break
+            except Exception:
+                pass
+
+    # Fallback: include scanned .basalt models even if basalt_config isn't readable yet
+    if not entries:
+        try:
+            scanned = scan_local_models(load_config())
+            for m in scanned.get("models", []):
+                if str(m.get("ext", "")).lower() != ".basalt":
+                    continue
+                alias = _suggest_basalt_alias(str(m["path"]))
+                base_alias = alias
+                n = 2
+                while alias.lower() in seen_ids:
+                    alias = f"{base_alias}-{n}"
+                    n += 1
+                seen_ids.add(alias.lower())
+                entries.append({
+                    "id": alias,
+                    "name": f"{alias} (Basalt-Ada LAN)",
+                    "type": "chat",
+                    "maxContext": 131072,
+                })
+        except Exception:
+            pass
+
+    return entries, port
+
+
+def _is_proxy_url(url: str) -> bool:
+    u = str(url or "").strip().lower()
+    if not u:
+        return False
+    return f":{swarm.HUB_PORT}/" in u or u.endswith(f":{swarm.HUB_PORT}")
+
+
+async def _collect_sync_providers(
+    host: str = "",
+    api_key: str = "local",
+    default_ctx: int = 131072,
+    use_proxy: bool | None = None,
+) -> dict[str, Any]:
+    cfg = load_config()
+    via_proxy = bool(cfg.get("sync_via_proxy", False)) if use_proxy is None else bool(use_proxy)
+    detected_lan = _detect_lan_ip()
+    raw_host = host.strip()
+    lan_host = raw_host or detected_lan
+    proxy_host = "127.0.0.1" if (not raw_host or raw_host == detected_lan or swarm.is_local_host(raw_host)) else raw_host
+    proxy_base_url = f"http://{proxy_host}:{swarm.HUB_PORT}/v1"
+    providers: dict[str, Any] = {}
+
+    basalt_models, basalt_port = _collect_basalt_models_for_sync()
+    if basalt_models:
+        providers["basalt-lan"] = {
+            "baseUrl": proxy_base_url if via_proxy else f"http://{lan_host}:{basalt_port}/v1",
+            "api": "openai-completions",
+            "apiKey": api_key or "local",
+            "models": basalt_models,
+        }
+
+    endpoints = cfg.get("endpoints") or []
+    probed = await asyncio.gather(*(probe_endpoint(ep) for ep in endpoints))
+    for ep, res in zip(endpoints, probed):
+        if not res.get("online"):
+            continue
+        formula = str(ep.get("formula") or "local").lower()
+        if "basalt" in formula:
+            # Merge any live models reported by Basalt-Ada /v1/models that aren't in config yet
+            live_ids = [str(mid) for mid in (res.get("models") or []) if mid]
+            if live_ids:
+                bucket = providers.setdefault("basalt-lan", {
+                    "baseUrl": proxy_base_url if via_proxy else str(ep.get("base_url") or f"http://{lan_host}:{basalt_port}/v1"),
+                    "api": "openai-completions",
+                    "apiKey": api_key or "local",
+                    "models": [],
+                })
+                existing_ids = {str(m.get("id", "")).lower() for m in bucket["models"]}
+                for mid in live_ids:
+                    if mid.lower() not in existing_ids:
+                        bucket["models"].append({
+                            "id": mid,
+                            "name": f"{mid} (Basalt-Ada LAN)",
+                            "type": "chat",
+                            "maxContext": int(default_ctx),
+                        })
+                        existing_ids.add(mid.lower())
+            continue
+
+        live_ids = [str(mid) for mid in (res.get("models") or []) if mid]
+        if not live_ids:
+            continue
+        pkey = f"{formula}-lan"
+        base_url = proxy_base_url if via_proxy else str(ep.get("base_url") or "").replace("127.0.0.1", lan_host)
+        providers[pkey] = {
+            "baseUrl": base_url,
+            "api": "openai-completions",
+            "apiKey": api_key or "local",
+            "models": [
+                {
+                    "id": mid,
+                    "name": f"{mid} ({ep.get('name', formula)})",
+                    "type": "chat",
+                    "maxContext": int(default_ctx),
+                }
+                for mid in live_ids
+            ],
+        }
+
+    return providers
+
+
+@app.get("/api/pi/status")
+async def get_pi_status() -> dict[str, Any]:
+    exe = _pi_exe_path()
+    cfg_exists = PI_MODELS_PATH.exists()
+    configured_providers: dict[str, list[str]] = {}
+    provider_urls: dict[str, str] = {}
+    cfg_error: str | None = None
+
+    if cfg_exists:
+        try:
+            doc = json.loads(PI_MODELS_PATH.read_text(encoding="utf-8"))
+            for pkey, pval in (doc.get("providers") or {}).items():
+                if isinstance(pval, dict):
+                    configured_providers[pkey] = [
+                        str(m.get("id")) for m in (pval.get("models") or []) if isinstance(m, dict) and m.get("id")
+                    ]
+                    if pval.get("baseUrl"):
+                        provider_urls[pkey] = str(pval["baseUrl"])
+        except Exception as exc:
+            cfg_error = str(exc)
+
+    cfg = load_config()
+    via_proxy_map = {pkey: _is_proxy_url(url) for pkey, url in provider_urls.items()}
+    any_proxy = any(via_proxy_map.values())
+    all_proxy = bool(via_proxy_map) and all(via_proxy_map.values())
+
+    available_providers = await _collect_sync_providers()
+    available_ids = {
+        pkey: [m["id"] for m in pval.get("models") or []]
+        for pkey, pval in available_providers.items()
+    }
+
+    in_sync = cfg_exists and not cfg_error and all(
+        set(mids).issubset(set(configured_providers.get(pkey, [])))
+        for pkey, mids in available_ids.items()
+    )
+
+    return {
+        "installed": bool(exe),
+        "exe_path": exe,
+        "config_path": str(PI_MODELS_PATH),
+        "config_exists": cfg_exists,
+        "config_error": cfg_error,
+        "configured_providers": configured_providers,
+        "provider_urls": provider_urls,
+        "via_proxy_map": via_proxy_map,
+        "via_proxy": all_proxy,
+        "any_via_proxy": any_proxy,
+        "sync_via_proxy": bool(cfg.get("sync_via_proxy", False)),
+        "hub_port": swarm.HUB_PORT,
+        "available_providers": available_ids,
+        "in_sync": in_sync,
+    }
+
+
+class PiSyncRequest(BaseModel):
+    host: str = ""
+    api_key: str = "local"
+    max_context: int = 131072
+    use_proxy: bool | None = None
+
+
+@app.post("/api/pi/sync-models")
+async def sync_pi_models(req: PiSyncRequest) -> dict[str, Any]:
+    if req.use_proxy is not None:
+        cfg = load_config()
+        cfg["sync_via_proxy"] = bool(req.use_proxy)
+        save_config(cfg)
+    new_providers = await _collect_sync_providers(
+        host=req.host,
+        api_key=req.api_key,
+        default_ctx=req.max_context,
+        use_proxy=req.use_proxy,
+    )
+    if not new_providers:
+        raise HTTPException(status_code=400, detail="No se detectaron modelos locales ni endpoints activos para sincronizar.")
+
+    existing_doc: dict[str, Any] = {
+        "$schema": "https://pi.dev/schemas/models.schema.json",
+        "providers": {},
+    }
+    if PI_MODELS_PATH.exists():
+        try:
+            loaded = json.loads(PI_MODELS_PATH.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                existing_doc = loaded
+        except Exception:
+            pass
+
+    existing_doc.setdefault("$schema", "https://pi.dev/schemas/models.schema.json")
+    prov_map = existing_doc.setdefault("providers", {})
+    if not isinstance(prov_map, dict):
+        prov_map = {}
+        existing_doc["providers"] = prov_map
+
+    synced_ids: list[str] = []
+    for pkey, pval in new_providers.items():
+        prov_map[pkey] = pval
+        for m in pval.get("models") or []:
+            synced_ids.append(f"{pkey}:{m['id']}")
+
+    try:
+        PI_MODELS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        PI_MODELS_PATH.write_text(json.dumps(existing_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"No se pudo escribir {PI_MODELS_PATH}: {exc}")
+
+    return {
+        "ok": True,
+        "config_path": str(PI_MODELS_PATH),
+        "providers_updated": list(new_providers.keys()),
+        "models_count": len(synced_ids),
+        "models": synced_ids,
+        "message": f"Pi actualizado ({len(synced_ids)} modelos en {len(new_providers)} proveedor/es).",
+    }
+
+
+HERMES_CONFIG_PATH = Path.home() / ".hermes" / "config.yaml"
+
+
+def _hermes_provider_key(pkey: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_]", "_", pkey).strip("_").lower() or "local"
+
+
+def _hermes_key_env(hkey: str) -> str:
+    stem = re.sub(r"_lan$", "", hkey, flags=re.IGNORECASE).upper()
+    return f"{stem or 'LOCAL'}_API_KEY"
+
+
+def _hermes_yaml_scalar(val: str) -> str:
+    if val and re.fullmatch(r"[A-Za-z0-9_./:-]+", val):
+        return val
+    return json.dumps(val, ensure_ascii=False)
+
+
+def _hermes_yaml_key(val: str) -> str:
+    if val and re.fullmatch(r"[A-Za-z0-9_.-]+", val):
+        return val
+    return json.dumps(val, ensure_ascii=False)
+
+
+def _split_yaml_top_sections(text: str) -> list[tuple[str | None, list[str]]]:
+    """Split a YAML file into (top_level_key_or_None, lines) chunks without external deps."""
+    sections: list[tuple[str | None, list[str]]] = []
+    cur_key: str | None = None
+    cur_lines: list[str] = []
+    for line in text.splitlines():
+        m = re.match(r"^([A-Za-z0-9_-]+):\s*(?:#.*)?$", line)
+        if m:
+            if cur_lines:
+                sections.append((cur_key, cur_lines))
+            cur_key = m.group(1)
+            cur_lines = [line]
+        else:
+            if not sections and cur_key is None and not cur_lines and line.strip().startswith("#"):
+                cur_lines.append(line)
+            else:
+                cur_lines.append(line)
+    if cur_lines:
+        sections.append((cur_key, cur_lines))
+    return sections
+
+
+def _parse_hermes_providers(text: str) -> dict[str, list[str]]:
+    """Extract {provider_key: [model_id, ...]} from the top-level providers: section."""
+    result: dict[str, list[str]] = {}
+    in_providers = False
+    cur_prov: str | None = None
+    in_models = False
+    prov_indent: int | None = None
+    models_indent: int | None = None
+
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        if indent == 0:
+            if re.match(r"^providers:\s*(?:#.*)?$", stripped):
+                in_providers = True
+                cur_prov = None
+                in_models = False
+                prov_indent = None
+                models_indent = None
+            else:
+                in_providers = False
+            continue
+        if not in_providers:
+            continue
+
+        if prov_indent is None or indent == prov_indent:
+            m = re.match(r"^['\"]?([^'\":]+)['\"]?:\s*(?:#.*)?$", stripped)
+            if m:
+                prov_indent = indent
+                cur_prov = m.group(1).strip()
+                result.setdefault(cur_prov, [])
+                in_models = False
+                models_indent = None
+            continue
+
+        if cur_prov is None:
+            continue
+
+        if indent > prov_indent and re.match(r"^models:\s*(?:#.*)?$", stripped):
+            in_models = True
+            models_indent = indent
+            continue
+
+        if in_models and models_indent is not None:
+            if indent <= models_indent:
+                in_models = False
+                continue
+            m = re.match(r"^['\"]?([^'\"]+?)['\"]?:\s*(?:\{\}|\S*)\s*(?:#.*)?$", stripped)
+            if m:
+                mid = m.group(1).strip()
+                if mid and mid not in result[cur_prov]:
+                    result[cur_prov].append(mid)
+    return result
+
+
+def _render_hermes_provider_block(hkey: str, pval: dict[str, Any]) -> list[str]:
+    base_url = str(pval.get("baseUrl") or "").strip()
+    key_env = _hermes_key_env(hkey)
+    lines = [
+        f"  {hkey}:",
+        f"    base_url: {_hermes_yaml_scalar(base_url)}",
+        f"    key_env: {key_env}",
+        "    transport: chat_completions",
+        "    models:",
+    ]
+    for m in pval.get("models") or []:
+        mid = str(m.get("id") or "").strip()
+        if not mid:
+            continue
+        lines.append(f"      {_hermes_yaml_key(mid)}: {{}}")
+    return lines
+
+
+def _extract_existing_provider_blocks(prov_lines: list[str]) -> dict[str, list[str]]:
+    """Extract raw sub-blocks inside an existing top-level providers: section."""
+    blocks: dict[str, list[str]] = {}
+    cur_name: str | None = None
+    cur_block: list[str] = []
+    child_indent: int | None = None
+
+    for raw in prov_lines[1:]:
+        stripped = raw.strip()
+        if not stripped:
+            if cur_name is not None:
+                cur_block.append(raw)
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        if child_indent is None or indent == child_indent:
+            m = re.match(r"^['\"]?([^'\":]+)['\"]?:\s*(?:#.*)?$", stripped)
+            if m:
+                if cur_name is not None:
+                    blocks[cur_name] = cur_block
+                child_indent = indent
+                cur_name = m.group(1).strip()
+                cur_block = [raw]
+                continue
+        if cur_name is not None:
+            cur_block.append(raw)
+
+    if cur_name is not None:
+        blocks[cur_name] = cur_block
+    return blocks
+
+
+def _merge_hermes_config(existing_text: str, new_providers: dict[str, Any]) -> str:
+    sections = _split_yaml_top_sections(existing_text) if existing_text.strip() else []
+    has_header = False
+    has_providers = False
+    has_model = False
+    out_sections: list[list[str]] = []
+
+    for key, lines in sections:
+        if key is None:
+            has_header = True
+            out_sections.append(lines)
+        elif key == "providers":
+            has_providers = True
+            existing_blocks = _extract_existing_provider_blocks(lines)
+            merged_lines = ["providers:"]
+            for ek, elines in existing_blocks.items():
+                if ek not in new_providers:
+                    merged_lines.extend(elines)
+            for hkey, pval in new_providers.items():
+                merged_lines.extend(_render_hermes_provider_block(hkey, pval))
+            out_sections.append(merged_lines)
+        elif key == "model":
+            has_model = True
+            out_sections.append(lines)
+        else:
+            out_sections.append(lines)
+
+    if not has_header:
+        out_sections.insert(0, ["# ~/.hermes/config.yaml — Hermes Agent (sincronizado por click-click-chat)"])
+
+    if not has_providers:
+        prov_lines = ["providers:"]
+        for hkey, pval in new_providers.items():
+            prov_lines.extend(_render_hermes_provider_block(hkey, pval))
+        out_sections.append(prov_lines)
+
+    if not has_model and new_providers:
+        first_pkey = next(iter(new_providers.keys()))
+        first_models = new_providers[first_pkey].get("models") or []
+        if first_models:
+            first_mid = str(first_models[0].get("id") or "").strip()
+            if first_mid:
+                out_sections.append([
+                    "model:",
+                    f"  default: {_hermes_yaml_scalar(first_mid)}",
+                    f"  provider: custom:{first_pkey}",
+                ])
+
+    return "\n\n".join("\n".join(s).rstrip() for s in out_sections if any(l.strip() for l in s)) + "\n"
+
+
+def _parse_hermes_provider_urls(text: str) -> dict[str, str]:
+    urls: dict[str, str] = {}
+    in_providers = False
+    cur_prov: str | None = None
+    prov_indent: int | None = None
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        if indent == 0:
+            if re.match(r"^providers:\s*(?:#.*)?$", stripped):
+                in_providers = True
+                cur_prov = None
+                prov_indent = None
+            else:
+                in_providers = False
+            continue
+        if not in_providers:
+            continue
+        if prov_indent is None or indent == prov_indent:
+            m = re.match(r"^['\"]?([^'\":]+)['\"]?:\s*(?:#.*)?$", stripped)
+            if m:
+                prov_indent = indent
+                cur_prov = m.group(1).strip()
+            continue
+        if cur_prov is not None and indent > prov_indent:
+            m = re.match(r"^base_url:\s*(.+?)\s*(?:#.*)?$", stripped)
+            if m:
+                urls[cur_prov] = m.group(1).strip().strip("'\"")
+    return urls
+
+
+@app.get("/api/hermes/status")
+async def get_hermes_status() -> dict[str, Any]:
+    exe = _find_engine_path("hermes")
+    cfg_exists = HERMES_CONFIG_PATH.exists()
+    configured_providers: dict[str, list[str]] = {}
+    provider_urls: dict[str, str] = {}
+    cfg_error: str | None = None
+
+    if cfg_exists:
+        try:
+            text = HERMES_CONFIG_PATH.read_text(encoding="utf-8")
+            configured_providers = _parse_hermes_providers(text)
+            provider_urls = _parse_hermes_provider_urls(text)
+        except Exception as exc:
+            cfg_error = str(exc)
+
+    cfg = load_config()
+    via_proxy_map = {hkey: _is_proxy_url(url) for hkey, url in provider_urls.items()}
+    any_proxy = any(via_proxy_map.values())
+    all_proxy = bool(via_proxy_map) and all(via_proxy_map.values())
+
+    raw_available = await _collect_sync_providers()
+    available_ids = {
+        _hermes_provider_key(pkey): [m["id"] for m in pval.get("models") or []]
+        for pkey, pval in raw_available.items()
+    }
+
+    in_sync = cfg_exists and not cfg_error and bool(available_ids) and all(
+        set(mids).issubset(set(configured_providers.get(hkey, [])))
+        for hkey, mids in available_ids.items()
+    )
+
+    return {
+        "installed": bool(exe),
+        "exe_path": exe,
+        "config_path": str(HERMES_CONFIG_PATH),
+        "config_exists": cfg_exists,
+        "config_error": cfg_error,
+        "configured_providers": configured_providers,
+        "provider_urls": provider_urls,
+        "via_proxy_map": via_proxy_map,
+        "via_proxy": all_proxy,
+        "any_via_proxy": any_proxy,
+        "sync_via_proxy": bool(cfg.get("sync_via_proxy", False)),
+        "hub_port": swarm.HUB_PORT,
+        "available_providers": available_ids,
+        "in_sync": in_sync,
+    }
+
+
+@app.post("/api/hermes/sync-models")
+async def sync_hermes_models(req: PiSyncRequest) -> dict[str, Any]:
+    if req.use_proxy is not None:
+        cfg = load_config()
+        cfg["sync_via_proxy"] = bool(req.use_proxy)
+        save_config(cfg)
+    raw_providers = await _collect_sync_providers(
+        host=req.host,
+        api_key=req.api_key,
+        default_ctx=req.max_context,
+        use_proxy=req.use_proxy,
+    )
+    if not raw_providers:
+        raise HTTPException(
+            status_code=400,
+            detail="No se detectaron modelos locales ni endpoints activos para añadir a Hermes.",
+        )
+
+    hermes_providers: dict[str, Any] = {
+        _hermes_provider_key(pkey): pval
+        for pkey, pval in raw_providers.items()
+    }
+
+    existing_text = ""
+    if HERMES_CONFIG_PATH.exists():
+        try:
+            existing_text = HERMES_CONFIG_PATH.read_text(encoding="utf-8")
+        except Exception:
+            existing_text = ""
+
+    merged = _merge_hermes_config(existing_text, hermes_providers)
+
+    try:
+        HERMES_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        HERMES_CONFIG_PATH.write_text(merged, encoding="utf-8")
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"No se pudo escribir {HERMES_CONFIG_PATH}: {exc}")
+
+    synced_ids: list[str] = []
+    for hkey, pval in hermes_providers.items():
+        for m in pval.get("models") or []:
+            synced_ids.append(f"{hkey}:{m['id']}")
+
+    return {
+        "ok": True,
+        "config_path": str(HERMES_CONFIG_PATH),
+        "providers_updated": list(hermes_providers.keys()),
+        "models_count": len(synced_ids),
+        "models": synced_ids,
+        "message": f"Hermes actualizado ({len(synced_ids)} modelo/s en {len(hermes_providers)} proveedor/es).",
+    }
+
+
+@app.post("/api/hub/restart")
+async def hub_restart() -> dict[str, Any]:
+    """Restart the click-click-chat uvicorn server cleanly in the background."""
+    try:
+        pid = os.getpid()
+        py_exe = str(sys.executable).replace("'", "''")
+        base_dir = str(BASE_DIR).replace("'", "''")
+        ps_script = (
+            f"Start-Sleep -Milliseconds 600; "
+            f"Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue | "
+            f"Select-Object -ExpandProperty OwningProcess -Unique | "
+            f"ForEach-Object {{ Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }}; "
+            f"Stop-Process -Id {pid} -Force -ErrorAction SilentlyContinue; "
+            f"for ($i=0; $i -lt 20; $i++) {{ "
+            f"  if (-not (Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue)) {{ break }}; "
+            f"  Start-Sleep -Milliseconds 250 "
+            f"}}; "
+            f"Start-Process -FilePath '{py_exe}' "
+            f"-ArgumentList '-m','uvicorn','server:app','--host','0.0.0.0','--port','8765' "
+            f"-WorkingDirectory '{base_dir}' -WindowStyle Hidden"
+        )
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        subprocess.Popen(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
+            creationflags=flags,
+            close_fds=True,
+        )
+        return {"ok": True, "action": "hub_restart", "pid": pid}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/system/shutdown")
+async def system_shutdown() -> dict[str, Any]:
+    try:
+        subprocess.Popen(["shutdown", "/s", "/t", "10", "/c", "Apagado solicitado desde click-click-chat"])
+        return {"ok": True, "action": "shutdown", "delay_s": 10}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/system/restart")
+async def system_restart() -> dict[str, Any]:
+    try:
+        subprocess.Popen(["shutdown", "/r", "/t", "10", "/c", "Reinicio solicitado desde click-click-chat"])
+        return {"ok": True, "action": "restart", "delay_s": 10}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/system/cancel-power")
+async def system_cancel_power() -> dict[str, Any]:
+    try:
+        subprocess.run(["shutdown", "/a"], check=False, capture_output=True)
+        return {"ok": True, "action": "canceled"}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+class ConfigUpdate(BaseModel):
+    scan_paths: list[str]
+    endpoints: list[dict[str, str]]
+    model_extensions: list[str] | None = None
+    download_dir: str | None = None
+    hf_token: str | None = None
+    pirateface_enabled: bool | None = None
+    pirateface_hf_first: bool | None = None
+    pirateface_no_upload: bool | None = None
+    pirateface_max_upload_mbs: float | None = None
+    pirateface_max_download_mbs: float | None = None
+    max_concurrent_downloads: int | None = None
+
+
+@app.post("/api/config")
+async def update_config(payload: ConfigUpdate) -> dict[str, Any]:
+    cfg = load_config()
+    cfg["scan_paths"] = [p.strip() for p in payload.scan_paths if p.strip()]
+    cfg["endpoints"] = payload.endpoints
+    if payload.model_extensions:
+        cfg["model_extensions"] = [e.strip().lower() for e in payload.model_extensions if e.strip()]
+    if payload.download_dir is not None:
+        cfg["download_dir"] = payload.download_dir.strip() or "D:\\AI\\models"
+    if payload.hf_token is not None:
+        cfg["hf_token"] = payload.hf_token.strip()
+    if payload.pirateface_enabled is not None:
+        cfg["pirateface_enabled"] = bool(payload.pirateface_enabled)
+    if payload.pirateface_hf_first is not None:
+        cfg["pirateface_hf_first"] = bool(payload.pirateface_hf_first)
+    if payload.pirateface_no_upload is not None:
+        cfg["pirateface_no_upload"] = bool(payload.pirateface_no_upload)
+    if payload.pirateface_max_upload_mbs is not None:
+        cfg["pirateface_max_upload_mbs"] = max(0.0, float(payload.pirateface_max_upload_mbs))
+    if payload.pirateface_max_download_mbs is not None:
+        cfg["pirateface_max_download_mbs"] = max(0.0, float(payload.pirateface_max_download_mbs))
+    if payload.max_concurrent_downloads is not None:
+        cfg["max_concurrent_downloads"] = max(1, min(6, int(payload.max_concurrent_downloads)))
+    save_config(cfg)
+    _pump_download_queue()
+    return {"ok": True, "config": cfg}
+
+
+# ---------------------------------------------------------------------------
+# Curated Model Catalog (verified for RTX 4070 Ti 12 GB VRAM + 64 GB RAM)
+# ---------------------------------------------------------------------------
+
+CURATED_CATALOG: list[dict[str, Any]] = [
+    {
+        "id": "qwen4-stq-12gb",
+        "title": "Qwen4-35B-A3B · STQ 2.75 bpw",
+        "badge": "RECOMENDADO",
+        "badge_type": "ok",
+        "repo": "florian862-art/Qwen4-35B-A3B-STQ-Basalt",
+        "filename": "Qwen4-35B-A3B-STQ-2.750bpw-12GB.basalt",
+        "size_human": "25.6 GiB",
+        "size_bytes": 27509000000,
+        "formula": "basalt-ada",
+        "fit": "12 GB VRAM + RAM (PLE)",
+        "ctx": "131K–1M",
+        "desc": "MoE 35B (3B activos). El punto dulce para Pi y Hermes con 131K de contexto.",
+    },
+    {
+        "id": "qwen4-stq-24gb",
+        "title": "Qwen4-35B-A3B · STQ 4.00 bpw",
+        "badge": "MÁX. CALIDAD",
+        "badge_type": "formula",
+        "repo": "florian862-art/Qwen4-35B-A3B-STQ-Basalt",
+        "filename": "Qwen4-35B-A3B-STQ-4.000bpw-24GB.basalt",
+        "size_human": "30.3 GiB",
+        "size_bytes": 32534000000,
+        "formula": "basalt-ada",
+        "fit": "12 GB VRAM + 64 GB RAM",
+        "ctx": "262K–1M",
+        "desc": "Trellis 4 bpw para mejor tool-calling y código. Reparte expertos en tus 64 GB RAM.",
+    },
+    {
+        "id": "qwen4-nvfp4",
+        "title": "Qwen4-35B-A3B · NVFP4",
+        "badge": "OFICIAL",
+        "badge_type": "formula",
+        "repo": "jesdga/Qwen4-35B-A3B-Basalt",
+        "filename": "Qwen4-35B-A3B-NVFP4.basalt",
+        "size_human": "~28 GiB",
+        "size_bytes": 0,
+        "formula": "basalt-ada",
+        "fit": "12 GB VRAM + 64 GB RAM",
+        "ctx": "262K–1M",
+        "desc": "Pack oficial NVFP4 con DFlash 2, MTP y torre de visión integrada.",
+    },
+    {
+        "id": "muse-stq-250",
+        "title": "Muse Glimmer 1.5 · 30B (2.50 bpw)",
+        "badge": "12 GB DENSO",
+        "badge_type": "standby",
+        "repo": "florian862-art/Muse-Glimmer-1.5-30B-STQ-Basalt",
+        "filename": "Muse-Glimmer-1.5-30B-STQ-2.50bpw-Attn3.00.basalt",
+        "size_human": "12.4 GiB",
+        "size_bytes": 13303000000,
+        "formula": "basalt-ada",
+        "fit": "12 GB (--spec 0)",
+        "ctx": "128K",
+        "desc": "Supera al hack IQ3_XXS: texto + 128K KV en 12 GB con trellis rotado.",
+    },
+    {
+        "id": "muse-stq-200",
+        "title": "Muse Glimmer 1.5 · 30B (2.00 bpw)",
+        "badge": "ALL-IN VISIÓN",
+        "badge_type": "standby",
+        "repo": "florian862-art/Muse-Glimmer-1.5-30B-STQ-Basalt",
+        "filename": "Muse-Glimmer-1.5-30B-STQ-2.00bpw-Attn2.50.basalt",
+        "size_human": "10.9 GiB",
+        "size_bytes": 11736000000,
+        "formula": "basalt-ada",
+        "fit": "12 GB all-in",
+        "ctx": "128K",
+        "desc": "Cabe entero con DFlash 2 + Visión + 128K KV dentro de tu RTX 4070 Ti.",
+    },
+    {
+        "id": "nemochonk-95b",
+        "title": "Mistral 5 Nano · NemoChonk 95B",
+        "badge": "GIGANTE MoE",
+        "badge_type": "strata",
+        "repo": "jesdga/Mistral-5-Nano-Basalt",
+        "filename": "Mistral-5-Nano-Preview-MXFP4.basalt",
+        "size_human": "55.2 GiB",
+        "size_bytes": 59217000000,
+        "formula": "basalt-ada",
+        "fit": "12 GB VRAM + 64 GB RAM",
+        "ctx": "1M",
+        "desc": "95B total / ~7B activos en MXFP4. Con visión y MTP; exprime tus 64 GB RAM.",
+    },
+    {
+        "id": "unsloth-qwen4-gguf",
+        "title": "Qwen4-35B-A3B · Dynamic GGUF",
+        "badge": "UNSLOTH GGUF",
+        "badge_type": "ok",
+        "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+        "filename": "",
+        "size_human": "Elegir quant",
+        "size_bytes": 0,
+        "formula": "unsloth / gguf",
+        "fit": "12 GB VRAM + 64 GB RAM",
+        "ctx": "1M",
+        "desc": "GGUFs dinámicos oficiales de Unsloth (MTP y offloading). Sirve en Unsloth Desktop, Ollama o llama-server.",
+    },
+    {
+        "id": "unsloth-muse-gguf",
+        "title": "Muse Glimmer 1.5 · 30B GGUF",
+        "badge": "UNSLOTH GGUF",
+        "badge_type": "standby",
+        "repo": "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+        "filename": "",
+        "size_human": "Elegir quant",
+        "size_bytes": 0,
+        "formula": "unsloth / gguf",
+        "fit": "12 GB (IQ3_XXS)",
+        "ctx": "131K",
+        "desc": "Repo oficial Unsloth de Muse Glimmer 1.5 (incluye los IQ3_XXS para 12 GB VRAM).",
+    },
+    {
+        "id": "unsloth-qwen35-9b",
+        "title": "Qwen3.5-9B · Dynamic GGUF",
+        "badge": "100% VRAM",
+        "badge_type": "ok",
+        "repo": "unsloth/Qwen3.5-9B-GGUF",
+        "filename": "",
+        "size_human": "Elegir quant (~6–9 GB)",
+        "size_bytes": 0,
+        "formula": "unsloth / gguf",
+        "fit": "12 GB VRAM puro",
+        "ctx": "32K–64K",
+        "desc": "Ultrarrápido 100% dentro de tu RTX 4070 Ti con margen para KV cache. Genial para Pi.",
+    },
+    {
+        "id": "wizza-qwen4-uncensored",
+        "title": "Qwen4-35B-A3B · Uncensored GGUF",
+        "badge": "WIZZA · RECOM.",
+        "badge_type": "ok",
+        "repo": "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
+        "filename": "",
+        "size_human": "Elegir quant (AD-IQ4_XS)",
+        "size_bytes": 0,
+        "formula": "wizza",
+        "fit": "12 GB VRAM + 64 GB RAM",
+        "ctx": "128K–262K",
+        "desc": "Recomendado para Wizza Engine (Auto Pack directo). Descarga las 2 partes de AD-IQ4_XS juntas.",
+    },
+    {
+        "id": "wizza-muse-uncensored",
+        "title": "Muse Glimmer 1.5 · 30B Uncensored",
+        "badge": "WIZZA GGUF",
+        "badge_type": "standby",
+        "repo": "AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF",
+        "filename": "",
+        "size_human": "Elegir quant (IQ2_S)",
+        "size_bytes": 0,
+        "formula": "wizza",
+        "fit": "12 GB VRAM",
+        "ctx": "128K",
+        "desc": "Muse Glimmer 1.5 uncensored de AtomicChat para Wizza Engine (quant sugerido: IQ2_S).",
+    },
+    {
+        "id": "wizza-nemochonk-uncensored",
+        "title": "NemoChonk Nano 95B · Uncensored",
+        "badge": "WIZZA · GIGANTE",
+        "badge_type": "strata",
+        "repo": "AtomicChat/NemoChonk-Nano-95B-A7B-Preview-Uncensored-GGUF",
+        "filename": "",
+        "size_human": "Elegir quant (IQ2_XXS)",
+        "size_bytes": 0,
+        "formula": "wizza",
+        "fit": "12 GB VRAM + 64 GB RAM",
+        "ctx": "128K–1M",
+        "desc": "NemoChonk 95B A7B uncensored de AtomicChat para Wizza Engine (quant sugerido: IQ2_XXS).",
+    },
+    {
+        "id": "wizza-qwen38-flash-next",
+        "title": "Qwen3.8 Flash Next · Abliterated",
+        "badge": "WIZZA GGUF",
+        "badge_type": "formula",
+        "repo": "SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF",
+        "filename": "",
+        "size_human": "Elegir quant (IQ2_XS)",
+        "size_bytes": 0,
+        "formula": "wizza",
+        "fit": "12 GB VRAM + 64 GB RAM",
+        "ctx": "128K",
+        "desc": "Qwen3.8 Flash Next GSQ-RCO abliterated de SC117 para Wizza Engine (subcarpeta IQ2_XS).",
+    },
+    {
+        "id": "mlx-qwen3-30b-a3b",
+        "title": "Qwen3-30B-A3B · MLX 4-bit",
+        "badge": "MLX",
+        "badge_type": "ok",
+        "repo": "mlx-community/Qwen3-30B-A3B-4bit",
+        "filename": "",
+        "size_human": "~17 GiB",
+        "size_bytes": 0,
+        "formula": "mlx-lm",
+        "fit": "Apple Silicon ≥ 24 GB",
+        "ctx": "32K–128K",
+        "desc": "MoE 30B (3B activos) en formato MLX 4-bit. Muy rápido en M2/M3/M4 Pro/Max para Swarm.",
+    },
+    {
+        "id": "mlx-qwen25-32b",
+        "title": "Qwen2.5-32B-Instruct · MLX 4-bit",
+        "badge": "MLX",
+        "badge_type": "formula",
+        "repo": "mlx-community/Qwen2.5-32B-Instruct-4bit",
+        "filename": "",
+        "size_human": "~18 GiB",
+        "size_bytes": 0,
+        "formula": "mlx-lm",
+        "fit": "Apple Silicon ≥ 32 GB",
+        "ctx": "32K–128K",
+        "desc": "Modelo denso de referencia para código y razonamiento en Mac con memoria unificada.",
+    },
+    {
+        "id": "mlx-llama33-70b",
+        "title": "Llama-3.3-70B-Instruct · MLX 4-bit",
+        "badge": "MLX 70B",
+        "badge_type": "formula",
+        "repo": "mlx-community/Llama-3.3-70B-Instruct-4bit",
+        "filename": "",
+        "size_human": "~39 GiB",
+        "size_bytes": 0,
+        "formula": "mlx-lm",
+        "fit": "Apple Silicon ≥ 64 GB",
+        "ctx": "128K",
+        "desc": "Modelo 70B en 4-bit para Mac Studio / Max con 64 GB+ de memoria unificada.",
+    },
+    {
+        "id": "mlx-qwen25-vl-7b",
+        "title": "Qwen2.5-VL-7B-Instruct · MLX 4-bit",
+        "badge": "MLX VISIÓN",
+        "badge_type": "standby",
+        "repo": "mlx-community/Qwen2.5-VL-7B-Instruct-4bit",
+        "filename": "",
+        "size_human": "~5 GiB",
+        "size_bytes": 0,
+        "formula": "mlx-vlm",
+        "fit": "Apple Silicon ≥ 16 GB",
+        "ctx": "32K",
+        "desc": "Modelo multimodal de visión compacto para servir con mlx-vlm en Mac.",
+    },
+]
+
+SPECIALIST_CATALOG: list[dict[str, Any]] = [
+    {
+        "id": "flux-dev-q4",
+        "title": "FLUX.1 Dev · Q4_K_M",
+        "badge": "IMAGEN",
+        "badge_type": "formula",
+        "category": "Imagen",
+        "repo": "city96/FLUX.1-dev-gguf",
+        "filename": "flux1-dev-Q4_K_M.gguf",
+        "size_human": "~6.8 GB",
+        "size_bytes": 0,
+        "formula": "ComfyUI / GGUF",
+        "fit": "12 GB VRAM",
+        "desc": "Referencia abierta en calidad y texto en imagen (1024×1024). Usar con T5-XXL Q5.",
+    },
+    {
+        "id": "t5-xxl-q5",
+        "title": "T5-XXL Encoder · Q5_K_M",
+        "badge": "COMPLEMENTO",
+        "badge_type": "standby",
+        "category": "Imagen",
+        "repo": "city96/t5-v1_1-xxl-encoder-gguf",
+        "filename": "t5-v1_1-xxl-encoder-Q5_K_M.gguf",
+        "size_human": "~3.4 GB",
+        "size_bytes": 0,
+        "formula": "ComfyUI / GGUF",
+        "fit": "12 GB VRAM",
+        "desc": "Text encoder cuantizado imprescindible para correr FLUX.1 en 12 GB sin OOM.",
+    },
+    {
+        "id": "flux-schnell-q4",
+        "title": "FLUX.1 Schnell · Q4_K_M",
+        "badge": "4 STEPS",
+        "badge_type": "ok",
+        "category": "Imagen",
+        "repo": "city96/FLUX.1-schnell-gguf",
+        "filename": "flux1-schnell-Q4_K_M.gguf",
+        "size_human": "~6.8 GB",
+        "size_bytes": 0,
+        "formula": "ComfyUI / GGUF",
+        "fit": "12 GB VRAM",
+        "desc": "Generación ultrarrápida en 4 pasos para bocetos e iteración instantánea.",
+    },
+    {
+        "id": "trellis2-4b",
+        "title": "TRELLIS.2 · 4B (Imagen → 3D)",
+        "badge": "3D PBR",
+        "badge_type": "strata",
+        "category": "3D",
+        "repo": "microsoft/TRELLIS.2-4B",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "ComfyUI / Python",
+        "fit": "10–12 GB (quant)",
+        "desc": "Convierte imágenes en mallas 3D con materiales PBR (color, metallic, roughness).",
+    },
+    {
+        "id": "ace-step-15",
+        "title": "ACE-Step 1.5 (Música)",
+        "badge": "MÚSICA",
+        "badge_type": "ok",
+        "category": "Música",
+        "repo": "ACE-Music/Ace-Step1.5",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "ACE-Step",
+        "fit": "< 4 GB VRAM",
+        "desc": "Generación musical ultrarrápida local. Encaja con tu carpeta ACE-Step-1.5.",
+    },
+    {
+        "id": "heartmula-3b",
+        "title": "HeartMuLa-oss-3B (Música)",
+        "badge": "MÚSICA + LETRA",
+        "badge_type": "formula",
+        "category": "Música",
+        "repo": "HeartMuLa/HeartMuLa-oss-3B",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "HeartMuLa",
+        "fit": "12 GB VRAM",
+        "desc": "Canciones completas y covers con alineación de letra. Compatible con heartmula-lab.",
+    },
+    # ---- Voz / TTS / STT ----
+    {
+        "id": "spec-kokoro-82m",
+        "title": "Kokoro-82M",
+        "badge": "VOZ · TTS RÁPIDO",
+        "badge_type": "ok",
+        "category": "Voz / Audio",
+        "repo": "hexgrad/Kokoro-82M",
+        "filename": "",
+        "size_human": "~0.35 GB",
+        "size_bytes": 370000000,
+        "formula": "TTS / ONNX / PyTorch",
+        "fit": "CPU o < 2 GB VRAM",
+        "desc": "TTS ultrarrápido y natural con excelentes reseñas. Ideal para asistentes de voz locales y diálogos de NPC en tiempo real.",
+    },
+    {
+        "id": "spec-chatterbox",
+        "title": "Chatterbox TTS",
+        "badge": "VOZ · CLONACIÓN",
+        "badge_type": "formula",
+        "category": "Voz / Audio",
+        "repo": "ResembleAI/chatterbox",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "TTS / PyTorch",
+        "fit": "6–8 GB VRAM",
+        "desc": "Síntesis de voz expresiva con control emocional y clonación zero-shot open-source de Resemble AI.",
+    },
+    {
+        "id": "spec-dia-16b",
+        "title": "Dia-1.6B",
+        "badge": "VOZ · DIÁLOGO",
+        "badge_type": "formula",
+        "category": "Voz / Audio",
+        "repo": "nari-labs/Dia-1.6B",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "TTS / PyTorch",
+        "fit": "8–10 GB VRAM",
+        "desc": "Genera conversaciones multi-hablante con entonación natural, pausas y risas a partir de un guion.",
+    },
+    {
+        "id": "spec-whisper-v3-turbo",
+        "title": "Whisper Large v3 Turbo",
+        "badge": "VOZ · STT",
+        "badge_type": "ok",
+        "category": "Voz / Audio",
+        "repo": "openai/whisper-large-v3-turbo",
+        "filename": "",
+        "size_human": "~1.6 GB",
+        "size_bytes": 1700000000,
+        "formula": "STT / Faster-Whisper",
+        "fit": "4–6 GB VRAM",
+        "desc": "Transcripción de voz a texto multilingüe muy rápida y precisa para dictado, subtítulos o entrada de agentes.",
+    },
+    # ---- Video ----
+    {
+        "id": "spec-wan21-13b",
+        "title": "Wan 2.1 T2V 1.3B",
+        "badge": "VIDEO · LIGERO",
+        "badge_type": "ok",
+        "category": "Video",
+        "repo": "Wan-AI/Wan2.1-T2V-1.3B-Diffusers",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "ComfyUI / Diffusers",
+        "fit": "8 GB VRAM",
+        "desc": "Generación de vídeo texto→vídeo muy bien valorada y optimizada para GPUs de consumo (8–12 GB VRAM).",
+    },
+    {
+        "id": "spec-ltx-video",
+        "title": "LTX-Video",
+        "badge": "VIDEO · RÁPIDO",
+        "badge_type": "formula",
+        "category": "Video",
+        "repo": "Lightricks/LTX-Video",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "ComfyUI / Diffusers",
+        "fit": "8–12 GB VRAM",
+        "desc": "Generación rápida texto/imagen→vídeo con soporte nativo en ComfyUI para clips y prototipos visuales.",
+    },
+    {
+        "id": "spec-hunyuan-video",
+        "title": "HunyuanVideo",
+        "badge": "VIDEO · CALIDAD PRO",
+        "badge_type": "standby",
+        "category": "Video",
+        "repo": "tencent/HunyuanVideo",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "ComfyUI (FP8/offload)",
+        "fit": "12 GB VRAM + RAM",
+        "desc": "Referente open-source en coherencia de movimiento y realismo (recomendado usar versión FP8/GGUF con offload).",
+    },
+    # ---- 3D / Edición 3D ----
+    {
+        "id": "spec-trellis-3d",
+        "title": "TRELLIS (Image→3D)",
+        "badge": "3D · PBR / GLB",
+        "badge_type": "ok",
+        "category": "3D / Edición",
+        "repo": "microsoft/TRELLIS-image-large",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "ComfyUI / PyTorch",
+        "fit": "8–12 GB VRAM",
+        "desc": "Convierte imágenes en assets 3D con malla limpia, texturas PBR y exportación GLB listos para Blender o Godot.",
+    },
+    {
+        "id": "spec-hunyuan3d-2",
+        "title": "Hunyuan3D-2",
+        "badge": "3D · TEXTURIZADO",
+        "badge_type": "formula",
+        "category": "3D / Edición",
+        "repo": "tencent/Hunyuan3D-2",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "ComfyUI / PyTorch",
+        "fit": "8–12 GB VRAM",
+        "desc": "Generación y edición de mallas 3D de alta resolución con texturizado PBR muy valorado por artistas indie.",
+    },
+    {
+        "id": "spec-triposr",
+        "title": "TripoSR",
+        "badge": "3D · INSTANTÁNEO",
+        "badge_type": "ok",
+        "category": "3D / Edición",
+        "repo": "stabilityai/TripoSR",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "ComfyUI / PyTorch",
+        "fit": "6 GB VRAM",
+        "desc": "Reconstrucción imagen→3D en menos de 1 segundo; ideal para blocking rápido y props de videojuegos.",
+    },
+    # ---- Juegos / SFX / NPC ----
+    {
+        "id": "spec-stable-audio-open",
+        "title": "Stable Audio Open 1.0",
+        "badge": "JUEGOS · SFX / FOLEY",
+        "badge_type": "formula",
+        "category": "Juegos",
+        "repo": "stabilityai/stable-audio-open-1.0",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "Diffusers / ComfyUI",
+        "fit": "6–8 GB VRAM",
+        "desc": "Genera efectos de sonido, impactos, pasos, ambientes y loops cortos estéreo para videojuegos y vídeo.",
+    },
+    {
+        "id": "spec-qwen3-4b-npc",
+        "title": "Qwen3-4B (NPC / Diálogo)",
+        "badge": "JUEGOS · NPC",
+        "badge_type": "ok",
+        "category": "Juegos",
+        "repo": "Qwen/Qwen3-4B-GGUF",
+        "filename": "",
+        "size_human": "~2.6 GB (Q4_K_M)",
+        "size_bytes": 2800000000,
+        "formula": "Ollama / llama-server / QEngine",
+        "fit": "4–6 GB VRAM",
+        "desc": "LLM compacto y muy ágil para diálogo de NPCs, misiones dinámicas y JSON estructurado en tiempo real dentro de juegos.",
+    },
+    # ---- Imagen extra (Generación y Edición) ----
+    {
+        "id": "spec-flux-schnell",
+        "title": "FLUX.1 Schnell",
+        "badge": "IMAGEN · 4 PASOS",
+        "badge_type": "ok",
+        "category": "Imagen",
+        "repo": "black-forest-labs/FLUX.1-schnell",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "ComfyUI / Diffusers",
+        "fit": "8–12 GB VRAM (FP8)",
+        "desc": "Generación en solo 4 pasos con licencia Apache 2.0. Ideal para iterar concepts y texturas rápido.",
+    },
+    {
+        "id": "spec-flux-kontext-dev",
+        "title": "FLUX.1 Kontext dev",
+        "badge": "IMAGEN · EDICIÓN",
+        "badge_type": "formula",
+        "category": "Imagen",
+        "repo": "black-forest-labs/FLUX.1-Kontext-dev",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "ComfyUI / Diffusers",
+        "fit": "12 GB VRAM (FP8)",
+        "desc": "Edición guiada por instrucciones conservando personajes, estilo y composición. Top en consistencia visual.",
+    },
+    {
+        "id": "spec-sd35-medium",
+        "title": "Stable Diffusion 3.5 Medium",
+        "badge": "IMAGEN · VERSÁTIL",
+        "badge_type": "formula",
+        "category": "Imagen",
+        "repo": "stabilityai/stable-diffusion-3.5-medium",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "ComfyUI / Diffusers",
+        "fit": "8–10 GB VRAM",
+        "desc": "Excelente equilibrio entre tipografía, anatomía y velocidad en GPUs de 8–12 GB.",
+    },
+    {
+        "id": "spec-hidream-i1-fast",
+        "title": "HiDream-I1-Fast",
+        "badge": "IMAGEN · NUEVA CUÑA",
+        "badge_type": "ok",
+        "category": "Imagen",
+        "repo": "HiDream-ai/HiDream-I1-Fast",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "ComfyUI / Diffusers",
+        "fit": "12 GB VRAM (FP8)",
+        "desc": "Modelo moderno open-source con gran adherencia al prompt y generación rápida de alta calidad.",
+    },
+    {
+        "id": "spec-omnigen2",
+        "title": "OmniGen2",
+        "badge": "IMAGEN · MULTIMODAL",
+        "badge_type": "formula",
+        "category": "Imagen",
+        "repo": "VectorSpaceLab/OmniGen2",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "Diffusers / ComfyUI",
+        "fit": "10–12 GB VRAM",
+        "desc": "Edición unificada con referencias múltiples, inpainting y composición en un único modelo.",
+    },
+    # ---- Video extra ----
+    {
+        "id": "spec-wan21-i2v-14b",
+        "title": "Wan 2.1 I2V 14B",
+        "badge": "VIDEO · I2V TOP",
+        "badge_type": "standby",
+        "category": "Video",
+        "repo": "Wan-AI/Wan2.1-I2V-14B-480P-Diffusers",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "ComfyUI (FP8/GGUF)",
+        "fit": "12 GB VRAM + RAM",
+        "desc": "Anima cualquier imagen con excelente física y coherencia. Usa quant FP8/Q4 con offload para 12 GB.",
+    },
+    {
+        "id": "spec-wan21-vace-13b",
+        "title": "Wan 2.1 VACE 1.3B",
+        "badge": "VIDEO · EDICIÓN",
+        "badge_type": "ok",
+        "category": "Video",
+        "repo": "Wan-AI/Wan2.1-VACE-1.3B",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "ComfyUI / Diffusers",
+        "fit": "8 GB VRAM",
+        "desc": "Edición de vídeo all-in-one (inpainting, extensión, control de pose/profundidad y referencias) muy ligera.",
+    },
+    {
+        "id": "spec-cogvideox15-5b-i2v",
+        "title": "CogVideoX 1.5 5B I2V",
+        "badge": "VIDEO · I2V",
+        "badge_type": "formula",
+        "category": "Video",
+        "repo": "THUDM/CogVideoX1.5-5B-I2V",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "ComfyUI / Diffusers",
+        "fit": "10–12 GB VRAM",
+        "desc": "Clips de 5–10 s en mayor resolución a partir de un fotograma inicial con soporte en ComfyUI.",
+    },
+    {
+        "id": "spec-skyreels-v2",
+        "title": "SkyReels-V2 (Diffusion Forcing)",
+        "badge": "VIDEO · LARGO",
+        "badge_type": "standby",
+        "category": "Video",
+        "repo": "Skywork/SkyReels-V2-DF-1.3B-540P",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "Diffusers / ComfyUI",
+        "fit": "8–12 GB VRAM",
+        "desc": "Variante 1.3B pensada para clips largos y narrativa secuencial sin disparar el uso de VRAM.",
+    },
+    # ---- Voz / Audio / Música extra ----
+    {
+        "id": "spec-f5-tts",
+        "title": "F5-TTS",
+        "badge": "VOZ · CLONACIÓN",
+        "badge_type": "ok",
+        "category": "Voz / Audio",
+        "repo": "SWivid/F5-TTS",
+        "filename": "",
+        "size_human": "~1.3 GB",
+        "size_bytes": 1400000000,
+        "formula": "TTS / PyTorch",
+        "fit": "4–6 GB VRAM",
+        "desc": "Uno de los clonadores de voz zero-shot más valorados: natural, rápido y con gran comunidad.",
+    },
+    {
+        "id": "spec-orpheus-3b-tts",
+        "title": "Orpheus-3B TTS",
+        "badge": "VOZ · EXPRESIVA",
+        "badge_type": "formula",
+        "category": "Voz / Audio",
+        "repo": "canopylabs/orpheus-3b-0.1-ft",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "TTS / vLLM / llama.cpp",
+        "fit": "6–8 GB VRAM",
+        "desc": "TTS basado en LLM con entonación muy humana y etiquetas de emoción para podcasts, vídeos y NPCs.",
+    },
+    {
+        "id": "spec-spark-tts",
+        "title": "Spark-TTS-0.5B",
+        "badge": "VOZ · ULTRA LIGERO",
+        "badge_type": "ok",
+        "category": "Voz / Audio",
+        "repo": "SparkAudio/Spark-TTS-0.5B",
+        "filename": "",
+        "size_human": "~1.0 GB",
+        "size_bytes": 1100000000,
+        "formula": "TTS / PyTorch",
+        "fit": "2–4 GB VRAM",
+        "desc": "Control fino de tono, velocidad y género con apenas VRAM. Muy útil para portátiles.",
+    },
+    {
+        "id": "spec-parakeet-tdt-06b",
+        "title": "Parakeet TDT 0.6B v2",
+        "badge": "VOZ · STT NVIDIA",
+        "badge_type": "ok",
+        "category": "Voz / Audio",
+        "repo": "nvidia/parakeet-tdt-0.6b-v2",
+        "filename": "",
+        "size_human": "~1.2 GB",
+        "size_bytes": 1300000000,
+        "formula": "NeMo / ONNX",
+        "fit": "2–4 GB VRAM",
+        "desc": "Transcripción ultrarrápida de NVIDIA con marcas de tiempo precisas y latencia mínima en GPU RTX.",
+    },
+    {
+        "id": "spec-musicgen-medium",
+        "title": "MusicGen Medium",
+        "badge": "MÚSICA · LOOPS",
+        "badge_type": "formula",
+        "category": "Música",
+        "repo": "facebook/musicgen-medium",
+        "filename": "",
+        "size_human": "~3.3 GB",
+        "size_bytes": 3500000000,
+        "formula": "Transformers / AudioCraft",
+        "fit": "6–8 GB VRAM",
+        "desc": "Bandas sonoras instrumentales, chiptune, synthwave y ambientes para prototipos de videojuegos.",
+    },
+    {
+        "id": "spec-audioldm2",
+        "title": "AudioLDM 2",
+        "badge": "AUDIO · SFX",
+        "badge_type": "formula",
+        "category": "Voz / Audio",
+        "repo": "cvssp/audioldm2",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "Diffusers",
+        "fit": "6–8 GB VRAM",
+        "desc": "Genera efectos de sonido, foley y atmósferas a partir de descripciones de texto cortas.",
+    },
+    # ---- 3D / Visión Espacial / Edición ----
+    {
+        "id": "spec-instantmesh",
+        "title": "InstantMesh",
+        "badge": "3D · MULTIVISTA",
+        "badge_type": "formula",
+        "category": "3D / Edición",
+        "repo": "TencentARC/InstantMesh",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "PyTorch / ComfyUI",
+        "fit": "8–12 GB VRAM",
+        "desc": "Reconstruye mallas 3D coherentes a partir de una sola imagen usando difusión multivista.",
+    },
+    {
+        "id": "spec-sf3d",
+        "title": "Stable Fast 3D (SF3D)",
+        "badge": "3D · GAME READY",
+        "badge_type": "ok",
+        "category": "3D / Edición",
+        "repo": "stabilityai/stable-fast-3d",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "PyTorch / ComfyUI",
+        "fit": "6–8 GB VRAM",
+        "desc": "Assets 3D con UV unwrapping, iluminación desenmarañada y materiales listos para motor de juegos en < 1 s.",
+    },
+    {
+        "id": "spec-sam21-large",
+        "title": "SAM 2.1 Hiera Large",
+        "badge": "VISIÓN · SEGMENTACIÓN",
+        "badge_type": "ok",
+        "category": "3D / Edición",
+        "repo": "facebook/sam2.1-hiera-large",
+        "filename": "",
+        "size_human": "~0.9 GB",
+        "size_bytes": 950000000,
+        "formula": "PyTorch / ComfyUI",
+        "fit": "4–6 GB VRAM",
+        "desc": "Segmentación y tracking de objetos en imagen y vídeo con precisión quirúrgica para VFX y máscaras.",
+    },
+    {
+        "id": "spec-depth-anything-v2",
+        "title": "Depth Anything V2 Large",
+        "badge": "3D · PROFUNDIDAD",
+        "badge_type": "ok",
+        "category": "3D / Edición",
+        "repo": "depth-anything/Depth-Anything-V2-Large-hf",
+        "filename": "",
+        "size_human": "~1.3 GB",
+        "size_bytes": 1400000000,
+        "formula": "Transformers / ComfyUI",
+        "fit": "4–6 GB VRAM",
+        "desc": "Mapas de profundidad de altísima nitidez para parallax, ControlNet, compositing y pipelines 3D.",
+    },
+    {
+        "id": "spec-marigold-normals",
+        "title": "Marigold Normals v1.1",
+        "badge": "3D · PBR NORMALS",
+        "badge_type": "formula",
+        "category": "3D / Edición",
+        "repo": "prs-eth/marigold-normals-v1-1",
+        "filename": "",
+        "size_human": "Repo multi-archivo",
+        "size_bytes": 0,
+        "formula": "Diffusers / ComfyUI",
+        "fit": "6–8 GB VRAM",
+        "desc": "Estima mapas de normales PBR para texturizado, relighting y assets de videojuegos desde fotos.",
+    },
+    {
+        "id": "spec-birefnet",
+        "title": "BiRefNet (Matting)",
+        "badge": "EDICIÓN · RECORTE",
+        "badge_type": "ok",
+        "category": "3D / Edición",
+        "repo": "ZhengPeng7/BiRefNet",
+        "filename": "",
+        "size_human": "~0.9 GB",
+        "size_bytes": 950000000,
+        "formula": "PyTorch / ComfyUI",
+        "fit": "4 GB VRAM",
+        "desc": "Eliminación de fondos de altísima precisión (cabello, transparencias, sprites y productos).",
+    },
+    # ---- Juegos / NPC / Código / RAG / OCR ----
+    {
+        "id": "spec-qwen3-8b-gguf",
+        "title": "Qwen3-8B (NPC / Agentes)",
+        "badge": "JUEGOS · 8B TOP",
+        "badge_type": "ok",
+        "category": "Juegos",
+        "repo": "Qwen/Qwen3-8B-GGUF",
+        "filename": "",
+        "size_human": "~5.0 GB (Q4_K_M)",
+        "size_bytes": 5400000000,
+        "formula": "Ollama / llama-server / QEngine",
+        "fit": "6–8 GB VRAM",
+        "desc": "Excelente relación calidad/velocidad para NPCs complejos, narrativa ramificada y herramientas en el portátil.",
+    },
+    {
+        "id": "spec-gemma3-4b-gguf",
+        "title": "Gemma 3 4B IT (Visión/NPC)",
+        "badge": "JUEGOS · MULTIMODAL",
+        "badge_type": "formula",
+        "category": "Juegos",
+        "repo": "unsloth/gemma-3-4b-it-GGUF",
+        "filename": "",
+        "size_human": "~2.6 GB (Q4_K_M)",
+        "size_bytes": 2800000000,
+        "formula": "Ollama / llama-server",
+        "fit": "4–6 GB VRAM",
+        "desc": "Compacto, multimodal y rápido para asistentes in-game, lectura de capturas y diálogo ligero.",
+    },
+    {
+        "id": "spec-qwen25-coder-7b",
+        "title": "Qwen2.5-Coder-7B Instruct",
+        "badge": "CÓDIGO · RÁPIDO",
+        "badge_type": "ok",
+        "category": "Código / Agentes",
+        "repo": "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF",
+        "filename": "",
+        "size_human": "~4.7 GB (Q4_K_M)",
+        "size_bytes": 5000000000,
+        "formula": "Ollama / llama-server / QEngine",
+        "fit": "6–8 GB VRAM",
+        "desc": "Uno de los modelos de programación local mejor valorados para autocompletado y scripts en 8 GB VRAM.",
+    },
+    {
+        "id": "spec-phi4-mini",
+        "title": "Phi-4-mini-instruct",
+        "badge": "CÓDIGO · LIGERO",
+        "badge_type": "ok",
+        "category": "Código / Agentes",
+        "repo": "bartowski/microsoft_Phi-4-mini-instruct-GGUF",
+        "filename": "",
+        "size_human": "~2.5 GB (Q4_K_M)",
+        "size_bytes": 2700000000,
+        "formula": "Ollama / llama-server",
+        "fit": "4 GB VRAM",
+        "desc": "Razonamiento rápido, lógica de juego y tool-calling en un tamaño mínimo ideal para portátil.",
+    },
+    {
+        "id": "spec-bge-m3",
+        "title": "BGE-M3 (Embeddings RAG)",
+        "badge": "RAG · MULTILINGÜE",
+        "badge_type": "formula",
+        "category": "RAG / OCR",
+        "repo": "BAAI/bge-m3",
+        "filename": "",
+        "size_human": "~2.3 GB",
+        "size_bytes": 2400000000,
+        "formula": "Ollama / Sentence-Transformers",
+        "fit": "2–4 GB VRAM o CPU",
+        "desc": "Embeddings densos y léxicos multilingües de referencia para memoria de agentes, lore de juegos y RAG.",
+    },
+    {
+        "id": "spec-got-ocr2",
+        "title": "GOT-OCR 2.0",
+        "badge": "OCR · DOCUMENTOS",
+        "badge_type": "formula",
+        "category": "RAG / OCR",
+        "repo": "stepfun-ai/GOT-OCR2_0",
+        "filename": "",
+        "size_human": "~1.4 GB",
+        "size_bytes": 1500000000,
+        "formula": "Transformers / PyTorch",
+        "fit": "4–6 GB VRAM",
+        "desc": "OCR unificado para PDFs, tablas, fórmulas, código y partituras con salida limpia en Markdown/LaTeX.",
+    },
+]
+
+
+_PF_CATALOG_CACHE: dict[str, dict[str, Any]] = {}
+_PF_CATALOG_CHECKED_AT: float = 0.0
+_PF_CHECK_LOCK = asyncio.Lock()
+
+
+async def _fetch_pf_repo_status(client: httpx.AsyncClient, repo: str) -> tuple[str, dict[str, Any]]:
+    now = time.time()
+    try:
+        resp = await client.get(f"https://pirateface.co/api/models/{repo}")
+        if resp.status_code != 200:
+            return repo, {"available": False, "seeders": 0, "leechers": 0, "infohash": "", "checked_at": now}
+        data = resp.json()
+        torrent = data.get("torrent") if isinstance(data, dict) else None
+        if not torrent:
+            return repo, {"available": False, "seeders": 0, "leechers": 0, "infohash": "", "checked_at": now}
+        return repo, {
+            "available": True,
+            "seeders": int(torrent.get("seeders") or 0),
+            "leechers": int(torrent.get("leechers") or 0),
+            "infohash": str(torrent.get("infohash") or torrent.get("infohashV2") or ""),
+            "checked_at": now,
+        }
+    except Exception:
+        prev = _PF_CATALOG_CACHE.get(repo)
+        if prev:
+            return repo, prev
+        return repo, {"available": False, "seeders": 0, "leechers": 0, "infohash": "", "error": True, "checked_at": now}
+
+
+async def _refresh_pirateface_catalog_status() -> dict[str, dict[str, Any]]:
+    global _PF_CATALOG_CHECKED_AT
+    async with _PF_CHECK_LOCK:
+        repos = sorted({e["repo"] for e in (*CURATED_CATALOG, *SPECIALIST_CATALOG) if e.get("repo")})
+        async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": "LocalAIHub/0.2"}) as client:
+            results = await asyncio.gather(*(_fetch_pf_repo_status(client, r) for r in repos))
+        for repo, info in results:
+            _PF_CATALOG_CACHE[repo] = info
+        _PF_CATALOG_CHECKED_AT = time.time()
+        return _PF_CATALOG_CACHE
+
+
+@app.on_event("startup")
+async def _startup_telemetry() -> None:
+    _init_telemetry_db()
+    asyncio.create_task(_gpu_sampler_loop())
+
+
+@app.on_event("startup")
+async def _startup_check_pirateface() -> None:
+    if load_config().get("pirateface_enabled", True):
+        asyncio.create_task(_refresh_pirateface_catalog_status())
+
+
+@app.on_event("startup")
+async def _startup_autostart_engines() -> None:
+    async def _boot() -> None:
+        await asyncio.sleep(2.0)
+        cfg = load_config()
+        eids = [e for e in (cfg.get("autostart_engines") or []) if e in ENGINE_SPECS]
+        for eid in eids:
+            try:
+                if not _find_engine_path(eid):
+                    continue
+                if _engine_running_procs(eid):
+                    continue
+                await engine_start(eid)
+                _log_gpu("info", "autostart", f"Motor '{eid}' arrancado automáticamente.")
+            except Exception as exc:
+                _log_gpu("warn", "autostart", f"No se pudo auto-arrancar '{eid}': {exc}")
+
+    asyncio.create_task(_boot())
+
+
+@app.on_event("startup")
+async def _startup_resume_downloads() -> None:
+    async def _resume() -> None:
+        await asyncio.sleep(1.0)
+        pending = sum(1 for v in _downloads.values() if v.get("status") == "queued")
+        if pending:
+            _pump_download_queue()
+            _log_gpu("info", "downloads", f"Auto-reanudando cola de descargas ({pending} pendiente/s).")
+
+    asyncio.create_task(_resume())
+
+
+@app.post("/api/pirateface/check-catalog")
+async def check_pirateface_catalog() -> dict[str, Any]:
+    await _refresh_pirateface_catalog_status()
+    return {
+        "ok": True,
+        "checked_at": _PF_CATALOG_CHECKED_AT,
+        "repos": _PF_CATALOG_CACHE,
+    }
+
+
+_DISK_SPEED_CACHE: dict[str, tuple[float, float | None]] = {}
+_SIZE_HUMAN_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(GiB|GB|MiB|MB)", re.IGNORECASE)
+_MOE_HINT_RE = re.compile(r"\b(moe|a3b|a2b|a4b|a17b|30b-a3b|35b-a3b|8x\d+b)\b", re.IGNORECASE)
+
+
+def _probe_disk_speed_mb_s(dl_dir: Path) -> float | None:
+    """Quick 8 MB sequential read/write probe cached per drive root for 1 hour."""
+    try:
+        key = str(dl_dir.anchor or dl_dir).lower()
+    except Exception:
+        key = str(dl_dir).lower()
+    now = time.time()
+    cached = _DISK_SPEED_CACHE.get(key)
+    if cached and (now - cached[0]) < 3600.0:
+        return cached[1]
+    speed: float | None = None
+    probe_dir = dl_dir if dl_dir.exists() else dl_dir.parent
+    if probe_dir.exists():
+        tmp = probe_dir / ".hub_disk_probe.tmp"
+        try:
+            payload = os.urandom(8 * 1024 * 1024)
+            t0 = time.perf_counter()
+            with open(tmp, "wb") as f:
+                f.write(payload)
+                f.flush()
+                os.fsync(f.fileno())
+            t1 = time.perf_counter()
+            with open(tmp, "rb") as f:
+                _ = f.read()
+            t2 = time.perf_counter()
+            read_dt = max(t2 - t1, 1e-4)
+            write_dt = max(t1 - t0, 1e-4)
+            read_mbs = 8.0 / read_dt
+            write_mbs = 8.0 / write_dt
+            speed = round((read_mbs * 0.7 + write_mbs * 0.3), 1)
+        except Exception:
+            speed = None
+        finally:
+            try:
+                tmp.unlink(missing_ok=True)
+            except Exception:
+                pass
+    _DISK_SPEED_CACHE[key] = (now, speed)
+    return speed
+
+
+def _detect_hw_profile(dl_dir: Path) -> dict[str, Any]:
+    sample = _sample_gpu_sync() if not _gpu_name_cache else None
+    gpu_name = (sample or {}).get("name") or _gpu_name_cache or ""
+    gpu_arch = _detect_gpu_arch(gpu_name)
+    vram_total_mb = (sample or {}).get("vram_total_mb")
+    if not vram_total_mb:
+        try:
+            with sqlite3.connect(DB_PATH) as conn:
+                row = conn.execute(
+                    "SELECT vram_total_mb FROM gpu_samples WHERE vram_total_mb > 0 ORDER BY ts DESC LIMIT 1"
+                ).fetchone()
+                if row:
+                    vram_total_mb = float(row[0])
+        except Exception:
+            vram_total_mb = None
+    vram_gb = round(float(vram_total_mb) / 1024.0, 1) if vram_total_mb else 0.0
+    ram_gb = round(psutil.virtual_memory().total / (1024 ** 3), 1)
+    disk_mb_s = _probe_disk_speed_mb_s(dl_dir)
+    if disk_mb_s is None:
+        disk_tier, disk_label = "unknown", "Disco ?"
+    elif disk_mb_s >= 1000.0:
+        disk_tier, disk_label = "nvme", "NVMe"
+    elif disk_mb_s >= 250.0:
+        disk_tier, disk_label = "ssd", "SSD"
+    else:
+        disk_tier, disk_label = "hdd", "HDD"
+    return {
+        "gpu_name": gpu_name or gpu_arch["label"],
+        "gpu_arch": gpu_arch,
+        "vram_gb": vram_gb,
+        "ram_gb": ram_gb,
+        "disk_mb_s": disk_mb_s,
+        "disk_tier": disk_tier,
+        "disk_label": disk_label,
+    }
+
+
+def _parse_entry_size_gb(entry: dict[str, Any]) -> float:
+    sb = entry.get("size_bytes") or 0
+    if sb and sb > 0:
+        return round(float(sb) / (1024 ** 3), 1)
+    m = _SIZE_HUMAN_RE.search(str(entry.get("size_human") or ""))
+    if not m:
+        return 0.0
+    val = float(m.group(1))
+    unit = m.group(2).lower()
+    if unit in ("mib", "mb"):
+        return round(val / 1024.0, 1)
+    return round(val, 1)
+
+
+def _evaluate_model_fit(entry: dict[str, Any], hw: dict[str, Any]) -> dict[str, Any]:
+    vram = float(hw.get("vram_gb") or 0.0)
+    ram = float(hw.get("ram_gb") or 0.0)
+    disk_tier = str(hw.get("disk_tier") or "unknown")
+    disk_label = str(hw.get("disk_label") or "Disco")
+    disk_mbs = hw.get("disk_mb_s")
+    arch = str((hw.get("gpu_arch") or {}).get("arch") or "")
+    formula = str(entry.get("formula") or "").lower()
+    text = f"{entry.get('title','')} {entry.get('desc','')} {entry.get('repo','')} {entry.get('filename','')}"
+    is_moe = bool(_MOE_HINT_RE.search(text))
+    size_gb = _parse_entry_size_gb(entry)
+
+    disk_note = ""
+    if disk_tier == "nvme":
+        disk_note = f"NVMe ({disk_mbs:.0f} MB/s) · carga rápida"
+    elif disk_tier == "ssd":
+        disk_note = f"SSD ({disk_mbs:.0f} MB/s) · carga media"
+    elif disk_tier == "hdd":
+        disk_note = f"⚠ HDD ({disk_mbs:.0f} MB/s) · carga lenta"
+
+    if formula in ("mlx-lm", "mlx-vlm") and arch != "mlx":
+        return {
+            "tier": "incompatible",
+            "recommended": False,
+            "label": "Solo Apple Silicon",
+            "color": "off",
+            "disk_note": disk_note,
+            "size_gb": size_gb,
+            "is_moe": is_moe,
+            "reason": "Modelo MLX exclusivo para macOS Apple Silicon (Metal / memoria unificada).",
+        }
+
+    if size_gb <= 0:
+        return {
+            "tier": "variable",
+            "recommended": False,
+            "label": "Tamaño variable",
+            "color": "formula",
+            "disk_note": disk_note,
+            "size_gb": 0.0,
+            "is_moe": is_moe,
+            "reason": "El repo contiene varios cuantizados; elige uno según tu VRAM y RAM.",
+        }
+
+    # On Apple Silicon unified memory, RAM acts as VRAM
+    eff_vram = ram * 0.75 if arch == "mlx" else vram
+
+    if eff_vram > 0 and size_gb <= eff_vram * 0.85:
+        return {
+            "tier": "vram",
+            "recommended": True,
+            "label": "⚡ Cabe en VRAM",
+            "color": "ok",
+            "disk_note": disk_note,
+            "size_gb": size_gb,
+            "is_moe": is_moe,
+            "reason": f"~{size_gb} GB cabe cómodamente en {eff_vram:.1f} GB de VRAM disponible. {disk_note}".strip(),
+        }
+    if eff_vram > 0 and size_gb <= eff_vram * 1.05:
+        return {
+            "tier": "tight",
+            "recommended": True,
+            "label": "⚠ Justo en VRAM",
+            "color": "standby",
+            "disk_note": disk_note,
+            "size_gb": size_gb,
+            "is_moe": is_moe,
+            "reason": f"~{size_gb} GB entra muy justo en {eff_vram:.1f} GB de VRAM (usa KV cache int8/q8 y contexto moderado). {disk_note}".strip(),
+        }
+    if is_moe and size_gb <= (vram * 0.75 + ram * 0.75):
+        return {
+            "tier": "ram_offload",
+            "recommended": True,
+            "label": "🧠 MoE + RAM",
+            "color": "formula",
+            "disk_note": disk_note,
+            "size_gb": size_gb,
+            "is_moe": True,
+            "reason": f"MoE (~{size_gb} GB) usable con offload de expertos a {ram:.0f} GB RAM + {vram:.0f} GB VRAM. {disk_note}".strip(),
+        }
+    if size_gb <= (vram * 0.6 + ram * 0.75):
+        return {
+            "tier": "ram_slow",
+            "recommended": False,
+            "label": "🐢 Offload RAM",
+            "color": "standby",
+            "disk_note": disk_note,
+            "size_gb": size_gb,
+            "is_moe": is_moe,
+            "reason": f"Modelo denso (~{size_gb} GB) excede {vram:.0f} GB VRAM; funcionará lento repartiendo capas en {ram:.0f} GB RAM. {disk_note}".strip(),
+        }
+    return {
+        "tier": "too_big",
+        "recommended": False,
+        "label": "✕ Excede RAM/VRAM",
+        "color": "off",
+        "disk_note": disk_note,
+        "size_gb": size_gb,
+        "is_moe": is_moe,
+        "reason": f"~{size_gb} GB supera la capacidad práctica de {vram:.0f} GB VRAM + {ram:.0f} GB RAM.",
+    }
+
+
+def _hydrate_catalog_item(entry: dict[str, Any], dl_dir: Path, hw: dict[str, Any] | None = None) -> dict[str, Any]:
+    fname = entry.get("filename") or ""
+    if fname:
+        url = f"https://huggingface.co/{entry['repo']}/resolve/main/{fname}?download=true"
+        dest_path = dl_dir / entry["repo"].replace("/", "__") / fname
+        installed = dest_path.exists()
+        dl_match = next(
+            (v for v in _downloads.values() if v.get("dest_path", "").lower() == str(dest_path).lower()),
+            None,
+        )
+    else:
+        url = ""
+        dest_path = dl_dir / entry["repo"].replace("/", "__")
+        installed = dest_path.exists() and any(dest_path.iterdir())
+        dl_match = None
+
+    return {
+        **entry,
+        "url": url,
+        "dest_path": str(dest_path),
+        "installed": installed,
+        "download": _serialize_download(dl_match) if dl_match else None,
+        "pirateface": _PF_CATALOG_CACHE.get(entry["repo"]),
+        "hw_fit": _evaluate_model_fit(entry, hw) if hw is not None else None,
+    }
+
+
+@app.get("/api/catalog")
+async def get_catalog() -> dict[str, Any]:
+    cfg = load_config()
+    dl_dir = Path((cfg.get("download_dir") or "D:\\AI\\models").strip())
+    hw = await asyncio.to_thread(_detect_hw_profile, dl_dir)
+    return {
+        "catalog": [_hydrate_catalog_item(e, dl_dir, hw) for e in CURATED_CATALOG],
+        "specialists": [_hydrate_catalog_item(e, dl_dir, hw) for e in SPECIALIST_CATALOG],
+        "download_dir": str(dl_dir),
+        "pf_checked_at": _PF_CATALOG_CHECKED_AT,
+        "hw_profile": hw,
+    }
+
+
+# ---------------------------------------------------------------------------
+# HuggingFace Explorer & Resumable Download Manager
+# ---------------------------------------------------------------------------
+
+def _safe_filename(name: str) -> str:
+    return Path(name).name.replace(":", "_").replace("..", "_")
+
+
+@app.get("/api/hf/files")
+async def hf_list_files(repo: str = Query(..., min_length=2), revision: str = "main") -> dict[str, Any]:
+    repo = repo.strip().strip("/")
+    cfg = load_config()
+    token = _get_hf_token(cfg)
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    api_url = f"https://huggingface.co/api/models/{repo}/tree/{revision}?recursive=true"
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+            resp = await client.get(api_url, headers=headers)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Error conectando con HuggingFace: {exc}")
+
+    if resp.status_code == 401 or resp.status_code == 403:
+        raise HTTPException(status_code=resp.status_code, detail="Repo privado o gated: añade tu HF Token en Configuración.")
+    if resp.status_code == 404:
+        raise HTTPException(status_code=404, detail=f"No se encontró el repo '{repo}' (revisión '{revision}').")
+    if resp.status_code != 200:
+        raise HTTPException(status_code=resp.status_code, detail=f"HuggingFace devolvió HTTP {resp.status_code}")
+
+    entries = resp.json()
+    exts = {e.lower() for e in cfg.get("model_extensions", [".gguf", ".basalt", ".safetensors", ".bin"])}
+    files: list[dict[str, Any]] = []
+    for item in entries:
+        if item.get("type") != "file":
+            continue
+        p = item.get("path") or ""
+        ext = Path(p).suffix.lower()
+        size = int(item.get("size") or (item.get("lfs") or {}).get("size") or 0)
+        if ext not in exts:
+            continue
+        files.append(
+            {
+                "path": p,
+                "name": Path(p).name,
+                "ext": ext,
+                "size_bytes": size,
+                "size_human": human_bytes(size),
+                "url": f"https://huggingface.co/{repo}/resolve/{revision}/{p}?download=true",
+                "formula_hint": detect_formula_from_text(f"{repo}/{p}") or MODEL_EXT_FORMULA_HINT.get(ext, "gguf/hf"),
+            }
+        )
+    files.sort(key=lambda x: x["size_bytes"], reverse=True)
+    return {"repo": repo, "revision": revision, "files": files}
+
+
+class DownloadStartRequest(BaseModel):
+    url: str = ""
+    filename: str | None = None
+    repo: str = ""
+    hf_path: str = ""
+    dest_dir: str | None = None
+    expected_size: int = 0
+    mode: str = "auto"  # "auto" (hybrid PF+HF with HTTP fallback) | "pirateface" | "http"
+
+
+_PF_PCT_RE = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*%")
+_PF_SPEED_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(GB|MB|KB|GiB|MiB|KiB|B)/s", re.IGNORECASE)
+_PF_PEERS_RE = re.compile(r"(\d+)\s*(?:peers?|seed(?:er)?s?)", re.IGNORECASE)
+_PF_SOURCES_RE = re.compile(r"(web seed\s*\+\s*\d+\s*peers?|web seed|\d+\s*peers?|finding sources…|finding sources\.\.\.)", re.IGNORECASE)
+
+
+def _is_magnet_or_infohash(value: str) -> bool:
+    v = value.strip()
+    if v.lower().startswith("magnet:?"):
+        return True
+    return bool(re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", v))
+
+
+def _pirateface_cmd() -> list[str] | None:
+    pf_exe = shutil.which("pf")
+    if pf_exe:
+        return [pf_exe]
+    uvx_exe = shutil.which("uvx")
+    if uvx_exe:
+        return [uvx_exe, "--python", "3.13", "--from", "pirateface", "pf"]
+    return None
+
+
+def _speed_to_mbs(val: float, unit: str) -> float:
+    u = unit.lower()
+    if u in ("gb", "gib"):
+        return val * 1024.0
+    if u in ("mb", "mib"):
+        return val
+    if u in ("kb", "kib"):
+        return val / 1024.0
+    return val / (1024.0 * 1024.0)
+
+
+def _dir_size_bytes(path: Path) -> int:
+    if not path.exists():
+        return 0
+    if path.is_file():
+        try:
+            return path.stat().st_size
+        except OSError:
+            return 0
+    total = 0
+    try:
+        for p in path.rglob("*"):
+            if p.is_file():
+                try:
+                    total += p.stat().st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return total
+
+
+def _terminate_proc(proc: subprocess.Popen[Any] | None) -> None:
+    if not proc or proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    except OSError:
+        pass
+
+
+@app.get("/api/pirateface/status")
+async def pirateface_status() -> dict[str, Any]:
+    cfg = load_config()
+    cmd = _pirateface_cmd()
+    mode = "pf" if (cmd and Path(cmd[0]).stem.lower() == "pf") else ("uvx" if cmd else "missing")
+    return {
+        "available": cmd is not None,
+        "runner": mode,
+        "command": " ".join(cmd) if cmd else None,
+        "enabled": bool(cfg.get("pirateface_enabled", True)),
+        "hf_first": bool(cfg.get("pirateface_hf_first", False)),
+        "no_upload": bool(cfg.get("pirateface_no_upload", False)),
+        "max_upload_mbs": float(cfg.get("pirateface_max_upload_mbs") or 0),
+        "max_download_mbs": float(cfg.get("pirateface_max_download_mbs") or 0),
+    }
+
+
+async def _run_pirateface_download(dl_id: str) -> None:
+    item = _downloads.get(dl_id)
+    if not item:
+        return
+
+    base_cmd = _pirateface_cmd()
+    if not base_cmd:
+        item["status"] = "error"
+        item["error"] = "No se encontró 'pf' ni 'uvx' en PATH para ejecutar Pirate Face."
+        save_downloads()
+        return
+
+    cfg = load_config()
+    if not cfg.get("pirateface_enabled", True):
+        item["status"] = "error"
+        item["error"] = "Pirate Face está desactivado en Configuración."
+        save_downloads()
+        return
+
+    target = (item.get("repo") or item.get("url") or "").strip()
+    if not target:
+        item["status"] = "error"
+        item["error"] = "Falta repo HuggingFace, magnet:? o infohash para Pirate Face."
+        save_downloads()
+        return
+
+    dest_path = Path(item["dest_path"])
+    is_magnet = _is_magnet_or_infohash(target)
+    local_dir = dest_path if is_magnet or not item.get("filename") else dest_path.parent
+    local_dir.mkdir(parents=True, exist_ok=True)
+
+    cmd = [*base_cmd, "download", target, "--local-dir", str(local_dir)]
+    hf_path = (item.get("hf_path") or item.get("filename") or "").strip()
+    if not is_magnet and hf_path:
+        cmd.extend(["--file", hf_path])
+    if not is_magnet and cfg.get("pirateface_hf_first", False):
+        cmd.append("--hf-first")
+    if cfg.get("pirateface_no_upload", False):
+        cmd.append("--no-upload")
+    max_up = float(cfg.get("pirateface_max_upload_mbs") or 0)
+    if max_up > 0:
+        cmd.extend(["--max-upload-rate", str(max_up)])
+    max_down = float(cfg.get("pirateface_max_download_mbs") or 0)
+    if max_down > 0:
+        cmd.extend(["--max-download-rate", str(max_down)])
+
+    env = dict(os.environ)
+    env["PYTHONUNBUFFERED"] = "1"
+    token = _get_hf_token(cfg)
+    if token:
+        env["HF_TOKEN"] = token
+
+    item["status"] = "downloading"
+    item["error"] = None
+    item["connections"] = 0
+    item["source_msg"] = "Conectando al swarm Pirate Face..."
+    save_downloads()
+
+    def _run_blocking() -> tuple[int, str]:
+        last_err = ""
+        t_last = time.perf_counter()
+        prev_bytes = _dir_size_bytes(local_dir)
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            bufsize=1,
+            creationflags=creationflags,
+        )
+        _dl_procs[dl_id] = proc
+        try:
+            assert proc.stdout is not None
+            for raw_line in proc.stdout:
+                flag = _dl_cancel_flags.get(dl_id)
+                if flag in ("pause", "cancel"):
+                    _terminate_proc(proc)
+                    return -999, ""
+
+                line = raw_line.strip().replace("\r", " ")
+                if not line:
+                    continue
+
+                item["source_msg"] = line[:180]
+                old_dl = int(item.get("downloaded_bytes") or 0)
+                m_pct = _PF_PCT_RE.search(line)
+                if m_pct:
+                    pct = float(m_pct.group(1))
+                    if 0.0 <= pct <= 100.0:
+                        item["pf_pct"] = pct
+                        tot = item.get("total_bytes") or 0
+                        if tot > 0:
+                            item["downloaded_bytes"] = max(old_dl, int(tot * (pct / 100.0)))
+
+                m_spd = _PF_SPEED_RE.search(line)
+                if m_spd:
+                    spd = _speed_to_mbs(float(m_spd.group(1)), m_spd.group(2))
+                    item["speed_mbs"] = round(spd, 2)
+                    tot = item.get("total_bytes") or 0
+                    dl_b = item.get("downloaded_bytes") or 0
+                    if tot > 0 and spd > 0 and tot > dl_b:
+                        item["eta_s"] = int((tot - dl_b) / (spd * 1024 * 1024))
+
+                m_peers = _PF_PEERS_RE.search(line)
+                if m_peers:
+                    item["peers"] = int(m_peers.group(1))
+
+                m_src = _PF_SOURCES_RE.search(line)
+                if m_src:
+                    src_txt = m_src.group(1).strip()
+                    item["sources"] = src_txt
+                    src_low = src_txt.lower()
+                    has_ws = "web seed" in src_low
+                    p_cnt = int(item.get("peers") or 0)
+                    item["connections"] = p_cnt + (1 if has_ws else 0)
+
+                # Attribute newly received bytes between HTTP (web seed) and BitTorrent (peers)
+                now = time.perf_counter()
+                if now - t_last >= 1.0:
+                    cur_bytes = _dir_size_bytes(local_dir)
+                    if cur_bytes > old_dl:
+                        item["downloaded_bytes"] = cur_bytes
+                    delta = max(0, int(item.get("downloaded_bytes") or 0) - old_dl)
+                    if delta > 0:
+                        src_low = (item.get("sources") or "").lower()
+                        has_ws = "web seed" in src_low
+                        p_cnt = int(item.get("peers") or 0)
+                        if has_ws and p_cnt > 0:
+                            # Split proportionally when pf reports combined web seed + peers
+                            http_share = 1.0 / (p_cnt + 1.0)
+                            item["http_bytes"] = int(item.get("http_bytes") or 0) + int(delta * http_share)
+                            item["torrent_bytes"] = int(item.get("torrent_bytes") or 0) + (delta - int(delta * http_share))
+                        elif has_ws:
+                            item["http_bytes"] = int(item.get("http_bytes") or 0) + delta
+                        else:
+                            item["torrent_bytes"] = int(item.get("torrent_bytes") or 0) + delta
+                    if not m_spd and cur_bytes > prev_bytes:
+                        bps = (cur_bytes - prev_bytes) / (now - t_last)
+                        item["speed_mbs"] = round(bps / (1024 * 1024), 2)
+                    prev_bytes = cur_bytes
+                    t_last = now
+
+                if any(tok in line.lower() for tok in ("error", "failed", "403", "404", "exception", "traceback")):
+                    last_err = line[:300]
+
+            return proc.wait(), last_err
+        finally:
+            _dl_procs.pop(dl_id, None)
+
+    try:
+        rc, last_err = await asyncio.to_thread(_run_blocking)
+        flag = _dl_cancel_flags.get(dl_id)
+        if flag == "pause" or rc == -999:
+            item["status"] = "paused" if flag == "pause" else "canceled"
+            item["speed_mbs"] = 0.0
+            item["eta_s"] = None
+            save_downloads()
+            return
+        if rc == 0:
+            item["status"] = "completed"
+            final_size = dest_path.stat().st_size if dest_path.is_file() else _dir_size_bytes(local_dir)
+            item["downloaded_bytes"] = final_size
+            item["total_bytes"] = max(item.get("total_bytes") or 0, final_size)
+            item["pf_pct"] = 100.0
+            item["speed_mbs"] = 0.0
+            item["eta_s"] = 0
+            item["source_msg"] = "Completado via Pirate Face / HF (verificado)"
+            save_downloads()
+        elif item.get("auto_fallback") and item.get("url") and not is_magnet:
+            # Seamless fallback to direct resumable HTTP download when auto mode is active
+            item["mode"] = "http"
+            item["sources"] = "HF HTTP (respaldo)"
+            item["source_msg"] = f"Swarm no disponible ({last_err or f'código {rc}'}), continuando por HTTP directo..."
+            item["error"] = None
+            save_downloads()
+            await _run_download(dl_id)
+            return
+        else:
+            item["status"] = "error"
+            item["speed_mbs"] = 0.0
+            item["eta_s"] = None
+            item["error"] = last_err or f"pf download salió con código {rc}"
+            save_downloads()
+    except asyncio.CancelledError:
+        _terminate_proc(_dl_procs.get(dl_id))
+        item["status"] = "paused"
+        item["speed_mbs"] = 0.0
+        save_downloads()
+        raise
+    except Exception as exc:
+        item["status"] = "error"
+        item["error"] = str(exc)
+        item["speed_mbs"] = 0.0
+        save_downloads()
+    finally:
+        item["connections"] = 0
+        _dl_cancel_flags.pop(dl_id, None)
+        _dl_tasks.pop(dl_id, None)
+        _pump_download_queue()
+
+
+def _start_download_task(dl_id: str) -> asyncio.Task[Any]:
+    item = _downloads[dl_id]
+    if item.get("mode") == "pirateface":
+        return asyncio.create_task(_run_pirateface_download(dl_id))
+    return asyncio.create_task(_run_download(dl_id))
+
+
+def _max_concurrent_downloads() -> int:
+    try:
+        return max(1, min(6, int(load_config().get("max_concurrent_downloads") or 2)))
+    except Exception:
+        return 2
+
+
+def _pump_download_queue() -> None:
+    """Start waiting queued downloads up to max_concurrent_downloads."""
+    limit = _max_concurrent_downloads()
+    active_ids = [
+        k for k, v in _downloads.items()
+        if v.get("status") == "downloading" and k in _dl_tasks and not _dl_tasks[k].done()
+    ]
+    slots = limit - len(active_ids)
+    if slots <= 0:
+        return
+    queued = [
+        (k, v) for k, v in _downloads.items()
+        if v.get("status") == "queued" and (k not in _dl_tasks or _dl_tasks[k].done())
+    ]
+    queued.sort(key=lambda pair: pair[1].get("created_at", 0))
+    for k, v in queued[:slots]:
+        _dl_cancel_flags.pop(k, None)
+        v["status"] = "downloading"
+        _dl_tasks[k] = _start_download_task(k)
+    if queued[:slots]:
+        save_downloads()
+
+
+async def _run_download(dl_id: str) -> None:
+    item = _downloads.get(dl_id)
+    if not item:
+        return
+
+    cfg = load_config()
+    token = _get_hf_token(cfg)
+    headers = {"User-Agent": "LocalAIHub/0.2"}
+    if token and "huggingface.co" in item["url"]:
+        headers["Authorization"] = f"Bearer {token}"
+
+    dest_path = Path(item["dest_path"])
+    part_path = Path(item["part_path"])
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Check already downloaded bytes to support resume
+    existing = part_path.stat().st_size if part_path.exists() else 0
+    if existing > 0:
+        headers["Range"] = f"bytes={existing}-"
+
+    item["status"] = "downloading"
+    item["error"] = None
+    item["downloaded_bytes"] = existing
+    item["http_bytes"] = existing
+    item["torrent_bytes"] = int(item.get("torrent_bytes") or 0)
+    item["connections"] = 1
+    item["sources"] = item.get("sources") or "HF HTTP"
+    save_downloads()
+
+    t_last = time.perf_counter()
+    bytes_since = 0
+
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(connect=20.0, read=120.0, write=60.0, pool=20.0), follow_redirects=True) as client:
+            async with client.stream("GET", item["url"], headers=headers) as resp:
+                if resp.status_code == 416:
+                    # Range not satisfiable: file may already be complete
+                    if part_path.exists() and (item.get("total_bytes") or 0) > 0 and existing >= item["total_bytes"]:
+                        os.replace(part_path, dest_path)
+                        item["status"] = "completed"
+                        item["speed_mbs"] = 0.0
+                        item["eta_s"] = 0
+                        save_downloads()
+                        return
+                if resp.status_code not in (200, 206):
+                    err = (await resp.aread()).decode("utf-8", errors="replace")[:300]
+                    item["status"] = "error"
+                    item["error"] = f"HTTP {resp.status_code}: {err}"
+                    item["speed_mbs"] = 0.0
+                    save_downloads()
+                    return
+
+                # If server ignored Range and returned 200, restart from 0
+                if resp.status_code == 200 and existing > 0:
+                    existing = 0
+                    mode = "wb"
+                else:
+                    mode = "ab" if existing > 0 else "wb"
+
+                # Parse total size
+                content_range = resp.headers.get("Content-Range")
+                if content_range and "/" in content_range:
+                    total_str = content_range.rsplit("/", 1)[-1].strip()
+                    if total_str.isdigit():
+                        item["total_bytes"] = int(total_str)
+                elif resp.headers.get("Content-Length", "").isdigit():
+                    cl = int(resp.headers["Content-Length"])
+                    item["total_bytes"] = existing + cl if resp.status_code == 206 else cl
+
+                item["downloaded_bytes"] = existing
+                save_downloads()
+
+                with part_path.open(mode) as fh:
+                    async for chunk in resp.aiter_bytes(chunk_size=1024 * 1024):
+                        flag = _dl_cancel_flags.get(dl_id)
+                        if flag == "pause":
+                            item["status"] = "paused"
+                            item["speed_mbs"] = 0.0
+                            item["eta_s"] = None
+                            save_downloads()
+                            return
+                        if flag == "cancel":
+                            item["status"] = "canceled"
+                            item["speed_mbs"] = 0.0
+                            item["eta_s"] = None
+                            save_downloads()
+                            return
+
+                        fh.write(chunk)
+                        n = len(chunk)
+                        existing += n
+                        bytes_since += n
+                        item["downloaded_bytes"] = existing
+                        item["http_bytes"] = int(item.get("http_bytes") or 0) + n
+                        item["connections"] = 1
+
+                        now = time.perf_counter()
+                        dt = now - t_last
+                        if dt >= 0.5:
+                            speed_bps = bytes_since / dt
+                            item["speed_mbs"] = round(speed_bps / (1024 * 1024), 2)
+                            total = item.get("total_bytes") or 0
+                            if total > 0 and speed_bps > 0:
+                                item["eta_s"] = int(max(0, (total - existing) / speed_bps))
+                            else:
+                                item["eta_s"] = None
+                            t_last = now
+                            bytes_since = 0
+
+        # Finished cleanly -> atomic rename
+        if part_path.exists():
+            os.replace(part_path, dest_path)
+        item["status"] = "completed"
+        item["downloaded_bytes"] = dest_path.stat().st_size if dest_path.exists() else existing
+        if not item.get("total_bytes"):
+            item["total_bytes"] = item["downloaded_bytes"]
+        item["speed_mbs"] = 0.0
+        item["eta_s"] = 0
+        save_downloads()
+    except asyncio.CancelledError:
+        item["status"] = "paused"
+        item["speed_mbs"] = 0.0
+        save_downloads()
+        raise
+    except Exception as exc:
+        item["status"] = "error"
+        item["error"] = str(exc)
+        item["speed_mbs"] = 0.0
+        save_downloads()
+    finally:
+        item["connections"] = 0
+        _dl_cancel_flags.pop(dl_id, None)
+        _dl_tasks.pop(dl_id, None)
+        _pump_download_queue()
+
+
+def _serialize_download(item: dict[str, Any]) -> dict[str, Any]:
+    dl = int(item.get("downloaded_bytes") or 0)
+    tot = int(item.get("total_bytes") or 0)
+    if tot > 0:
+        pct = round((dl / tot) * 100, 1)
+    elif item.get("pf_pct") is not None:
+        pct = round(float(item["pf_pct"]), 1)
+    else:
+        pct = 0.0
+
+    mode = item.get("mode") or "http"
+    http_b = int(item.get("http_bytes") or 0)
+    tor_b = int(item.get("torrent_bytes") or 0)
+    if mode == "http" and http_b == 0 and tor_b == 0 and dl > 0:
+        http_b = dl
+    denom = tot if tot > 0 else max(dl, http_b + tor_b)
+    http_pct = round((http_b / denom) * 100, 1) if denom > 0 else 0.0
+    tor_pct = round((tor_b / denom) * 100, 1) if denom > 0 else 0.0
+
+    peers = int(item.get("peers") or 0)
+    st = item.get("status") or ""
+    conns = int(item.get("connections") or 0)
+    if st == "downloading" and conns == 0 and mode == "http":
+        conns = 1
+
+    out = dict(item)
+    out["mode"] = mode
+    out["pct"] = min(100.0, pct)
+    out["downloaded_human"] = human_bytes(dl)
+    out["total_human"] = human_bytes(tot) if tot > 0 else "?"
+    out["http_bytes"] = http_b
+    out["http_human"] = human_bytes(http_b)
+    out["http_pct"] = min(100.0, http_pct)
+    out["torrent_bytes"] = tor_b
+    out["torrent_human"] = human_bytes(tor_b)
+    out["torrent_pct"] = min(100.0, tor_pct)
+    out["peers"] = peers
+    out["connections"] = conns
+    return out
+
+
+_DL_SPEED_HISTORY: list[dict[str, float]] = []
+_DL_SPEED_MAX_SAMPLES = 90
+_DL_PREV_SRC_BYTES: dict[str, tuple[int, int]] = {}
+_DL_PREV_HIST_TS: float = 0.0
+
+
+def _sample_download_speeds(active: list[dict[str, Any]]) -> tuple[float, float, list[dict[str, float]]]:
+    global _DL_PREV_HIST_TS
+    now = time.monotonic()
+    dt = (now - _DL_PREV_HIST_TS) if _DL_PREV_HIST_TS > 0 else 0.0
+    http_bps = 0.0
+    tor_bps = 0.0
+    seen_ids: set[str] = set()
+
+    for x in active:
+        did = str(x.get("id") or "")
+        seen_ids.add(did)
+        h_now = int(x.get("http_bytes") or 0)
+        t_now = int(x.get("torrent_bytes") or 0)
+        prev = _DL_PREV_SRC_BYTES.get(did)
+        _DL_PREV_SRC_BYTES[did] = (h_now, t_now)
+        if prev is not None and dt >= 0.4:
+            dh = max(0, h_now - prev[0])
+            dtor = max(0, t_now - prev[1])
+            http_bps += dh / dt
+            tor_bps += dtor / dt
+        elif x.get("speed_mbs"):
+            # Fallback to reported instantaneous speed on the very first sample
+            spd_b = float(x.get("speed_mbs") or 0.0) * (1024 * 1024)
+            if x.get("mode") == "pirateface":
+                src_low = (x.get("sources") or "").lower()
+                p_cnt = int(x.get("peers") or 0)
+                if "web seed" in src_low and p_cnt > 0:
+                    share = 1.0 / (p_cnt + 1.0)
+                    http_bps += spd_b * share
+                    tor_bps += spd_b * (1.0 - share)
+                elif "web seed" in src_low:
+                    http_bps += spd_b
+                else:
+                    tor_bps += spd_b
+            else:
+                http_bps += spd_b
+
+    for old_id in list(_DL_PREV_SRC_BYTES.keys()):
+        if old_id not in seen_ids:
+            _DL_PREV_SRC_BYTES.pop(old_id, None)
+
+    http_mbs = round(http_bps / (1024 * 1024), 2)
+    tor_mbs = round(tor_bps / (1024 * 1024), 2)
+
+    if _DL_PREV_HIST_TS == 0.0 or dt >= 1.5:
+        _DL_PREV_HIST_TS = now
+        _DL_SPEED_HISTORY.append({"t": round(time.time(), 1), "http": http_mbs, "torrent": tor_mbs})
+        if len(_DL_SPEED_HISTORY) > _DL_SPEED_MAX_SAMPLES:
+            del _DL_SPEED_HISTORY[:-_DL_SPEED_MAX_SAMPLES]
+    elif _DL_SPEED_HISTORY:
+        http_mbs = _DL_SPEED_HISTORY[-1]["http"]
+        tor_mbs = _DL_SPEED_HISTORY[-1]["torrent"]
+
+    return http_mbs, tor_mbs, _DL_SPEED_HISTORY
+
+
+@app.get("/api/downloads")
+async def list_downloads() -> dict[str, Any]:
+    items = [_serialize_download(v) for v in _downloads.values()]
+    items.sort(key=lambda x: x.get("created_at", 0), reverse=True)
+    active = [x for x in items if x.get("status") == "downloading"]
+    queued = [x for x in items if x.get("status") == "queued"]
+    paused = [x for x in items if x.get("status") == "paused"]
+    completed = [x for x in items if x.get("status") == "completed"]
+    http_mbs, tor_mbs, history = _sample_download_speeds(active)
+    summary = {
+        "active_count": len(active),
+        "queued_count": len(queued),
+        "paused_count": len(paused),
+        "completed_count": len(completed),
+        "total_speed_mbs": round(sum(float(x.get("speed_mbs") or 0) for x in active), 2),
+        "total_http_speed_mbs": http_mbs,
+        "total_torrent_speed_mbs": tor_mbs,
+        "total_http_bytes": sum(int(x.get("http_bytes") or 0) for x in active),
+        "total_torrent_bytes": sum(int(x.get("torrent_bytes") or 0) for x in active),
+        "total_connections": sum(int(x.get("connections") or 0) for x in active),
+        "total_peers": sum(int(x.get("peers") or 0) for x in active),
+    }
+    return {
+        "downloads": items,
+        "download_dir": load_config().get("download_dir", "D:\\AI\\models"),
+        "max_concurrent_downloads": _max_concurrent_downloads(),
+        "summary": summary,
+        "speed_history": history,
+    }
+
+
+@app.post("/api/downloads/start")
+async def start_download(req: DownloadStartRequest) -> dict[str, Any]:
+    cfg = load_config()
+    dest_dir = Path((req.dest_dir or cfg.get("download_dir") or "D:\\AI\\models").strip())
+    req_mode = (req.mode or "auto").strip().lower()
+    if req_mode not in ("auto", "http", "pirateface"):
+        req_mode = "auto"
+
+    raw_target = (req.repo or req.url or "").strip()
+    is_magnet = _is_magnet_or_infohash(raw_target)
+    pf_ready = bool(cfg.get("pirateface_enabled", True)) and (_pirateface_cmd() is not None)
+
+    if is_magnet:
+        mode = "pirateface"
+        auto_fallback = False
+    elif req_mode == "auto":
+        if pf_ready and req.repo.strip():
+            mode = "pirateface"
+            auto_fallback = bool(req.url.strip())
+        else:
+            mode = "http"
+            auto_fallback = False
+    else:
+        mode = req_mode
+        auto_fallback = False
+
+    if mode == "pirateface" and is_magnet:
+        short_id = re.sub(r"[^a-zA-Z0-9]+", "_", raw_target[:24]).strip("_") or "magnet"
+        m_dn = re.search(r"[?&]dn=([^&]+)", raw_target)
+        label_name = _safe_filename(m_dn.group(1).replace("+", " ")) if m_dn else f"torrent_{short_id}"
+        dest_path = dest_dir / label_name
+        part_path = dest_path
+        fname = label_name
+    elif mode == "pirateface" and not req.filename:
+        repo_clean = raw_target.strip("/")
+        dest_path = dest_dir / repo_clean.replace("/", "__")
+        part_path = dest_path
+        fname = repo_clean
+    else:
+        fname = _safe_filename(req.filename or req.url.split("?")[0].rstrip("/").split("/")[-1] or "model.gguf")
+        if req.repo:
+            # Keep repo subfolder tidy, e.g. D:\AI\models\org__repo\file.gguf
+            dest_dir = dest_dir / req.repo.replace("/", "__")
+        dest_path = dest_dir / fname
+        part_path = dest_dir / (fname + ".part")
+
+    # Reuse existing entry for same dest_path if paused/error
+    for dl_id, existing in _downloads.items():
+        if existing.get("dest_path", "").lower() == str(dest_path).lower():
+            if existing.get("status") == "downloading":
+                return {"ok": True, "download": _serialize_download(existing)}
+            existing["url"] = req.url or existing.get("url", "")
+            existing["repo"] = req.repo or existing.get("repo", "")
+            existing["hf_path"] = req.hf_path or existing.get("hf_path", "")
+            existing["mode"] = mode
+            existing["auto_fallback"] = auto_fallback
+            existing["status"] = "queued"
+            if req.expected_size and not existing.get("total_bytes"):
+                existing["total_bytes"] = req.expected_size
+            _dl_cancel_flags.pop(dl_id, None)
+            save_downloads()
+            _pump_download_queue()
+            return {"ok": True, "download": _serialize_download(existing)}
+
+    dl_id = str(uuid.uuid4())[:8]
+    item = {
+        "id": dl_id,
+        "repo": req.repo,
+        "hf_path": req.hf_path,
+        "filename": fname,
+        "url": req.url,
+        "mode": mode,
+        "auto_fallback": auto_fallback,
+        "sources": "PF + HF (híbrido)" if (mode == "pirateface" and not is_magnet) else ("PF torrent" if mode == "pirateface" else "HF HTTP"),
+        "dest_path": str(dest_path),
+        "part_path": str(part_path),
+        "status": "queued",
+        "downloaded_bytes": part_path.stat().st_size if (mode == "http" and part_path.exists()) else 0,
+        "http_bytes": part_path.stat().st_size if (mode == "http" and part_path.exists()) else 0,
+        "torrent_bytes": 0,
+        "peers": 0,
+        "connections": 0,
+        "total_bytes": req.expected_size or 0,
+        "speed_mbs": 0.0,
+        "eta_s": None,
+        "error": None,
+        "created_at": time.time(),
+    }
+    _downloads[dl_id] = item
+    save_downloads()
+    _pump_download_queue()
+    return {"ok": True, "download": _serialize_download(item)}
+
+
+class ConcurrencyUpdate(BaseModel):
+    max_concurrent_downloads: int
+
+
+@app.post("/api/downloads/concurrency")
+async def update_download_concurrency(payload: ConcurrencyUpdate) -> dict[str, Any]:
+    cfg = load_config()
+    cfg["max_concurrent_downloads"] = max(1, min(6, int(payload.max_concurrent_downloads)))
+    save_config(cfg)
+    _pump_download_queue()
+    return {"ok": True, "max_concurrent_downloads": cfg["max_concurrent_downloads"]}
+
+
+@app.post("/api/downloads/{dl_id}/start-now")
+async def start_download_now(dl_id: str) -> dict[str, Any]:
+    item = _downloads.get(dl_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Descarga no encontrada")
+    if dl_id in _dl_tasks and not _dl_tasks[dl_id].done():
+        return {"ok": True, "download": _serialize_download(item)}
+    _dl_cancel_flags.pop(dl_id, None)
+    item["status"] = "downloading"
+    item["error"] = None
+    _dl_tasks[dl_id] = _start_download_task(dl_id)
+    save_downloads()
+    return {"ok": True, "download": _serialize_download(item)}
+
+
+@app.post("/api/downloads/{dl_id}/pause")
+async def pause_download(dl_id: str) -> dict[str, Any]:
+    item = _downloads.get(dl_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Descarga no encontrada")
+    _dl_cancel_flags[dl_id] = "pause"
+    item["status"] = "paused"
+    item["speed_mbs"] = 0.0
+    item["connections"] = 0
+    _terminate_proc(_dl_procs.get(dl_id))
+    save_downloads()
+    _pump_download_queue()
+    return {"ok": True, "download": _serialize_download(item)}
+
+
+@app.post("/api/downloads/{dl_id}/resume")
+async def resume_download(dl_id: str) -> dict[str, Any]:
+    item = _downloads.get(dl_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Descarga no encontrada")
+    if dl_id in _dl_tasks and not _dl_tasks[dl_id].done():
+        return {"ok": True, "download": _serialize_download(item)}
+    _dl_cancel_flags.pop(dl_id, None)
+    item["status"] = "queued"
+    item["error"] = None
+    save_downloads()
+    _pump_download_queue()
+    return {"ok": True, "download": _serialize_download(item)}
+
+
+@app.delete("/api/downloads/{dl_id}")
+async def delete_download(dl_id: str, delete_file: bool = False) -> dict[str, Any]:
+    item = _downloads.get(dl_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Descarga no encontrada")
+    _dl_cancel_flags[dl_id] = "cancel"
+    _terminate_proc(_dl_procs.get(dl_id))
+    task = _dl_tasks.get(dl_id)
+    if task and not task.done():
+        task.cancel()
+        try:
+            await task
+        except Exception:
+            pass
+    if delete_file:
+        part_p = Path(item["part_path"])
+        if part_p.exists() and part_p.is_file():
+            try:
+                part_p.unlink()
+            except OSError:
+                pass
+    _downloads.pop(dl_id, None)
+    save_downloads()
+    return {"ok": True}
+
+
+class TestPromptRequest(BaseModel):
+    base_url: str
+    model: str
+    prompt: str
+    formula: str = "custom"
+    max_tokens: int = 256
+    temperature: float = 0.2
+    api_key: str = "local"
+
+
+@app.post("/api/test")
+async def test_model(req: TestPromptRequest) -> StreamingResponse:
+    url = req.base_url.rstrip("/") + "/chat/completions"
+    headers = {"Authorization": f"Bearer {req.api_key or 'local'}"}
+    body = {
+        "model": req.model,
+        "messages": [{"role": "user", "content": req.prompt}],
+        "max_tokens": req.max_tokens,
+        "temperature": req.temperature,
+        "stream": True,
+    }
+
+    async def gen():
+        t_start = time.perf_counter()
+        t_first: float | None = None
+        chunks = 0
+        chars = 0
+        full_text = []
+
+        try:
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                async with client.stream("POST", url, headers=headers, json=body) as resp:
+                    if resp.status_code != 200:
+                        err_body = (await resp.aread()).decode("utf-8", errors="replace")
+                        yield json.dumps({"type": "error", "message": f"HTTP {resp.status_code}: {err_body[:400]}"}) + "\n"
+                        return
+
+                    async for line in resp.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if raw == "[DONE]":
+                            break
+                        try:
+                            pkt = json.loads(raw)
+                        except json.JSONDecodeError:
+                            continue
+                        delta = ""
+                        choices = pkt.get("choices") or []
+                        if choices:
+                            d = choices[0].get("delta") or {}
+                            delta = d.get("content") or d.get("reasoning_content") or ""
+                        if delta:
+                            if t_first is None:
+                                t_first = time.perf_counter()
+                            chunks += 1
+                            chars += len(delta)
+                            full_text.append(delta)
+                            yield json.dumps({"type": "delta", "text": delta}) + "\n"
+
+            t_end = time.perf_counter()
+            total_s = max(t_end - t_start, 1e-4)
+            ttft_ms = round(((t_first or t_end) - t_start) * 1000, 1)
+            gen_s = max((t_end - (t_first or t_start)), 1e-4)
+            approx_tokens = max(chunks, round(chars / 4))
+            tps = round(approx_tokens / gen_s, 1) if approx_tokens else 0.0
+            # ponytail: reuse the token-event path so the GPU tab efficiency chart gets data
+            await _record_token_event("hub", req.model, 0, approx_tokens, gen_s, tps)
+            yield json.dumps(
+                {
+                    "type": "done",
+                    "formula": req.formula,
+                    "model": req.model,
+                    "ttft_ms": ttft_ms,
+                    "total_ms": round(total_s * 1000, 1),
+                    "tokens": approx_tokens,
+                    "tok_per_s": tps,
+                }
+            ) + "\n"
+        except Exception as exc:
+            yield json.dumps({"type": "error", "message": str(exc)}) + "\n"
+
+    return StreamingResponse(gen(), media_type="application/x-ndjson")
+
+
+# ==================== Migración de almacenamiento de modelos ====================
+_storage_job_lock = threading.Lock()
+_storage_job: dict[str, Any] = {
+    "running": False,
+    "status": "idle",  # idle | scanning | copying | verifying | linking | done | error
+    "mode": "copy",
+    "src": "",
+    "dst": "",
+    "total_bytes": 0,
+    "copied_bytes": 0,
+    "files_total": 0,
+    "files_done": 0,
+    "current_file": "",
+    "message": "",
+    "error": None,
+}
+
+
+def _dir_stats(path: Path) -> tuple[int, int]:
+    total = 0
+    count = 0
+    if not path.exists():
+        return 0, 0
+    for root, _, files in os.walk(path):
+        for f in files:
+            try:
+                fp = Path(root) / f
+                if not fp.is_symlink():
+                    total += fp.stat().st_size
+                    count += 1
+            except OSError:
+                pass
+    return total, count
+
+
+def _update_basalt_configs_path(old_prefix: str, new_prefix: str) -> int:
+    changed = 0
+    old_norm = str(Path(old_prefix)).rstrip("\\/")
+    new_norm = str(Path(new_prefix)).rstrip("\\/")
+    for cp in BASALT_CONFIG_FILES:
+        if not cp.exists():
+            continue
+        try:
+            doc = json.loads(cp.read_text(encoding="utf-8"))
+            dirty = False
+            for m in doc.get("models") or []:
+                if not isinstance(m, dict):
+                    continue
+                for k in ("model", "mmproj", "drafter", "vision"):
+                    v = m.get(k)
+                    if not isinstance(v, str) or not v.strip():
+                        continue
+                    v_norm = str(Path(v))
+                    if v_norm.lower().startswith(old_norm.lower() + os.sep) or v_norm.lower() == old_norm.lower():
+                        rel = v_norm[len(old_norm):].lstrip("\\/")
+                        m[k] = str(Path(new_norm) / rel) if rel else new_norm
+                        dirty = True
+            if dirty:
+                cp.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                changed += 1
+        except Exception:
+            pass
+    return changed
+
+
+def _run_storage_migration(src: Path, dst: Path, mode: str, update_basalt: bool) -> None:
+    def _set(**kw: Any) -> None:
+        with _storage_job_lock:
+            _storage_job.update(kw)
+
+    try:
+        _set(running=True, status="scanning", mode=mode, src=str(src), dst=str(dst),
+             total_bytes=0, copied_bytes=0, files_total=0, files_done=0,
+             current_file="", message="Calculando tamaño…", error=None)
+
+        files: list[tuple[Path, Path, int]] = []
+        total_bytes = 0
+        for root, _, names in os.walk(src):
+            for name in names:
+                sp = Path(root) / name
+                if sp.is_symlink():
+                    continue
+                rel = sp.relative_to(src)
+                dp = dst / rel
+                sz = sp.stat().st_size
+                files.append((sp, dp, sz))
+                total_bytes += sz
+
+        dst.mkdir(parents=True, exist_ok=True)
+        drive_anchor = dst.anchor or str(dst)
+        free_bytes = shutil.disk_usage(drive_anchor).free
+        if total_bytes > 0 and free_bytes < int(total_bytes * 1.02):
+            raise RuntimeError(
+                f"Espacio insuficiente en {drive_anchor}: se necesitan {total_bytes / 1e9:.1f} GB y hay {free_bytes / 1e9:.1f} GB libres."
+            )
+
+        _set(status="copying", total_bytes=total_bytes, files_total=len(files),
+             message=f"Copiando {len(files)} archivos ({total_bytes / 1e9:.2f} GB)…")
+
+        copied = 0
+        buf_size = 8 * 1024 * 1024
+        for idx, (sp, dp, sz) in enumerate(files, 1):
+            dp.parent.mkdir(parents=True, exist_ok=True)
+            _set(current_file=str(sp.relative_to(src)))
+            # Skip already-identical destination file
+            if dp.exists() and dp.stat().st_size == sz:
+                copied += sz
+                _set(copied_bytes=copied, files_done=idx)
+                continue
+            tmp = dp.with_suffix(dp.suffix + ".hubtmp")
+            with open(sp, "rb") as fin, open(tmp, "wb") as fout:
+                while True:
+                    chunk = fin.read(buf_size)
+                    if not chunk:
+                        break
+                    fout.write(chunk)
+                    copied += len(chunk)
+                    _set(copied_bytes=copied)
+            shutil.copystat(sp, tmp)
+            if tmp.stat().st_size != sz:
+                tmp.unlink(missing_ok=True)
+                raise RuntimeError(f"Verificación de tamaño fallida para {sp.name}")
+            os.replace(tmp, dp)
+            _set(files_done=idx)
+
+        _set(status="verifying", current_file="", message="Verificando copia…")
+        for sp, dp, sz in files:
+            if not dp.exists() or dp.stat().st_size != sz:
+                raise RuntimeError(f"Archivo ausente o incompleto en destino: {dp}")
+
+        # Update config.json
+        cfg = load_config()
+        cfg["download_dir"] = str(dst)
+        scan_paths = list(cfg.get("scan_paths") or [])
+        if not any(str(Path(p)).lower() == str(dst).lower() for p in scan_paths):
+            scan_paths.insert(0, str(dst))
+        cfg["scan_paths"] = scan_paths
+        save_config(cfg)
+
+        basalt_updated = _update_basalt_configs_path(str(src), str(dst)) if update_basalt else 0
+
+        if mode in ("move", "link"):
+            _set(message="Eliminando archivos originales tras verificación…")
+            for sp, _, _ in files:
+                try:
+                    sp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            # Remove empty subdirectories inside src
+            for root, dirs, names in os.walk(src, topdown=False):
+                rp = Path(root)
+                if rp != src and not names and not dirs:
+                    try:
+                        rp.rmdir()
+                    except OSError:
+                        pass
+            if mode == "link":
+                _set(status="linking", message="Creando junction NTFS…")
+                try:
+                    if src.exists() and not any(src.iterdir()):
+                        src.rmdir()
+                    if not src.exists():
+                        res = subprocess.run(
+                            ["cmd", "/c", "mklink", "/J", str(src), str(dst)],
+                            capture_output=True, text=True, timeout=15,
+                        )
+                        if res.returncode != 0:
+                            raise RuntimeError((res.stderr or res.stdout or "mklink /J falló").strip())
+                except Exception as exc:
+                    raise RuntimeError(f"Datos movidos y verificados, pero no se pudo crear la junction: {exc}")
+
+        extra = f" · basalt_config actualizado ({basalt_updated})" if basalt_updated else ""
+        mode_lbl = {"copy": "Copiado", "move": "Movido", "link": "Movido + Junction"}.get(mode, "Listo")
+        _set(running=False, status="done", current_file="",
+             copied_bytes=total_bytes, files_done=len(files),
+             message=f"{mode_lbl}: {len(files)} archivos ({total_bytes / 1e9:.2f} GB) → {dst}{extra}")
+    except Exception as exc:
+        _set(running=False, status="error", error=str(exc), message=f"Error: {exc}")
+
+
+class StorageMigrateRequest(BaseModel):
+    target_dir: str
+    mode: str = "copy"  # copy | move | link
+    update_basalt: bool = True
+
+
+@app.get("/api/storage/info")
+async def storage_info() -> dict[str, Any]:
+    cfg = load_config()
+    cur_dir = Path(cfg.get("download_dir") or (ENGINES_DIR / "models"))
+
+    def _collect() -> dict[str, Any]:
+        drives = []
+        for p in psutil.disk_partitions(all=False):
+            try:
+                u = psutil.disk_usage(p.mountpoint)
+                drives.append({
+                    "root": p.mountpoint,
+                    "fstype": p.fstype,
+                    "total_gb": round(u.total / (1024 ** 3), 1),
+                    "used_gb": round(u.used / (1024 ** 3), 1),
+                    "free_gb": round(u.free / (1024 ** 3), 1),
+                    "pct": round(u.percent, 1),
+                })
+            except OSError:
+                continue
+        cur_bytes, cur_files = _dir_stats(cur_dir)
+        with _storage_job_lock:
+            job = dict(_storage_job)
+        return {
+            "download_dir": str(cur_dir),
+            "exists": cur_dir.exists(),
+            "is_link": cur_dir.is_symlink() or (hasattr(os.path, "isjunction") and os.path.isjunction(cur_dir)),
+            "current_gb": round(cur_bytes / (1024 ** 3), 2),
+            "current_files": cur_files,
+            "drives": drives,
+            "migration": job,
+        }
+
+    return await asyncio.to_thread(_collect)
+
+
+@app.post("/api/storage/migrate")
+async def storage_migrate(req: StorageMigrateRequest) -> dict[str, Any]:
+    with _storage_job_lock:
+        if _storage_job.get("running"):
+            raise HTTPException(status_code=409, detail="Ya hay una migración de almacenamiento en curso.")
+
+    mode = req.mode.strip().lower()
+    if mode not in ("copy", "move", "link"):
+        raise HTTPException(status_code=400, detail="Modo inválido (usa copy, move o link).")
+
+    cfg = load_config()
+    src = Path(cfg.get("download_dir") or (ENGINES_DIR / "models")).resolve()
+    dst_raw = req.target_dir.strip()
+    if not dst_raw:
+        raise HTTPException(status_code=400, detail="Indica una carpeta de destino.")
+    dst = Path(dst_raw).resolve()
+
+    if not src.exists():
+        raise HTTPException(status_code=404, detail=f"La carpeta origen no existe: {src}")
+    if src == dst:
+        raise HTTPException(status_code=400, detail="La carpeta de destino es igual a la actual.")
+    try:
+        dst.relative_to(src)
+        raise HTTPException(status_code=400, detail="El destino no puede estar dentro de la carpeta origen.")
+    except ValueError:
+        pass
+
+    t = threading.Thread(target=_run_storage_migration, args=(src, dst, mode, req.update_basalt), daemon=True)
+    t.start()
+    return {"ok": True, "message": f"Iniciando migración ({mode}) hacia {dst}…"}

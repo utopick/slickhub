@@ -1,0 +1,72 @@
+﻿# Configura arranque automático silencioso de Local AI Hub (LAN :8765),
+# abre los puertos 8765 (frontal) y 8080 (Basalt-Ada) SOLO en red Privada
+# y crea una tarea programada elevada solo para aplicar el Power Limit de la GPU.
+# Ejecutar en PowerShell como Administrador.
+# Uso opcional: .\setup-autostart-and-firewall.ps1 -GpuPowerLimitW 200  (0 = no crear tarea)
+
+param(
+    [int]$GpuPowerLimitW = 200
+)
+
+$ErrorActionPreference = "Stop"
+
+$hubDir = $PSScriptRoot
+$aiRoot = if (Test-Path "D:\") { "D:\AI" } else { Join-Path $HOME "AI" }
+
+# 1) Acceso directo en carpeta de Inicio de Windows (sin ventana CMD visible, con ruta absoluta)
+$startupDir = [Environment]::GetFolderPath("Startup")
+$vbsTarget  = Join-Path $startupDir "LocalAIHub-LAN.vbs"
+$hubVbsContent = @"
+Set sh = CreateObject("WScript.Shell")
+sh.Run "cmd /c cd /d ""$hubDir"" && uv run uvicorn server:app --host 0.0.0.0 --port 8765", 0, False
+"@
+Set-Content -Path $vbsTarget -Value $hubVbsContent -Encoding ASCII
+Write-Host "[OK] Local AI Hub añadido al inicio de Windows: $vbsTarget" -ForegroundColor Green
+
+# 2) Opcional: añadir Basalt-Ada en modo lazy si está instalado y tiene un modelo .basalt descargado
+$basaltDir = Join-Path $aiRoot "basalt-ada\basalt-v0.11.0-ada.3-windows-x64"
+$basaltCfg = Join-Path $basaltDir "basalt_config_lan.json"
+if ((Test-Path (Join-Path $basaltDir "bin\basalt.exe")) -and (Test-Path $basaltCfg)) {
+    $basaltVbs = Join-Path $startupDir "BasaltAda-LAN-Lazy.vbs"
+    $content = @"
+Set sh = CreateObject("WScript.Shell")
+sh.Run "cmd /c cd /d ""$basaltDir"" && .\bin\basalt.exe serve --config basalt_config_lan.json", 0, False
+"@
+    Set-Content -Path $basaltVbs -Value $content -Encoding ASCII
+    Write-Host "[OK] Basalt-Ada (modo lazy) añadido al inicio de Windows: $basaltVbs" -ForegroundColor Green
+} else {
+    Write-Host "[INFO] Basalt-Ada aún no añadido al inicio (no detectado en $basaltDir)." -ForegroundColor Yellow
+}
+
+# 3) Reglas de Firewall (solo red Privada)
+$isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($isAdmin) {
+    if (-not (Get-NetFirewallRule -DisplayName "Local AI Hub LAN" -ErrorAction SilentlyContinue)) {
+        New-NetFirewallRule -DisplayName "Local AI Hub LAN" -Direction Inbound -Protocol TCP -LocalPort 8765 -Action Allow -Profile Private | Out-Null
+    }
+    if (-not (Get-NetFirewallRule -DisplayName "Basalt-Ada LAN" -ErrorAction SilentlyContinue)) {
+        New-NetFirewallRule -DisplayName "Basalt-Ada LAN" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow -Profile Private | Out-Null
+    }
+    Write-Host "[OK] Firewall abierto para TCP 8765 y 8080 en red Privada." -ForegroundColor Green
+
+    # 4) Tarea programada elevada SOLO para fijar el Power Limit de la GPU al iniciar sesión
+    if ($GpuPowerLimitW -gt 0) {
+        $nvidiaSmi = (Get-Command nvidia-smi -ErrorAction SilentlyContinue).Source
+        if ($nvidiaSmi) {
+            $taskName = "LocalAIHub-GpuPowerLimit"
+            $action = New-ScheduledTaskAction -Execute $nvidiaSmi -Argument "-pl $GpuPowerLimitW"
+            $trigger = New-ScheduledTaskTrigger -AtLogOn
+            $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
+            $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+            Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+            Write-Host "[OK] Tarea programada '$taskName' creada (nvidia-smi -pl $GpuPowerLimitW al iniciar sesión, sin elevar Local AI Hub)." -ForegroundColor Green
+        } else {
+            Write-Host "[INFO] nvidia-smi no encontrado; se omite la tarea de Power Limit." -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host "[INFO] GpuPowerLimitW=0; se omite la tarea de Power Limit." -ForegroundColor Yellow
+    }
+} else {
+    Write-Host "[AVISO] No ejecutado como Administrador: omite reglas de Firewall y tarea de Power Limit." -ForegroundColor Yellow
+    Write-Host "        Vuelve a lanzarlo con 'Ejecutar como Administrador' para abrir 8765/8080 en LAN y configurar nvidia-smi -pl." -ForegroundColor Yellow
+}

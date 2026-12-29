@@ -1,0 +1,11 @@
+[project]
+name = "click-click-chat"
+version = "0.1.0"
+description = "Lightweight local LLM dashboard for hardware telemetry, IOPS, model inventory, engine formulas, and live testing."
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn>=0.32.0",
+    "psutil>=6.1.0",
+    "httpx>=0.27.0",
+]

@@ -1,0 +1,92 @@
+{
+  "scan_paths": [
+    "D:\\AI",
+    "D:\\Models",
+    "C:\\Users\\<USER>\\AI\\models",
+    "C:\\Users\\<USER>\\.ollama\\models",
+    "C:\\Users\\<USER>\\.cache\\huggingface\\hub",
+    "C:\\Users\\<USER>\\.lmstudio\\models",
+    "C:\\Users\\<USER>\\.unsloth"
+  ],
+  "engines_dir": "D:\\AI",
+  "workspace_dir": "",
+  "endpoints": [
+    {
+      "name": "Basalt-Ada / Strata",
+      "formula": "basalt-ada",
+      "base_url": "http://127.0.0.1:8080/v1",
+      "health_url": "http://127.0.0.1:8080/v1/models"
+    },
+    {
+      "name": "Basalt-Ampere",
+      "formula": "basalt-ampere",
+      "base_url": "http://127.0.0.1:8083/v1",
+      "health_url": "http://127.0.0.1:8083/v1/models"
+    },
+    {
+      "name": "Wizza Engine",
+      "formula": "wizza",
+      "base_url": "http://127.0.0.1:8090/v1",
+      "health_url": "http://127.0.0.1:8090/v1/models"
+    },
+    {
+      "name": "QEngine (Blackwell)",
+      "formula": "qengine",
+      "base_url": "http://127.0.0.1:8004/v1",
+      "health_url": "http://127.0.0.1:8004/v1/models"
+    },
+    {
+      "name": "llama-server (llama.cpp)",
+      "formula": "llama-server",
+      "base_url": "http://127.0.0.1:8081/v1",
+      "health_url": "http://127.0.0.1:8081/v1/models"
+    },
+    {
+      "name": "Unsloth Server",
+      "formula": "unsloth",
+      "base_url": "http://127.0.0.1:8888/v1",
+      "health_url": "http://127.0.0.1:8888/v1/models"
+    },
+    {
+      "name": "Ollama",
+      "formula": "ollama",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "health_url": "http://127.0.0.1:11434/api/tags"
+    },
+    {
+      "name": "MLX LM Server",
+      "formula": "mlx-lm",
+      "base_url": "http://127.0.0.1:8082/v1",
+      "health_url": "http://127.0.0.1:8082/v1/models"
+    },
+    {
+      "name": "MLX VLM Server",
+      "formula": "mlx-vlm",
+      "base_url": "http://127.0.0.1:8084/v1",
+      "health_url": "http://127.0.0.1:8084/v1/models"
+    },
+    {
+      "name": "LM Studio",
+      "formula": "lmstudio",
+      "base_url": "http://127.0.0.1:1234/v1",
+      "health_url": "http://127.0.0.1:1234/v1/models"
+    }
+  ],
+  "model_extensions": [
+    ".gguf",
+    ".basalt",
+    ".safetensors",
+    ".bin",
+    ".pt",
+    ".pth",
+    ".onnx"
+  ],
+  "download_dir": "D:\\AI\\models",
+  "hf_token": "",
+  "pirateface_enabled": true,
+  "pirateface_hf_first": false,
+  "pirateface_no_upload": false,
+  "pirateface_max_upload_mbs": 0,
+  "pirateface_max_download_mbs": 0,
+  "max_concurrent_downloads": 2
+}
