@@ -1053,9 +1053,9 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
         "check_paths": [TP_ROOT / "heartmula-lab", TP_ROOT / "heartlib"],
     },
     "hermes": {
-        "name": "Hermes Agent",
+        "name": "Hermes Agent (Gateway + Web :9120)",
         "category": "Agente AI (Telegram / Webapp)",
-        "desc": "Agente autónomo con gateway de Telegram y webapp en :9120. Conéctalo a tu API /v1 local.",
+        "desc": "Agente autónomo con gateway de Telegram y webapp integrada en :9120 (mismo proceso). Conéctalo a tu proxy :8765/v1.",
         "port": 9120,
         "can_install": True,
         "install_cmd": [
@@ -1065,6 +1065,7 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
             "iex (irm https://hermesagent.com/install.ps1)",
         ],
         "check_paths": [
+            Path(os.environ.get("LOCALAPPDATA", "")) / "hermes" / "bin" / "hermes.exe",
             Path.home() / ".hermes" / "bin" / "hermes.exe",
             Path.home() / ".local" / "bin" / "hermes.exe",
         ],
@@ -1114,7 +1115,7 @@ def _engine_running_procs(eid: str) -> list[dict[str, Any]]:
         "comfyui": ["comfyui"],
         "acestep": ["ace-step", "acestep"],
         "heartmula": ["heartmula"],
-        "hermes": ["hermes.exe", "hermes-agent", "hermes_agent", "hermes gateway", "hermes dashboard", "hermes webapp"],
+        "hermes": ["hermes.exe", "hermes_cli", "hermes-agent", "hermes_agent", "hermes gateway", "hermes dashboard", "hermes webapp"],
     }.get(eid, [eid])
     hits = []
     for p in psutil.process_iter(["pid", "name", "cmdline", "memory_info"]):
@@ -1213,7 +1214,7 @@ _ENGINE_PROC_KEYS: dict[str, list[str]] = {
     "comfyui": ["comfyui"],
     "acestep": ["ace-step", "acestep"],
     "heartmula": ["heartmula"],
-    "hermes": ["hermes.exe", "hermes-agent", "hermes_agent", "hermes gateway", "hermes dashboard", "hermes webapp"],
+    "hermes": ["hermes.exe", "hermes_cli", "hermes-agent", "hermes_agent", "hermes gateway", "hermes dashboard", "hermes webapp"],
 }
 
 
@@ -1390,6 +1391,19 @@ async def engine_install(eid: str) -> dict[str, Any]:
     return {"ok": True, "status": "queued"}
 
 
+def _spawn_detached(cmd: list[str], *, console: bool = False, **kwargs: Any) -> subprocess.Popen[Any]:
+    """Spawn an engine process detached from the Hub so restarting the Hub won't kill it."""
+    if os.name == "nt":
+        base_flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        base_flags |= getattr(subprocess, "CREATE_NEW_CONSOLE", 0) if console else getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+        try:
+            return subprocess.Popen(cmd, creationflags=base_flags | breakaway, **kwargs)
+        except OSError:
+            return subprocess.Popen(cmd, creationflags=base_flags, **kwargs)
+    return subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, **kwargs)
+
+
 @app.post("/api/engines/{eid}/start")
 async def engine_start(eid: str) -> dict[str, Any]:
     if eid not in ENGINE_SPECS:
@@ -1404,10 +1418,10 @@ async def engine_start(eid: str) -> dict[str, Any]:
             for cp in BASALT_CONFIG_FILES:
                 _sanitize_basalt_config_file(cp)
             cfg_file = BASALT_ROOT / "basalt_config_lan.json"
-            proc = subprocess.Popen(
+            proc = _spawn_detached(
                 [str(BASALT_EXE), "serve", "--config", str(cfg_file)],
+                console=True,
                 cwd=str(BASALT_ROOT),
-                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
             )
             _managed_procs[eid] = proc
         elif eid == "basalt-ampere":
@@ -1424,10 +1438,10 @@ async def engine_start(eid: str) -> dict[str, Any]:
                 cmd += ["--config", str(cfg_file)]
             else:
                 cmd += ["--port", "8083"]
-            proc = subprocess.Popen(
+            proc = _spawn_detached(
                 cmd,
+                console=True,
                 cwd=str(BASALT_AMPERE_ROOT),
-                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
             )
             _managed_procs[eid] = proc
         elif eid == "strata":
@@ -1436,10 +1450,10 @@ async def engine_start(eid: str) -> dict[str, Any]:
                 exe = next((p for pat in ("strata.exe", "Strata.exe") for p in STRATA_DIR.rglob(pat) if p.is_file()), None)
             if not exe:
                 raise HTTPException(status_code=404, detail=f"Strata no encontrado en {STRATA_DIR}. Pulsa Instalar en Motores.")
-            proc = subprocess.Popen(
+            proc = _spawn_detached(
                 [str(exe)],
+                console=True,
                 cwd=str(exe.parent),
-                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
             )
             _managed_procs[eid] = proc
         elif eid == "wizza":
@@ -1477,13 +1491,13 @@ async def engine_start(eid: str) -> dict[str, Any]:
                 env["PYTHONUNBUFFERED"] = "1"
                 env["PATH"] = f"{WIZZA_DIR / 'bin'};{env.get('PATH', '')}"
                 log_f = open(WIZZA_DIR / "wizza_hub.log", "w", encoding="utf-8", errors="replace")
-                proc = subprocess.Popen(
+                proc = _spawn_detached(
                     cmd,
+                    console=False,
                     cwd=str(WIZZA_DIR),
                     env=env,
                     stdout=log_f,
                     stderr=subprocess.STDOUT,
-                    creationflags=flags,
                 )
             elif WIZZA_CMD.exists():
                 proc = subprocess.Popen(
@@ -1607,7 +1621,35 @@ async def engine_stop(eid: str) -> dict[str, Any]:
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
     _log_gpu("info", "engine_stop", f"Motor {eid}: {killed} proceso(s) detenido(s)")
+    asyncio.create_task(asyncio.to_thread(_refresh_engines_snapshot_sync))
     return {"ok": True, "stopped": killed}
+
+
+@app.post("/api/engines/{eid}/restart")
+async def engine_restart(eid: str) -> dict[str, Any]:
+    if eid not in ENGINE_SPECS:
+        raise HTTPException(status_code=404, detail="Motor desconocido.")
+    if eid == "hermes":
+        exe = _find_engine_path("hermes")
+        if not exe:
+            raise HTTPException(status_code=404, detail="Hermes Agent no está instalado.")
+        res = await asyncio.to_thread(
+            subprocess.run,
+            [exe, "-p", "default", "gateway", "restart"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        asyncio.create_task(asyncio.to_thread(_refresh_engines_snapshot_sync))
+        return {"ok": res.returncode == 0, "restarted": eid, "output": (res.stdout or res.stderr or "")[:400]}
+    await engine_stop(eid)
+    await asyncio.sleep(1.0)
+    res = await engine_start(eid)
+    asyncio.create_task(asyncio.to_thread(_refresh_engines_snapshot_sync))
+    return {"ok": True, "restarted": eid, "start": res}
 
 
 class ModelLoadRequest(BaseModel):
@@ -4096,7 +4138,7 @@ CURATED_CATALOG: list[dict[str, Any]] = [
         "title": "NemoChonk Nano 95B · Uncensored",
         "badge": "WIZZA · GIGANTE",
         "badge_type": "strata",
-        "repo": "AtomicChat/NemoChonk-Nano-95B-A7B-Preview-Uncensored-GGUF",
+        "repo": "AtomicChat/NemoChonk-Nano-95B-A7B-Uncensored-GGUF",
         "filename": "",
         "size_human": "Elegir quant (IQ2_XXS)",
         "size_bytes": 0,
@@ -4213,7 +4255,7 @@ SPECIALIST_CATALOG: list[dict[str, Any]] = [
         "badge_type": "formula",
         "category": "Imagen",
         "repo": "city96/FLUX.1-dev-gguf",
-        "filename": "flux1-dev-Q4_K_M.gguf",
+        "filename": "flux1-dev-Q4_K_S.gguf",
         "size_human": "~6.8 GB",
         "size_bytes": 0,
         "formula": "ComfyUI / GGUF",
@@ -4241,7 +4283,7 @@ SPECIALIST_CATALOG: list[dict[str, Any]] = [
         "badge_type": "ok",
         "category": "Imagen",
         "repo": "city96/FLUX.1-schnell-gguf",
-        "filename": "flux1-schnell-Q4_K_M.gguf",
+        "filename": "flux1-schnell-Q4_K_S.gguf",
         "size_human": "~6.8 GB",
         "size_bytes": 0,
         "formula": "ComfyUI / GGUF",
@@ -4568,7 +4610,7 @@ SPECIALIST_CATALOG: list[dict[str, Any]] = [
         "badge": "VIDEO · I2V",
         "badge_type": "formula",
         "category": "Video",
-        "repo": "THUDM/CogVideoX1.5-5B-I2V",
+        "repo": "zai-org/CogVideoX1.5-5B-I2V",
         "filename": "",
         "size_human": "Repo multi-archivo",
         "size_bytes": 0,
@@ -4909,7 +4951,7 @@ SPECIALIST_CATALOG: list[dict[str, Any]] = [
         "badge": "SEGURIDAD · GUARD",
         "badge_type": "standby",
         "category": "Clasificación / NLP",
-        "repo": "ProtectAI/deberta-v3-base-prompt-injection-v2",
+        "repo": "protectai/deberta-v3-base-prompt-injection-v2",
         "filename": "",
         "size_human": "~0.7 GB",
         "size_bytes": 750000000,
