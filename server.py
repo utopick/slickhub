@@ -46,6 +46,14 @@ _prev_net_ts: float = 0.0
 _downloads: dict[str, dict[str, Any]] = {}
 _dl_tasks: dict[str, asyncio.Task[Any]] = {}
 _dl_procs: dict[str, subprocess.Popen[Any]] = {}
+_dl_logs: dict[str, list[str]] = {}
+
+
+def _append_dl_log(dl_id: str, line: str) -> None:
+    buf = _dl_logs.setdefault(dl_id, [])
+    buf.append(line)
+    if len(buf) > 80:
+        del buf[:-80]
 _dl_cancel_flags: dict[str, str] = {}  # id -> "pause" | "cancel"
 
 # Known inference process patterns -> formula label
@@ -4823,6 +4831,7 @@ async def _run_pirateface_download(dl_id: str) -> None:
                     continue
 
                 item["source_msg"] = line[:180]
+                _append_dl_log(dl_id, line[:300])
                 m_stale = _PF_STALE_RE.search(line)
                 if m_stale or ("stale " in line.lower() and "revision" in line.lower()):
                     t_rev = m_stale.group(1) if m_stale else ""
@@ -5410,6 +5419,17 @@ async def pause_download(dl_id: str) -> dict[str, Any]:
 
 class ChooseSourceRequest(BaseModel):
     choice: str  # "torrent" | "http"
+
+
+@app.get("/api/downloads/{dl_id}/details")
+async def download_details(dl_id: str) -> dict[str, Any]:
+    item = _downloads.get(dl_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Descarga no encontrada")
+    return {
+        "download": _serialize_download(item),
+        "logs": list(_dl_logs.get(dl_id) or []),
+    }
 
 
 @app.post("/api/downloads/{dl_id}/choose-source")
