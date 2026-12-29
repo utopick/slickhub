@@ -20,7 +20,7 @@ CONCISE_SYSTEM_HINT = (
 )
 
 DEFAULTS: dict[str, Any] = {
-    "enabled": True,
+    "enabled": False,
     "presence_penalty": 0.6,
     "avoid_greedy": False,
     "default_temperature": 0.7,

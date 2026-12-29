@@ -7,7 +7,10 @@ import anti_loop
 
 
 def test_apply_request_guards_defaults_and_override() -> None:
-    s = anti_loop.get_settings({})
+    s_def = anti_loop.get_settings({})
+    assert s_def["enabled"] is False and s_def["presence_penalty"] == 0.6
+
+    s = anti_loop.get_settings({"anti_loop": {"enabled": True}})
     assert s["enabled"] is True and s["presence_penalty"] == 0.6
 
     b1 = anti_loop.apply_request_guards({"model": "qwen4", "messages": [{"role": "user", "content": "hi"}]}, s)
