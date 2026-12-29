@@ -19,7 +19,10 @@ import httpx
 import psutil
 import anti_loop
 import swarm
+from core.adapters.os import get_os_adapter
 from core.domain import hardware as hw_domain
+
+_os = get_os_adapter()
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -266,7 +269,7 @@ _gpu_name_cache: str | None = None
 
 
 def _is_apple_silicon() -> bool:
-    return sys.platform == "darwin" and platform.machine().lower() in ("arm64", "aarch64")
+    return _os.is_apple_silicon()
 
 
 def _detect_gpu_form_factor(name: str | None) -> str:
@@ -287,54 +290,10 @@ def _detect_gpu_form_factor(name: str | None) -> str:
 
 def _sample_apple_gpu_sync() -> dict[str, Any] | None:
     global _gpu_name_cache
-    if not _is_apple_silicon():
-        return None
-    name = "Apple Silicon"
-    try:
-        r = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True, timeout=2)
-        if r.returncode == 0 and r.stdout.strip():
-            name = r.stdout.strip()
-    except Exception:
-        pass
-    vram_total_mb: float | None = None
-    try:
-        r = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=2)
-        if r.returncode == 0 and r.stdout.strip().isdigit():
-            vram_total_mb = round(int(r.stdout.strip()) / (1024 * 1024), 1)
-    except Exception:
-        pass
-    vm = psutil.virtual_memory()
-    if vram_total_mb is None:
-        vram_total_mb = round(vm.total / (1024 * 1024), 1)
-    vram_used_mb = round(vm.used / (1024 * 1024), 1)
-    util_gpu: float | None = None
-    try:
-        r = subprocess.run(["ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"], capture_output=True, text=True, timeout=2)
-        if r.returncode == 0 and r.stdout:
-            m = re.search(r'"PerformanceStatistics"\s*=\s*\{([^}]*)\}', r.stdout)
-            if m:
-                stats = m.group(1)
-                mu = re.search(r'"Device Utilization %"\s*=\s*(\d+(?:\.\d+)?)', stats) or re.search(r'"Renderer Utilization %"\s*=\s*(\d+(?:\.\d+)?)', stats)
-                if mu:
-                    util_gpu = float(mu.group(1))
-    except Exception:
-        pass
-    util_mem = round((vram_used_mb / vram_total_mb) * 100.0, 1) if vram_total_mb else None
-    _gpu_name_cache = name
-    return {
-        "name": name,
-        "draw_w": None,
-        "limit_w": None,
-        "temp_c": None,
-        "fan_pct": None,
-        "util_gpu": util_gpu,
-        "util_mem": util_mem,
-        "vram_used_mb": vram_used_mb,
-        "vram_total_mb": vram_total_mb,
-        "clk_core_mhz": None,
-        "clk_mem_mhz": None,
-        "pstate": "MLX",
-    }
+    sample = _os.sample_gpu()
+    if sample and sample.get("name"):
+        _gpu_name_cache = sample["name"]
+    return sample
 
 
 def _sample_gpu_sync() -> dict[str, Any] | None:
@@ -3901,30 +3860,8 @@ async def sync_hermes_models(req: PiSyncRequest) -> dict[str, Any]:
 async def hub_restart() -> dict[str, Any]:
     """Restart the click-click-chat uvicorn server cleanly in the background."""
     try:
-        pid = os.getpid()
-        py_exe = str(sys.executable).replace("'", "''")
-        base_dir = str(BASE_DIR).replace("'", "''")
-        ps_script = (
-            f"Start-Sleep -Milliseconds 600; "
-            f"Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue | "
-            f"Select-Object -ExpandProperty OwningProcess -Unique | "
-            f"ForEach-Object {{ Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }}; "
-            f"Stop-Process -Id {pid} -Force -ErrorAction SilentlyContinue; "
-            f"for ($i=0; $i -lt 20; $i++) {{ "
-            f"  if (-not (Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue)) {{ break }}; "
-            f"  Start-Sleep -Milliseconds 250 "
-            f"}}; "
-            f"Start-Process -FilePath '{py_exe}' "
-            f"-ArgumentList '-m','uvicorn','server:app','--host','0.0.0.0','--port','8765' "
-            f"-WorkingDirectory '{base_dir}' -WindowStyle Hidden"
-        )
-        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        subprocess.Popen(
-            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
-            creationflags=flags,
-            close_fds=True,
-        )
-        return {"ok": True, "action": "hub_restart", "pid": pid}
+        port = int(os.environ.get("HUB_PORT") or "8765")
+        return _os.restart_hub(os.getpid(), port, BASE_DIR, sys.executable)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
@@ -3932,8 +3869,7 @@ async def hub_restart() -> dict[str, Any]:
 @app.post("/api/system/shutdown")
 async def system_shutdown() -> dict[str, Any]:
     try:
-        subprocess.Popen(["shutdown", "/s", "/t", "10", "/c", "Apagado solicitado desde click-click-chat"])
-        return {"ok": True, "action": "shutdown", "delay_s": 10}
+        return _os.shutdown(10)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
@@ -3941,8 +3877,7 @@ async def system_shutdown() -> dict[str, Any]:
 @app.post("/api/system/restart")
 async def system_restart() -> dict[str, Any]:
     try:
-        subprocess.Popen(["shutdown", "/r", "/t", "10", "/c", "Reinicio solicitado desde click-click-chat"])
-        return {"ok": True, "action": "restart", "delay_s": 10}
+        return _os.reboot(10)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
@@ -3950,8 +3885,7 @@ async def system_restart() -> dict[str, Any]:
 @app.post("/api/system/cancel-power")
 async def system_cancel_power() -> dict[str, Any]:
     try:
-        subprocess.run(["shutdown", "/a"], check=False, capture_output=True)
-        return {"ok": True, "action": "canceled"}
+        return _os.cancel_power()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
@@ -6496,52 +6430,7 @@ class PickFolderRequest(BaseModel):
 
 
 def _pick_folder_native(initial_dir: str = "", title: str = "Seleccionar carpeta") -> dict[str, Any]:
-    init = (initial_dir or "").strip()
-    if init and not os.path.isdir(init):
-        parent = os.path.dirname(init)
-        init = parent if parent and os.path.isdir(parent) else ""
-    safe_title = (title or "Seleccionar carpeta").replace('"', "'")
-    if sys.platform == "darwin":
-        script = f'POSIX path of (choose folder with prompt "{safe_title}"'
-        if init:
-            safe_init = init.replace('"', '\\"')
-            script += f' default location (POSIX file "{safe_init}")'
-        script += ")"
-        r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=120)
-        if r.returncode != 0:
-            err = (r.stderr or "").strip()
-            if "-128" in err or "User canceled" in err:
-                return {"ok": False, "cancelled": True, "path": ""}
-            raise RuntimeError(err or "No se pudo abrir el selector de carpetas")
-        chosen = (r.stdout or "").strip().rstrip("/")
-        return {"ok": bool(chosen), "cancelled": not bool(chosen), "path": chosen or ""}
-    if sys.platform == "win32":
-        ps_init = init.replace("'", "''")
-        ps_title = safe_title.replace("'", "''")
-        ps = (
-            "Add-Type -AssemblyName System.Windows.Forms; "
-            "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
-            f"$d.Description = '{ps_title}'; "
-            "$d.ShowNewFolderButton = $true; "
-            + (f"$d.SelectedPath = '{ps_init}'; " if ps_init else "")
-            + "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }"
-        )
-        r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True, timeout=120)
-        chosen = (r.stdout or "").strip()
-        return {"ok": bool(chosen), "cancelled": not bool(chosen), "path": chosen}
-    if shutil.which("zenity"):
-        cmd = ["zenity", "--file-selection", "--directory", f"--title={safe_title}"]
-        if init:
-            cmd.append(f"--filename={init.rstrip('/')}/")
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-        chosen = (r.stdout or "").strip()
-        return {"ok": bool(chosen), "cancelled": not bool(chosen), "path": chosen}
-    if shutil.which("kdialog"):
-        cmd = ["kdialog", "--getexistingdirectory", init or os.path.expanduser("~"), "--title", safe_title]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-        chosen = (r.stdout or "").strip()
-        return {"ok": bool(chosen), "cancelled": not bool(chosen), "path": chosen}
-    raise RuntimeError("No hay selector nativo de carpetas disponible en este sistema")
+    return _os.pick_folder(initial_dir, title)
 
 
 @app.post("/api/system/pick-folder")

@@ -2537,6 +2537,11 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       return { kind: 'general', icon: '💬', label: 'General' };
     }
 
+    function isAppleSilicon() {
+      const arch = window._catalogCache?.hw?.gpu_arch?.arch || '';
+      if (arch === 'mlx') return true;
+      return typeof _gpuAutoForm !== 'undefined' && _gpuAutoForm === 'mlx';
+    }
     function renderCatalogCard(m) {
       let dl = m.download;
       if ((!dl || (dl.status !== 'downloading' && dl.status !== 'queued' && dl.status !== 'paused' && dl.status !== 'error')) && m.repo) {
@@ -2591,11 +2596,18 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
             + `<span class="badge standby">◐ CARGANDO…</span>`
             + `</span>`;
         } else if (localMatch && localMatch.ext === '.basalt') {
-          const alias = getBasaltAliasForPath(localMatch);
-          actionBtn = `<span style="display:flex;gap:6px;align-items:center;width:100%;justify-content:space-between">`
-            + `<span class="badge ok">✓ DESCARGADO</span>`
-            + `<button class="sm mint-btn" onclick='loadModel("basalt-ada", ${JSON.stringify(alias)}, ${JSON.stringify(localMatch.path)})'>▶ Cargar</button>`
-            + `</span>`;
+          if (isAppleSilicon()) {
+            actionBtn = `<span style="display:flex;gap:6px;align-items:center;width:100%;justify-content:space-between">`
+              + `<span class="badge ok">✓ DESCARGADO</span>`
+              + `<span class="badge off" title="Basalt requiere GPU NVIDIA CUDA (no funciona en Apple Silicon / MLX)">Solo NVIDIA</span>`
+              + `</span>`;
+          } else {
+            const alias = getBasaltAliasForPath(localMatch);
+            actionBtn = `<span style="display:flex;gap:6px;align-items:center;width:100%;justify-content:space-between">`
+              + `<span class="badge ok">✓ DESCARGADO</span>`
+              + `<button class="sm mint-btn" onclick='loadModel("basalt-ada", ${JSON.stringify(alias)}, ${JSON.stringify(localMatch.path)})'>▶ Cargar</button>`
+              + `</span>`;
+          }
         } else if (localMatch && localMatch.ext === '.gguf') {
           if (localMatch.loadable === false) {
             const missTip = (localMatch.missing_shards && localMatch.missing_shards.length)
@@ -2603,6 +2615,11 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
               : 'Archivo auxiliar o incompleto';
             actionBtn = `<span style="display:flex;gap:6px;align-items:center;width:100%;justify-content:space-between">`
               + `<span class="badge standby" title="${esc(missTip)}">⚠ INCOMPLETO</span>`
+              + `</span>`;
+          } else if (isAppleSilicon()) {
+            actionBtn = `<span style="display:flex;gap:6px;align-items:center;width:100%;justify-content:space-between">`
+              + `<span class="badge ok">✓ DESCARGADO</span>`
+              + `<span class="badge formula" title="En Mac usa llama-server, Ollama o LM Studio para modelos .gguf">GGUF · Metal</span>`
               + `</span>`;
           } else {
             const isWizza = String(m.formula || '').toLowerCase().includes('wizza');
@@ -2689,7 +2706,10 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       const hw = d.hw_profile;
       if (hw) {
         const dTxt = hw.disk_mb_s ? `${hw.disk_label} (${Math.round(hw.disk_mb_s)} MB/s)` : (hw.disk_label || 'Disco ?');
-        setText('hwProfileBadge', `${hw.vram_gb ? hw.vram_gb + ' GB VRAM' : 'CPU/MLX'} · ${hw.ram_gb} GB RAM · ${dTxt}`);
+        const isMacHw = (hw.gpu_arch && hw.gpu_arch.arch === 'mlx');
+        setText('hwProfileBadge', isMacHw
+          ? `${hw.ram_gb} GB Memoria Unificada · ${dTxt}`
+          : `${hw.vram_gb ? hw.vram_gb + ' GB VRAM' : 'CPU/MLX'} · ${hw.ram_gb} GB RAM · ${dTxt}`);
       }
       const cat = (d.catalog || []).filter(m => matchesFilter(`${m.title} ${m.repo} ${m.filename} ${m.desc} ${m.formula}`));
       const spec = (d.specialists || []).filter(m => matchesFilter(`${m.title} ${m.repo} ${m.filename} ${m.desc} ${m.formula}`));
@@ -2861,13 +2881,17 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         } else if (ls.state === 'loading') {
           btn = `<span class="badge standby">◐ CARGANDO EN MEMORIA…</span>`;
         } else if (isBasalt) {
-          btn = `<button class="sm mint-btn" onclick='loadModel("basalt-ada", ${JSON.stringify(alias)}, ${JSON.stringify(m.path)})'>▶ Cargar en Basalt</button>`;
+          btn = isAppleSilicon()
+            ? `<span class="badge off" title="Basalt requiere GPU NVIDIA CUDA (no funciona en Apple Silicon / MLX)">Solo NVIDIA</span>`
+            : `<button class="sm mint-btn" onclick='loadModel("basalt-ada", ${JSON.stringify(alias)}, ${JSON.stringify(m.path)})'>▶ Cargar en Basalt</button>`;
         } else if (isGguf) {
           if (m.is_auxiliary) {
             btn = `<span class="badge formula">Auxiliar (mmproj/dflash)</span>`;
           } else if (m.complete_shards === false) {
             const missTip = (m.missing_shards && m.missing_shards.length) ? `Faltan: ${m.missing_shards.join(', ')}` : 'Faltan partes';
             btn = `<span class="badge err" title="${esc(missTip)}">⚠ Faltan partes</span>`;
+          } else if (isAppleSilicon()) {
+            btn = `<span class="badge formula" title="En Mac usa llama-server, Ollama o LM Studio para modelos .gguf">llama-server / Ollama / LM Studio</span>`;
           } else {
             btn = `<span style="display:flex;gap:6px;flex-wrap:wrap;width:100%;justify-content:flex-end">`
               + `<button class="sm mint-btn" onclick='loadModel("wizza", ${JSON.stringify(m.name)}, ${JSON.stringify(m.path)})'>▶ Cargar en Wizza</button>`
@@ -2875,7 +2899,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
               + `</span>`;
           }
         } else {
-          btn = `<span class="badge ${fmtBadgeClass(m.ext)}">${esc(m.ext.toUpperCase())}</span>`;
+          btn = '';
         }
         const shardChip = (m.shard_total && m.shard_total > 1)
           ? `<span class="badge ${m.complete_shards === false ? 'err' : 'formula'}">${m.shard_total} partes</span>`
