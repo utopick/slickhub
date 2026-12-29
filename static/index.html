@@ -2028,7 +2028,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       const txt = `${m.title || ''} ${m.desc || ''} ${m.repo || ''} ${m.filename || ''} ${m.badge || ''} ${m.formula || ''}`.toLowerCase();
       if (/\b(wan2|wan\s|ltx|hunyuan.?video|cogvideo|mochi|vídeo|video)\b/.test(txt)) return { kind: 'video', icon: '🎬', label: 'Video' };
       if (/\b(ace-?step|heartmula|music|música|audio|tts|whisper|kokoro|chatterbox|voice|voz|song|cancion|canción|speech)\b/.test(txt)) return { kind: 'audio', icon: '🎵', label: 'Audio' };
-      if (/\b(flux|trellis|sdxl|sd3|hidream|qwen.?image|imagen|3d|mesh|comfyui)\b/.test(txt)) return { kind: 'image', icon: '🎨', label: 'Imagen/3D' };
+      if (/\b(flux|trellis\.?2|sdxl|sd3|hidream|qwen.?image|imagen|3d|mesh|comfyui)\b/.test(txt)) return { kind: 'image', icon: '🎨', label: 'Imagen/3D' };
       if (/\b(vlm|vl\b|vision|visión|llava|pixtral|mlx-vlm|mmproj)\b/.test(txt)) return { kind: 'vision', icon: '👁️', label: 'Visión' };
       if (/\b(coder|coding|code|codestral|devstral|starcoder|código)\b/.test(txt)) return { kind: 'code', icon: '💻', label: 'Código' };
       return { kind: 'general', icon: '💬', label: 'General' };
@@ -2211,8 +2211,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       if (!locals.length) return null;
       const fn = String(m.filename || '').toLowerCase();
       if (fn) {
-        const exact = locals.find(x => String(x.name || '').toLowerCase() === fn);
-        if (exact) return exact;
+        return locals.find(x => String(x.name || '').toLowerCase() === fn) || null;
       }
       const repoFolder = String(m.repo || '').replace(/\//g, '__').toLowerCase();
       if (repoFolder) {
