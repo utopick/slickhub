@@ -660,7 +660,12 @@ def scan_local_models(cfg: dict[str, Any]) -> dict[str, Any]:
     seen: set[str] = set()
     scanned_roots: list[dict[str, Any]] = []
 
-    for raw_root in cfg.get("scan_paths", []):
+    raw_roots = list(cfg.get("scan_paths") or [])
+    dl_dir = str(cfg.get("download_dir") or "").strip()
+    if dl_dir and not any(str(Path(p)).lower() == str(Path(dl_dir)).lower() for p in raw_roots):
+        raw_roots.insert(0, dl_dir)
+
+    for raw_root in raw_roots:
         root = Path(raw_root)
         exists = root.exists()
         scanned_roots.append({"path": str(root), "exists": exists})
@@ -5218,7 +5223,11 @@ def _hydrate_catalog_item(entry: dict[str, Any], dl_dir: Path, hw: dict[str, Any
     else:
         url = ""
         dest_path = dl_dir / entry["repo"].replace("/", "__")
-        installed = dest_path.exists() and any(dest_path.iterdir())
+        weight_exts = {".gguf", ".basalt", ".safetensors", ".bin", ".pt", ".pth", ".onnx", ".npz"}
+        installed = dest_path.exists() and any(
+            p.is_file() and p.suffix.lower() in weight_exts and p.stat().st_size > 1024 * 1024
+            for p in dest_path.rglob("*")
+        )
         dl_match = None
 
     return {

@@ -2538,7 +2538,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
     }
 
     function isAppleSilicon() {
-      const arch = window._catalogCache?.hw?.gpu_arch?.arch || '';
+      const arch = window._catalogCache?.hw_profile?.gpu_arch?.arch || '';
       if (arch === 'mlx') return true;
       return typeof _gpuAutoForm !== 'undefined' && _gpuAutoForm === 'mlx';
     }
