@@ -782,9 +782,12 @@
         </div>
       </div>
 
-      <!-- Panel central: Configurador Basalt-Ada + simulador VRAM -->
+      <!-- Panel central: Configurador dinámico por motor seleccionado -->
       <div class="card" style="display:flex;flex-direction:column;min-height:0;overflow-y:auto">
-        <div class="card-title"><span>Configurador Basalt-Ada &amp; Simulador VRAM</span><span class="t-right muted mono" id="basaltCfgStatus" style="font-size:10.5px">basalt_config.json</span></div>
+        <div class="card-title"><span id="engineCfgTitle">Configurador Basalt-Ada &amp; Simulador VRAM</span><span class="t-right muted mono" id="basaltCfgStatus" style="font-size:10.5px">basalt_config.json</span></div>
+
+        <div id="genericEngineCfgPanel" style="display:none;flex-direction:column;gap:10px"></div>
+        <div id="basaltCfgPanel">
 
         <div class="budget-card">
           <div class="row" style="justify-content:space-between">
@@ -857,12 +860,13 @@
         </div>
         <button class="primary" id="btnSaveBasalt" style="margin-top:12px;width:100%;padding:9px 14px">💾 Guardar y Aplicar</button>
         <div id="basaltSaveMsg" class="muted" style="font-size:11px;margin-top:6px;text-align:center;min-height:15px"></div>
+        </div>
       </div>
 
       <!-- Panel derecho: Logs y salud del motor -->
       <div class="card" style="display:flex;flex-direction:column;min-height:0">
         <div class="card-title">
-          <span>Logs · Motor :8080</span>
+          <span id="engineLogTitle">Logs · Motor :8080</span>
           <span class="t-right row" style="gap:5px">
             <span class="seg inline" id="segLogFilter">
               <button data-v="all" class="active">Todos</button><button data-v="api">API</button><button data-v="cuda">CUDA</button>
@@ -2876,9 +2880,9 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
           ? `<span class="badge ${ac.status === 'ok' ? 'ok' : (ac.status === 'warn' ? 'standby' : 'off')}" title="${esc(ac.tooltip || '')}">${esc(ac.label)}</span>`
           : '';
         const procs = (e.procs || []).map(p => `<span class="badge formula" title="Proceso: ${esc(p.name)} · RAM usada: ${(p.ram_mb / 1024).toFixed(2)} GB">pid ${p.pid} · ${(p.ram_mb / 1024).toFixed(1)} GB</span>`).join(' ');
-        const isRec = !!(ac && ac.recommended);
+        const isSel = e.id === (window._selectedEngineId || 'basalt-ada');
         return `
-          <div class="rack-row${isRec ? ' selected' : ''}" style="align-items:flex-start">
+          <div class="rack-row${isSel ? ' selected' : ''}" style="align-items:flex-start;cursor:pointer" onclick="if(!event.target.closest('button')) selectEngine('${e.id}')">
             <div style="min-width:0">
               <div class="rack-name">${esc(e.name)}</div>
               <div class="rack-sub">${esc(e.category)}${e.port ? ' · :' + e.port : ''}</div>
@@ -2893,6 +2897,81 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
             <div class="row" style="gap:5px;flex-wrap:wrap;justify-content:flex-end;max-width:180px">${status}${actions.join('')}</div>
           </div>`;
       }).join(''));
+      renderSelectedEnginePanel();
+    }
+
+    window._selectedEngineId = 'basalt-ada';
+    function selectEngine(id) {
+      window._selectedEngineId = id;
+      renderEngineMgr();
+      pollSelectedEngineLogs();
+    }
+    function renderSelectedEnginePanel() {
+      const id = window._selectedEngineId || 'basalt-ada';
+      const engines = window._enginesManageCache || [];
+      const e = engines.find(x => x.id === id);
+      const isBasalt = id === 'basalt-ada';
+      const bp = $('basaltCfgPanel');
+      const gp = $('genericEngineCfgPanel');
+      if (bp) bp.style.display = isBasalt ? '' : 'none';
+      if (gp) gp.style.display = isBasalt ? 'none' : 'flex';
+      if (isBasalt) {
+        setText('engineCfgTitle', 'Configurador Basalt-Ada & Simulador VRAM');
+        setText('basaltCfgStatus', 'basalt_config.json');
+        setText('engineLogTitle', 'Logs · Basalt-Ada :8080');
+        return;
+      }
+      if (!e) return;
+      setText('engineCfgTitle', `Configuración · ${e.name}`);
+      setText('basaltCfgStatus', e.port ? `:${e.port}` : 'local');
+      setText('engineLogTitle', `Logs · ${e.name}${e.port ? ' :' + e.port : ''}`);
+      if (!gp) return;
+      const ac = e.arch_compat || {};
+      const procsHtml = (e.procs || []).length
+        ? e.procs.map(p => `<span class="badge formula">pid ${p.pid} · ${(p.ram_mb / 1024).toFixed(2)} GB</span>`).join(' ')
+        : '<span class="muted">Sin procesos activos</span>';
+      const apiLink = e.port ? `http://${window.location.hostname || '127.0.0.1'}:${e.port}/v1` : '';
+      gp.innerHTML = `
+        <div class="settings-subcard" style="margin-top:0">
+          <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:6px">
+            <strong>${esc(e.name)}</strong>
+            <span class="badge ${e.running ? 'ok' : (e.installed ? 'formula' : 'off')}">${e.running ? 'CORRIENDO' : (e.installed ? 'INSTALADO' : 'NO INSTALADO')}</span>
+          </div>
+          <div class="muted" style="font-size:11.5px;margin-bottom:8px">${esc(e.desc || '')}</div>
+          <table style="font-size:11px">
+            <tbody>
+              <tr><td class="muted">Categoría</td><td>${esc(e.category || '--')}</td></tr>
+              <tr><td class="muted">Puerto</td><td class="mono">${e.port ? ':' + e.port : '--'}</td></tr>
+              <tr><td class="muted">Ruta detectada</td><td class="mono" style="word-break:break-all">${esc(e.path || 'No instalado')}</td></tr>
+              <tr><td class="muted">Arquitectura GPU</td><td><span class="badge ${ac.status === 'ok' ? 'ok' : (ac.status === 'warn' ? 'standby' : 'off')}">${esc(ac.label || '--')}</span></td></tr>
+              <tr><td class="muted">Procesos</td><td>${procsHtml}</td></tr>
+            </tbody>
+          </table>
+          ${apiLink ? `<div class="muted mono" style="font-size:10.5px;margin-top:8px">API: <code>${esc(apiLink)}</code></div>` : ''}
+          <div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap">
+            ${!e.installed && e.can_install ? `<button class="sm primary" onclick="engineAction('${e.id}','install')">↓ Instalar</button>` : ''}
+            ${e.installed && !e.running && e.can_start ? `<button class="sm mint-btn" onclick="engineAction('${e.id}','start')">▶ Iniciar</button>` : ''}
+            ${e.running ? `<button class="sm danger" onclick="engineAction('${e.id}','stop')">■ Detener</button>` : ''}
+            <button class="sm" onclick="pollSelectedEngineLogs()">↻ Actualizar log</button>
+          </div>
+        </div>
+        <div class="muted" style="font-size:11px">Las rutas globales (<code>${esc(e.id)}_dir</code> / <code>engines_dir</code>) se ajustan en la pestaña <b>Ajustes</b>.</div>`;
+    }
+    async function pollSelectedEngineLogs() {
+      const id = window._selectedEngineId || 'basalt-ada';
+      if (id === 'basalt-ada') { await pollBasaltLive(); return; }
+      const box = $('basaltConsole2');
+      if (!box) return;
+      try {
+        const res = await fetch(`/api/engines/${encodeURIComponent(id)}/logs`);
+        if (!res.ok) { box.textContent = `No se pudieron leer logs de ${id} (HTTP ${res.status}).`; return; }
+        const d = await res.json();
+        const lines = d.lines || [];
+        box.textContent = lines.length ? lines.join('\n') : 'Sin líneas de log todavía.';
+        box.scrollTop = box.scrollHeight;
+      } catch (err) {
+        box.textContent = `Error leyendo logs: ${err.message}`;
+      }
     }
 
     async function engineAction(id, action) {
@@ -2954,7 +3033,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         if (meta) meta.textContent = d && d.error ? `Basalt-Ada no responde (${d.error}). Inícalo en la pestaña Motores & Basalt.` : `Basalt-Ada no responde en :${window._basaltPort}.`;
         const html = '<div class="lc-info">Basalt-Ada no responde. Inícalo desde la pestaña Motores &amp; Basalt.</div>';
         updateConsole('basaltConsole', html);
-        updateConsole('basaltConsole2', html);
+        if ((window._selectedEngineId || 'basalt-ada') === 'basalt-ada') updateConsole('basaltConsole2', html);
         return;
       }
       if (badge) badge.innerHTML = `<span class="badge ok">ONLINE${d.loaded ? ` · CARGADO${d.load_percent != null ? ' ' + d.load_percent + '%' : ''}` : ' · REPOSO'}</span>`;
@@ -2968,7 +3047,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       const lines = [...(d.api_logs || []), ...(d.engine_log_lines || [])];
       const html = renderConsoleLines(lines);
       updateConsole('basaltConsole', html);
-      updateConsole('basaltConsole2', html);
+      if ((window._selectedEngineId || 'basalt-ada') === 'basalt-ada') updateConsole('basaltConsole2', html);
       if (meta) meta.textContent = d.engine_log_path ? `${d.engine_log_path} · ${(d.api_logs || []).length} líneas API` : '';
     }
 

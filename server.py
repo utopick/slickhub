@@ -192,7 +192,7 @@ load_downloads()
 
 # ===== Telemetría GPU (SQLite, stdlib) =====
 TELEMETRY_PATH = DB_DIR / "telemetry.db"
-_GPU_RANGES = {"1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800}
+_GPU_RANGES = {"1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800, "all": 30 * 86400}
 _gpu_temp_warned = False
 
 
@@ -216,16 +216,26 @@ def _init_telemetry_db() -> None:
                 completion_tokens INTEGER, duration_s REAL, tok_s REAL, energy_wh REAL);
             CREATE TABLE IF NOT EXISTS gpu_logs (
                 ts REAL NOT NULL, level TEXT, event TEXT, details TEXT);
+            CREATE TABLE IF NOT EXISTS request_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts REAL NOT NULL, agent TEXT, engine TEXT, model TEXT,
+                ttft_ms REAL, duration_ms REAL, queue_ms REAL,
+                prompt_tokens INTEGER, completion_tokens INTEGER, tok_s REAL,
+                status TEXT, status_code INTEGER,
+                prompt_preview TEXT, response_preview TEXT,
+                vram_used_mb REAL, vram_total_mb REAL, ram_used_gb REAL,
+                temp_c REAL, tok_per_w REAL);
             CREATE INDEX IF NOT EXISTS idx_gpu_samples_ts ON gpu_samples(ts);
             CREATE INDEX IF NOT EXISTS idx_token_events_ts ON token_events(ts);
             CREATE INDEX IF NOT EXISTS idx_gpu_logs_ts ON gpu_logs(ts);
+            CREATE INDEX IF NOT EXISTS idx_request_events_ts ON request_events(ts);
         """)
         _prune_telemetry(conn)
 
 
 def _prune_telemetry(conn: sqlite3.Connection) -> None:
     cutoff = time.time() - 30 * 86400
-    for tbl in ("gpu_samples", "token_events", "gpu_logs"):
+    for tbl in ("gpu_samples", "token_events", "gpu_logs", "request_events"):
         conn.execute(f"DELETE FROM {tbl} WHERE ts < ?", (cutoff,))
     conn.commit()
 
@@ -1108,6 +1118,62 @@ def _detect_gpu_arch(name: str | None = None) -> dict[str, str]:
 
 def _engine_arch_compat(eid: str, gpu_arch: dict[str, str]) -> dict[str, Any]:
     return hw_domain.engine_arch_compat(eid, gpu_arch)
+
+
+@app.get("/api/engines/{eid}/logs")
+async def get_engine_logs(eid: str) -> dict[str, Any]:
+    if eid not in ENGINE_SPECS:
+        raise HTTPException(status_code=404, detail="Motor desconocido.")
+    if eid == "basalt-ada":
+        return await basalt_live()
+    spec = ENGINE_SPECS[eid]
+    lines: list[str] = []
+    source = ""
+    candidates: list[Path] = []
+    if eid == "wizza":
+        candidates.append(WIZZA_DIR / "wizza_hub.log")
+    elif eid == "basalt-ampere" and BASALT_AMPERE_ROOT.exists():
+        candidates.extend(sorted(BASALT_AMPERE_ROOT.glob("*.log"), key=lambda p: p.stat().st_mtime, reverse=True)[:1])
+    elif eid == "strata" and STRATA_DIR.exists():
+        candidates.extend(sorted(STRATA_DIR.glob("*.log"), key=lambda p: p.stat().st_mtime, reverse=True)[:1])
+    elif eid == "qengine" and QENGINE_DIR.exists():
+        candidates.extend(sorted(QENGINE_DIR.glob("*.log"), key=lambda p: p.stat().st_mtime, reverse=True)[:1])
+
+    for lp in candidates:
+        if lp.exists() and lp.is_file():
+            try:
+                raw = lp.read_text(encoding="utf-8", errors="replace").splitlines()
+                lines = raw[-120:]
+                source = str(lp)
+                break
+            except Exception:
+                pass
+
+    if not lines:
+        job = _install_jobs.get(eid)
+        if job and job.get("log"):
+            lines = [f"[install:{job.get('status')}] {x}" for x in list(job.get("log") or [])[-80:]]
+            source = "install_job"
+
+    procs = _engine_running_procs(eid)
+    if not lines:
+        if procs:
+            lines = [f"Proceso activo: PID {p['pid']} · {p['name']} · {(p['ram_mb']/1024):.2f} GB RAM" for p in procs]
+            source = "process"
+        else:
+            found = _find_engine_path(eid)
+            lines = [
+                f"{spec['name']} está {'instalado en ' + found if found else 'no instalado'}.",
+                "Sin archivo de log todavía.",
+            ]
+            source = "status"
+    return {
+        "engine_id": eid,
+        "online": bool(procs),
+        "source": source,
+        "lines": lines,
+        "ping_ms": None,
+    }
 
 
 @app.get("/api/engines/manage")
@@ -2231,6 +2297,79 @@ class GpuTokenEvent(BaseModel):
     completion_tokens: int = 0
     duration_s: float = 0
     tok_s: float | None = None
+    ttft_ms: float | None = None
+    agent: str = "Benchmark"
+    status: str = "OK"
+    prompt_preview: str = ""
+    response_preview: str = ""
+
+
+def _record_request_event(
+    *,
+    agent: str = "API /v1",
+    engine: str = "",
+    model: str = "",
+    ttft_ms: float | None = None,
+    duration_ms: float | None = None,
+    queue_ms: float | None = None,
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    tok_s: float | None = None,
+    status: str = "OK",
+    status_code: int = 200,
+    prompt_preview: str = "",
+    response_preview: str = "",
+) -> None:
+    draw_w = vram_used_mb = vram_total_mb = temp_c = None
+    try:
+        with _telemetry_conn() as conn:
+            r = conn.execute(
+                "SELECT draw_w, vram_used_mb, vram_total_mb, temp_c FROM gpu_samples ORDER BY ts DESC LIMIT 1"
+            ).fetchone()
+            if r:
+                draw_w, vram_used_mb, vram_total_mb, temp_c = r[0], r[1], r[2], r[3]
+    except Exception:
+        pass
+    ram_used_gb = None
+    try:
+        ram_used_gb = round(psutil.virtual_memory().used / (1024 ** 3), 2)
+    except Exception:
+        pass
+    tok_per_w = round(float(tok_s) / float(draw_w), 3) if tok_s and draw_w and draw_w > 0 else None
+    try:
+        with _telemetry_conn() as conn:
+            conn.execute(
+                """INSERT INTO request_events(
+                    ts, agent, engine, model, ttft_ms, duration_ms, queue_ms,
+                    prompt_tokens, completion_tokens, tok_s, status, status_code,
+                    prompt_preview, response_preview, vram_used_mb, vram_total_mb,
+                    ram_used_gb, temp_c, tok_per_w
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    time.time(),
+                    (agent or "API /v1")[:64],
+                    (engine or "")[:64],
+                    (model or "")[:160],
+                    round(float(ttft_ms), 1) if ttft_ms is not None else None,
+                    round(float(duration_ms), 1) if duration_ms is not None else None,
+                    round(float(queue_ms), 1) if queue_ms is not None else None,
+                    int(prompt_tokens or 0),
+                    int(completion_tokens or 0),
+                    round(float(tok_s), 2) if tok_s is not None else None,
+                    (status or "OK")[:24],
+                    int(status_code or 200),
+                    (prompt_preview or "")[:400],
+                    (response_preview or "")[:400],
+                    vram_used_mb,
+                    vram_total_mb,
+                    ram_used_gb,
+                    temp_c,
+                    tok_per_w,
+                ),
+            )
+            conn.commit()
+    except Exception:
+        pass
 
 
 def _record_token_event(engine: str, model: str, prompt_tokens: int, completion_tokens: int, duration_s: float, tok_s: float | None) -> dict[str, Any]:
@@ -2254,7 +2393,118 @@ def _record_token_event(engine: str, model: str, prompt_tokens: int, completion_
 async def gpu_token_event(req: GpuTokenEvent) -> dict[str, Any]:
     tok_s = req.tok_s if req.tok_s is not None else (req.completion_tokens / req.duration_s if req.duration_s else 0.0)
     res = await asyncio.to_thread(_record_token_event, req.engine, req.model, req.prompt_tokens, req.completion_tokens, req.duration_s, tok_s)
+    await asyncio.to_thread(
+        _record_request_event,
+        agent=req.agent or "Benchmark",
+        engine=req.engine,
+        model=req.model,
+        ttft_ms=req.ttft_ms,
+        duration_ms=req.duration_s * 1000.0 if req.duration_s else None,
+        prompt_tokens=req.prompt_tokens,
+        completion_tokens=req.completion_tokens,
+        tok_s=tok_s,
+        status=req.status or ("OK" if req.completion_tokens > 0 else "ERROR"),
+        status_code=200 if (req.status or "OK") == "OK" else 500,
+        prompt_preview=req.prompt_preview,
+        response_preview=req.response_preview,
+    )
     return {"ok": True, **res}
+
+
+@app.get("/api/history/requests")
+async def history_requests(
+    rng: str = Query("24h", alias="range"),
+    engine: str = Query(""),
+    model: str = Query(""),
+    q: str = Query(""),
+    limit: int = Query(200),
+) -> dict[str, Any]:
+    """Return persistent per-request inference history with fallback to token_events."""
+    span = _GPU_RANGES.get(rng, _GPU_RANGES["24h"])
+    since = 0.0 if rng == "all" else (time.time() - span)
+    limit = max(1, min(int(limit), 1000))
+
+    def _query() -> dict[str, Any]:
+        with _telemetry_conn() as conn:
+            cur = conn.execute(
+                """SELECT id, ts, agent, engine, model, ttft_ms, duration_ms, queue_ms,
+                          prompt_tokens, completion_tokens, tok_s, status, status_code,
+                          prompt_preview, response_preview, vram_used_mb, vram_total_mb,
+                          ram_used_gb, temp_c, tok_per_w
+                   FROM request_events WHERE ts >= ? ORDER BY ts DESC LIMIT ?""",
+                (since, limit),
+            )
+            cols = [d[0] for d in cur.description]
+            rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+            if not rows:
+                # Fallback to historical token_events so existing telemetry is visible immediately
+                tcur = conn.execute(
+                    """SELECT ts, engine, model, prompt_tokens, completion_tokens, duration_s, tok_s, energy_wh
+                       FROM token_events WHERE ts >= ? ORDER BY ts DESC LIMIT ?""",
+                    (since, limit),
+                )
+                for idx, r in enumerate(tcur.fetchall()):
+                    c_tok = int(r[4] or 0)
+                    e_wh = float(r[7]) if r[7] is not None else None
+                    tpw = round(c_tok / (e_wh * 3600.0), 3) if e_wh and e_wh > 0 and c_tok > 0 else None
+                    rows.append({
+                        "id": f"te-{idx}",
+                        "ts": r[0],
+                        "agent": "Benchmark / Hub",
+                        "engine": r[1] or "local",
+                        "model": r[2] or "unknown",
+                        "ttft_ms": None,
+                        "duration_ms": round(float(r[5] or 0.0) * 1000.0, 1),
+                        "queue_ms": None,
+                        "prompt_tokens": int(r[3] or 0),
+                        "completion_tokens": c_tok,
+                        "tok_s": round(float(r[6] or 0.0), 2) if r[6] is not None else None,
+                        "status": "OK" if c_tok > 0 else "ERROR",
+                        "status_code": 200 if c_tok > 0 else 500,
+                        "prompt_preview": "",
+                        "response_preview": "",
+                        "vram_used_mb": None,
+                        "vram_total_mb": None,
+                        "ram_used_gb": None,
+                        "temp_c": None,
+                        "tok_per_w": tpw,
+                    })
+
+        engines = sorted({str(r.get("engine") or "") for r in rows if r.get("engine")})
+        models = sorted({str(r.get("model") or "") for r in rows if r.get("model")})
+        eng_f = engine.strip().lower()
+        mod_f = model.strip().lower()
+        q_f = q.strip().lower()
+        filtered = []
+        for r in rows:
+            if eng_f and str(r.get("engine") or "").lower() != eng_f:
+                continue
+            if mod_f and str(r.get("model") or "").lower() != mod_f:
+                continue
+            if q_f:
+                hay = " ".join(str(r.get(k) or "") for k in ("agent", "engine", "model", "prompt_preview", "response_preview", "status")).lower()
+                if q_f not in hay:
+                    continue
+            filtered.append(r)
+
+        tok_rates = [float(r["tok_s"]) for r in filtered if r.get("tok_s") is not None and float(r["tok_s"]) > 0]
+        ttfts = sorted(float(r["ttft_ms"]) for r in filtered if r.get("ttft_ms") is not None and float(r["ttft_ms"]) > 0)
+        effs = [float(r["tok_per_w"]) for r in filtered if r.get("tok_per_w") is not None and float(r["tok_per_w"]) > 0]
+        median_ttft = round(ttfts[len(ttfts) // 2], 1) if ttfts else None
+        return {
+            "range": rng,
+            "requests": filtered,
+            "engines": engines,
+            "models": models,
+            "summary": {
+                "total_requests": len(filtered),
+                "avg_tok_s": round(sum(tok_rates) / len(tok_rates), 1) if tok_rates else None,
+                "median_ttft_ms": median_ttft,
+                "avg_eff_tpw": round(sum(effs) / len(effs), 2) if effs else None,
+            },
+        }
+
+    return await asyncio.to_thread(_query)
 
 
 # ==================== Swarm LAN (ver swar_design.md) ====================
@@ -2523,15 +2773,18 @@ async def v1_chat(req: Request):
     peer, real_model = swarm.split_peer_prefix(model, peers)
     fwd = anti_loop.apply_request_guards({**body, "model": real_model}, al_settings, no_think_header=no_think_hdr)
     url: str | None = None
+    engine_name = ""
     headers: dict[str, str] = {"Content-Type": "application/json"}
     if peer is not None:
         url = str(peer["base_url"]).rstrip("/") + "/v1/chat/completions"
         headers["Authorization"] = f"Bearer {peer.get('token') or ''}"
+        engine_name = peer.get("name") or "swarm-peer"
     else:
         ep = next((e for e in await _online_endpoints() if real_model in e["models"]), None)
         if ep is not None:
             url = ep["base_url"].rstrip("/") + "/chat/completions"
             headers["Authorization"] = "Bearer local"
+            engine_name = ep.get("name") or "local"
         else:
             live = await asyncio.gather(*(swarm.peer_live(p) for p in peers))
             for p, lv in zip(peers, live):
@@ -2541,9 +2794,23 @@ async def v1_chat(req: Request):
                 if real_model in ids:
                     url = str(p["base_url"]).rstrip("/") + "/v1/chat/completions"
                     headers["Authorization"] = f"Bearer {p.get('token') or ''}"
+                    engine_name = p.get("name") or "swarm-peer"
                     break
     if url is None:
         raise HTTPException(status_code=404, detail=f"Modelo '{model}' no encontrado en local ni en peers emparejados.")
+    agent_hdr = str(req.headers.get("x-hub-agent") or req.headers.get("user-agent") or "API /v1").strip()
+    if len(agent_hdr) > 40:
+        agent_hdr = agent_hdr.split("/")[0].split(" ")[0][:40] or "API /v1"
+    msgs = body.get("messages") or []
+    last_user_msg = ""
+    if isinstance(msgs, list):
+        for m in reversed(msgs):
+            if isinstance(m, dict) and m.get("role") == "user":
+                c = m.get("content")
+                if isinstance(c, str):
+                    last_user_msg = c[:400]
+                break
+    t_start = time.perf_counter()
     al_enabled = bool(al_settings.get("enabled", True))
     if stream:
         async def gen():
@@ -2554,51 +2821,116 @@ async def v1_chat(req: Request):
                 min_repeats=al_settings["loop_min_repeats"],
             ) if al_enabled else None
             sse_buf = ""
+            ttft_ms: float | None = None
+            resp_parts: list[str] = []
+            chunk_count = 0
+            usage_prompt = 0
+            usage_comp = 0
+            req_status = "OK"
+            req_code = 200
             try:
                 async with httpx.AsyncClient(timeout=_PROXY_TIMEOUT) as client:
                     async with client.stream("POST", url, headers=headers, json=fwd) as resp:
+                        req_code = resp.status_code
                         if resp.status_code != 200:
+                            req_status = "ERROR"
                             err = (await resp.aread()).decode("utf-8", errors="replace")[:400]
+                            resp_parts.append(err)
                             yield f"data: {json.dumps({'error': {'message': f'HTTP {resp.status_code}: {err}'}})}\n\n"
                             yield "data: [DONE]\n\n"
                             return
                         async for chunk in resp.aiter_bytes():
-                            if monitor is not None:
-                                sse_buf += chunk.decode("utf-8", errors="ignore")
-                                while "\n" in sse_buf:
-                                    line, sse_buf = sse_buf.split("\n", 1)
-                                    line = line.strip()
-                                    if not line.startswith("data:") or line == "data: [DONE]":
-                                        continue
-                                    try:
-                                        evt = json.loads(line[5:].strip())
-                                        for ch in evt.get("choices") or []:
-                                            delta = ch.get("delta") or {}
-                                            rc = delta.get("reasoning_content")
-                                            ct = delta.get("content")
+                            txt = chunk.decode("utf-8", errors="ignore")
+                            sse_buf += txt
+                            while "\n" in sse_buf:
+                                line, sse_buf = sse_buf.split("\n", 1)
+                                line = line.strip()
+                                if not line.startswith("data:") or line == "data: [DONE]":
+                                    continue
+                                try:
+                                    evt = json.loads(line[5:].strip())
+                                    u = evt.get("usage")
+                                    if isinstance(u, dict):
+                                        usage_prompt = int(u.get("prompt_tokens") or usage_prompt)
+                                        usage_comp = int(u.get("completion_tokens") or usage_comp)
+                                    for ch in evt.get("choices") or []:
+                                        delta = ch.get("delta") or {}
+                                        rc = delta.get("reasoning_content")
+                                        ct = delta.get("content")
+                                        if (isinstance(ct, str) and ct) or (isinstance(rc, str) and rc):
+                                            if ttft_ms is None:
+                                                ttft_ms = (time.perf_counter() - t_start) * 1000.0
+                                            chunk_count += 1
+                                            if isinstance(ct, str) and len("".join(resp_parts)) < 400:
+                                                resp_parts.append(ct)
+                                        if monitor is not None:
                                             reason = monitor.feed_reasoning(rc) if isinstance(rc, str) else None
                                             if not reason and isinstance(ct, str):
                                                 reason = monitor.feed_content(ct)
                                             if reason:
+                                                req_status = "LOOP_CUT"
                                                 _log_gpu("warn", "anti_loop", f"Cortado '{real_model}' por {reason} ({monitor.reasoning_chars} chars thinking)")
                                                 note = f"\n\n[click-click-chat: generación cortada — {reason}]\n"
                                                 yield f"data: {json.dumps({'id': evt.get('id', 'hub-antiloop'), 'object': 'chat.completion.chunk', 'model': real_model, 'choices': [{'index': 0, 'delta': {'content': note}, 'finish_reason': 'stop'}]})}\n\n"
                                                 yield "data: [DONE]\n\n"
                                                 return
-                                    except Exception:
-                                        pass
+                                except Exception:
+                                    pass
                             yield chunk
+            except httpx.TimeoutException as exc:
+                req_status = "TIMEOUT"
+                req_code = 504
+                resp_parts.append(str(exc))
+                yield f"data: {json.dumps({'error': {'message': f'Timeout de conexión con backend: {exc}'}})}\n\n"
+                yield "data: [DONE]\n\n"
             except httpx.HTTPError as exc:
+                req_status = "ERROR"
+                req_code = 502
+                resp_parts.append(str(exc))
                 yield f"data: {json.dumps({'error': {'message': f'Error de conexión con backend: {exc}'}})}\n\n"
                 yield "data: [DONE]\n\n"
+            finally:
+                dur_s = max(0.001, time.perf_counter() - t_start)
+                comp_toks = usage_comp or chunk_count
+                decode_s = max(0.001, dur_s - ((ttft_ms or 0.0) / 1000.0))
+                tok_s = round(comp_toks / decode_s, 2) if comp_toks > 0 else 0.0
+                asyncio.create_task(asyncio.to_thread(
+                    _record_request_event,
+                    agent=agent_hdr, engine=engine_name, model=real_model,
+                    ttft_ms=ttft_ms, duration_ms=dur_s * 1000.0,
+                    prompt_tokens=usage_prompt, completion_tokens=comp_toks,
+                    tok_s=tok_s, status=req_status, status_code=req_code,
+                    prompt_preview=last_user_msg, response_preview="".join(resp_parts)[:400],
+                ))
         return StreamingResponse(gen(), media_type="text/event-stream")
-    async with httpx.AsyncClient(timeout=_PROXY_TIMEOUT) as client:
-        resp = await client.post(url, headers=headers, json=fwd)
+    try:
+        async with httpx.AsyncClient(timeout=_PROXY_TIMEOUT) as client:
+            resp = await client.post(url, headers=headers, json=fwd)
+    except httpx.TimeoutException as exc:
+        dur_ms = (time.perf_counter() - t_start) * 1000.0
+        await asyncio.to_thread(
+            _record_request_event,
+            agent=agent_hdr, engine=engine_name, model=real_model,
+            duration_ms=dur_ms, status="TIMEOUT", status_code=504,
+            prompt_preview=last_user_msg, response_preview=str(exc)[:400],
+        )
+        raise HTTPException(status_code=504, detail=f"Timeout con backend: {exc}")
+    except httpx.HTTPError as exc:
+        dur_ms = (time.perf_counter() - t_start) * 1000.0
+        await asyncio.to_thread(
+            _record_request_event,
+            agent=agent_hdr, engine=engine_name, model=real_model,
+            duration_ms=dur_ms, status="ERROR", status_code=502,
+            prompt_preview=last_user_msg, response_preview=str(exc)[:400],
+        )
+        raise HTTPException(status_code=502, detail=f"Error con backend: {exc}")
     try:
         content = resp.json()
     except Exception:
         content = {"error": {"message": resp.text[:400]}}
     resp_headers: dict[str, str] = {}
+    req_status = "OK" if resp.status_code == 200 else "ERROR"
+    resp_preview = ""
     if al_enabled and resp.status_code == 200 and isinstance(content, dict):
         monitor = anti_loop.LoopMonitor(
             max_thinking_chars=al_settings["max_thinking_chars"],
@@ -2610,13 +2942,29 @@ async def v1_chat(req: Request):
             msg = (ch.get("message") or {}) if isinstance(ch, dict) else {}
             rc = msg.get("reasoning_content")
             ct = msg.get("content")
+            if isinstance(ct, str) and not resp_preview:
+                resp_preview = ct[:400]
             reason = monitor.feed_reasoning(rc) if isinstance(rc, str) else None
             if not reason and isinstance(ct, str):
                 reason = monitor.feed_content(ct)
             if reason:
                 resp_headers["X-Hub-Loop-Cut"] = reason
+                req_status = "LOOP_CUT"
                 _log_gpu("warn", "anti_loop", f"Detectado {reason} en respuesta no-stream de '{real_model}'")
                 break
+    dur_s = max(0.001, time.perf_counter() - t_start)
+    u = content.get("usage") if isinstance(content, dict) else None
+    p_tok = int((u or {}).get("prompt_tokens") or 0)
+    c_tok = int((u or {}).get("completion_tokens") or 0)
+    tok_s = round(c_tok / dur_s, 2) if c_tok > 0 else 0.0
+    await asyncio.to_thread(
+        _record_request_event,
+        agent=agent_hdr, engine=engine_name, model=real_model,
+        ttft_ms=dur_s * 1000.0, duration_ms=dur_s * 1000.0,
+        prompt_tokens=p_tok, completion_tokens=c_tok,
+        tok_s=tok_s, status=req_status, status_code=resp.status_code,
+        prompt_preview=last_user_msg, response_preview=resp_preview,
+    )
     return JSONResponse(status_code=resp.status_code, content=content, headers=resp_headers)
 
 
