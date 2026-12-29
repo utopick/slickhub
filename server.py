@@ -1587,16 +1587,36 @@ class ModelLoadRequest(BaseModel):
 
 def _suggest_basalt_alias(model_path: str) -> str:
     stem = Path(model_path).stem.lower()
+    # Extract a short quant/variant suffix so multiple builds of the same family stay distinguishable
+    quant = ""
+    if "nvfp4" in stem:
+        quant = "nvfp4"
+    elif "mxfp4" in stem:
+        quant = "mxfp4"
+    elif "mxfp8" in stem:
+        quant = "mxfp8"
+    elif "stq" in stem:
+        m = re.search(r"(\d+\.\d+)\s*bpw", stem)
+        if m:
+            bpw = f"{float(m.group(1)):.2f}"
+            quant = f"stq-{bpw}"
+        else:
+            quant = "stq"
+    else:
+        m = re.search(r"(iq[1-4]_[a-z0-9]+|q[2-8]_k_[a-z0-9]+|q[2-8]_0)", stem)
+        if m:
+            quant = m.group(1).replace("_", "")
+    unc = "-unc" if "uncensored" in stem else ""
     if "qwen4" in stem:
-        return "qwen4"
+        return f"qwen4{unc}{f'-{quant}' if quant else ''}"
     if "muse" in stem and "glimmer" in stem:
-        return "muse-glimmer"
+        return f"muse{unc}{f'-{quant}' if quant else ''}"
     if "mistral" in stem:
-        return "mistral"
+        return f"mistral{unc}{f'-{quant}' if quant else ''}"
     cleaned = "".join(ch if (ch.isalnum() or ch == "-") else "-" for ch in stem)
     while "--" in cleaned:
         cleaned = cleaned.replace("--", "-")
-    return cleaned.strip("-")[:24] or "local"
+    return cleaned.strip("-")[:28] or "local"
 
 
 def _basalt_supports_qwen4_flags(model_path: str) -> bool:
@@ -2520,13 +2540,14 @@ async def history_requests(
 
     def _query() -> dict[str, Any]:
         with _telemetry_conn() as conn:
+            fetch_cap = max(limit, 2000)
             cur = conn.execute(
                 """SELECT id, ts, agent, engine, model, ttft_ms, duration_ms, queue_ms,
                           prompt_tokens, completion_tokens, tok_s, status, status_code,
                           prompt_preview, response_preview, vram_used_mb, vram_total_mb,
                           ram_used_gb, temp_c, tok_per_w
                    FROM request_events WHERE ts >= ? ORDER BY ts DESC LIMIT ?""",
-                (since, limit),
+                (since, fetch_cap),
             )
             cols = [d[0] for d in cur.description]
             rows = [dict(zip(cols, r)) for r in cur.fetchall()]
@@ -2535,7 +2556,7 @@ async def history_requests(
                 tcur = conn.execute(
                     """SELECT ts, engine, model, prompt_tokens, completion_tokens, duration_s, tok_s, energy_wh
                        FROM token_events WHERE ts >= ? ORDER BY ts DESC LIMIT ?""",
-                    (since, limit),
+                    (since, fetch_cap),
                 )
                 for idx, r in enumerate(tcur.fetchall()):
                     c_tok = int(r[4] or 0)
@@ -2587,7 +2608,7 @@ async def history_requests(
         median_ttft = round(ttfts[len(ttfts) // 2], 1) if ttfts else None
         return {
             "range": rng,
-            "requests": filtered,
+            "requests": filtered[:limit],
             "engines": engines,
             "models": models,
             "summary": {
@@ -2874,8 +2895,21 @@ async def v1_chat(req: Request):
         headers["Authorization"] = f"Bearer {peer.get('token') or ''}"
         engine_name = peer.get("name") or "swarm-peer"
     else:
-        ep = next((e for e in await _online_endpoints() if real_model in e["models"]), None)
+        ep = None
+        matched_model = real_model
+        rm_low = real_model.lower()
+        for e in await _online_endpoints():
+            if real_model in e["models"]:
+                ep = e
+                matched_model = real_model
+                break
+            cand = next((m for m in e["models"] if m.lower() == rm_low or Path(m).stem.lower() == rm_low), None)
+            if cand is not None:
+                ep = e
+                matched_model = cand
+                break
         if ep is not None:
+            fwd["model"] = matched_model
             url = ep["base_url"].rstrip("/") + "/chat/completions"
             headers["Authorization"] = "Bearer local"
             engine_name = ep.get("name") or "local"
@@ -3213,6 +3247,54 @@ async def _collect_sync_providers(
             ],
         }
 
+    # Include offline GGUF / Safetensors / Ollama models on disk for configured engines
+    try:
+        scanned = scan_local_models(cfg)
+        ep_by_formula = {str(ep.get("formula") or "").lower(): ep for ep in endpoints}
+        for m in scanned.get("models") or []:
+            if not m.get("loadable"):
+                continue
+            ext = str(m.get("ext") or "").lower()
+            if ext == ".basalt":
+                continue
+            hint = str(m.get("formula_hint") or "").lower()
+            if "wizza" in hint and "wizza" in ep_by_formula:
+                formula = "wizza"
+            elif "qengine" in hint and "qengine" in ep_by_formula:
+                formula = "qengine"
+            elif "unsloth" in hint and "unsloth" in ep_by_formula:
+                formula = "unsloth"
+            elif "ollama" in hint and "ollama" in ep_by_formula:
+                formula = "ollama"
+            elif ext == ".gguf":
+                formula = "wizza" if "wizza" in ep_by_formula else ("llama-server" if "llama-server" in ep_by_formula else "local")
+            elif ext == ".safetensors":
+                formula = "unsloth" if "unsloth" in ep_by_formula else "local"
+            else:
+                continue
+            ep = ep_by_formula.get(formula, {})
+            pkey = f"{formula}-lan"
+            base_url = proxy_base_url if via_proxy else str(ep.get("base_url") or f"http://{lan_host}:8090/v1").replace("127.0.0.1", lan_host)
+            bucket = providers.setdefault(pkey, {
+                "baseUrl": base_url,
+                "api": "openai-completions",
+                "apiKey": api_key or "local",
+                "models": [],
+            })
+            mid = Path(str(m.get("name") or "")).stem
+            if not mid:
+                continue
+            existing_ids = {str(x.get("id", "")).lower() for x in bucket["models"]} | {Path(str(x.get("id", ""))).stem.lower() for x in bucket["models"]}
+            if mid.lower() not in existing_ids:
+                bucket["models"].append({
+                    "id": mid,
+                    "name": f"{mid} ({ep.get('name', formula)})",
+                    "type": "chat",
+                    "maxContext": int(default_ctx),
+                })
+    except Exception:
+        pass
+
     return providers
 
 
@@ -3317,6 +3399,16 @@ async def sync_pi_models(req: PiSyncRequest) -> dict[str, Any]:
         prov_map[pkey] = pval
         for m in pval.get("models") or []:
             synced_ids.append(f"{pkey}:{m['id']}")
+
+    # Rewrite any legacy direct-port local providers (e.g. basalt-local -> :8080) to Hub proxy when use_proxy is enabled
+    via_proxy = bool(load_config().get("sync_via_proxy", True)) if req.use_proxy is None else bool(req.use_proxy)
+    if via_proxy:
+        proxy_url = next((v.get("baseUrl") for v in new_providers.values() if v.get("baseUrl")), f"http://127.0.0.1:{swarm.HUB_PORT}/v1")
+        for k, v in prov_map.items():
+            if isinstance(v, dict) and v.get("baseUrl") and not _is_proxy_url(str(v["baseUrl"])):
+                u = str(v["baseUrl"]).lower()
+                if any(f":{p}" in u for p in (8080, 8081, 8083, 8090, 8004, 8888, 11434, 1234)):
+                    v["baseUrl"] = proxy_url
 
     try:
         PI_MODELS_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -3486,7 +3578,19 @@ def _extract_existing_provider_blocks(prov_lines: list[str]) -> dict[str, list[s
     return blocks
 
 
-def _merge_hermes_config(existing_text: str, new_providers: dict[str, Any]) -> str:
+def _rewrite_hermes_block_proxy(lines: list[str], proxy_url: str) -> list[str]:
+    out: list[str] = []
+    for ln in lines:
+        m = re.match(r"^(\s*base_url:\s*)(.+?)(\s*(?:#.*)?)$", ln)
+        if m:
+            raw_u = m.group(2).strip().strip("'\"")
+            if not _is_proxy_url(raw_u) and any(f":{p}" in raw_u for p in (8080, 8081, 8083, 8090, 8004, 8888, 11434, 1234)):
+                ln = f"{m.group(1)}{_hermes_yaml_scalar(proxy_url)}{m.group(3)}"
+        out.append(ln)
+    return out
+
+
+def _merge_hermes_config(existing_text: str, new_providers: dict[str, Any], proxy_url: str | None = None) -> str:
     sections = _split_yaml_top_sections(existing_text) if existing_text.strip() else []
     has_header = False
     has_providers = False
@@ -3503,7 +3607,7 @@ def _merge_hermes_config(existing_text: str, new_providers: dict[str, Any]) -> s
             merged_lines = ["providers:"]
             for ek, elines in existing_blocks.items():
                 if ek not in new_providers:
-                    merged_lines.extend(elines)
+                    merged_lines.extend(_rewrite_hermes_block_proxy(elines, proxy_url) if proxy_url else elines)
             for hkey, pval in new_providers.items():
                 merged_lines.extend(_render_hermes_provider_block(hkey, pval))
             out_sections.append(merged_lines)
@@ -3651,7 +3755,9 @@ async def sync_hermes_models(req: PiSyncRequest) -> dict[str, Any]:
         except Exception:
             existing_text = ""
 
-    merged = _merge_hermes_config(existing_text, hermes_providers)
+    via_proxy = bool(load_config().get("sync_via_proxy", True)) if req.use_proxy is None else bool(req.use_proxy)
+    proxy_url = next((v.get("baseUrl") for v in hermes_providers.values() if v.get("baseUrl")), f"http://127.0.0.1:{swarm.HUB_PORT}/v1") if via_proxy else None
+    merged = _merge_hermes_config(existing_text, hermes_providers, proxy_url=proxy_url)
 
     try:
         HERMES_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
