@@ -2146,7 +2146,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
               location.reload();
               return;
             }
-          } catch (e) {}
+          } catch (e) { console.error('pollEngineMgr:', e); }
           if (attempts >= 30) {
             clearInterval(timer);
             btn.disabled = false;
@@ -2316,7 +2316,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         }
         syncModelsDropdown();
         updateBudget();
-      } catch (e) {}
+      } catch (e) { console.error('pollEngineMgr:', e); }
     }
 
     function renderHero(d) {
@@ -2660,7 +2660,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         window._dlDir = d.download_dir || window._dlDir;
         setText('dlDirLabel', `Destino: ${d.download_dir}`);
         renderCatalogPanes();
-      } catch (e) {}
+      } catch (e) { console.error('pollEngineMgr:', e); }
     }
 
     function findLocalModelForCatalog(m) {
@@ -3191,7 +3191,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         setHtml('quickDlList', list.length
           ? list.slice(0, 4).map(renderDlRow).join('')
           : '<div class="empty">Cola limpia. Las descargas HF/PF aparecerán aquí con progreso, MB/s y ETA.</div>');
-      } catch (e) {}
+      } catch (e) { console.error('pollEngineMgr:', e); }
     }
   </script>
 
@@ -3217,7 +3217,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         _lastEngineMgrSig = sig;
         renderEngineList();
         renderRack();
-      } catch (e) {}
+      } catch (e) { console.error('pollEngineMgr:', e); }
     }
 
     async function toggleEngineAutostart(eid, enable) {
@@ -3292,7 +3292,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
     window._selectedEngineId = 'basalt-ada';
     function selectEngine(id) {
       window._selectedEngineId = id;
-      renderEngineMgr();
+      renderEngineList();
       pollSelectedEngineLogs();
     }
     function renderSelectedEnginePanel() {
@@ -3447,7 +3447,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         renderHero(window._modelsCache || {});
         renderLocalCards();
         renderCatalogPanes();
-      } catch (e) {}
+      } catch (e) { console.error('pollEngineMgr:', e); }
     }
 
     $('segLogFilter').addEventListener('click', e => {
@@ -3546,7 +3546,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
           syncBasaltCapabilityControls(s.model || '');
         }
         updateBudget();
-      } catch (e) {}
+      } catch (e) { console.error('pollEngineMgr:', e); }
     }
 
     ['segCtx', 'segDrafter', 'segKv', 'segVision', 'segPle'].forEach(id => {
@@ -3695,7 +3695,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
           _benchPeakGb = Math.max(_benchPeakGb, used);
           pushHist(_benchVramHist, used);
           renderSpark('sparkBench', _benchVramHist, Math.max(12, _benchPeakGb), '#a855f7');
-        } catch (e) {}
+        } catch (e) { console.error('pollEngineMgr:', e); }
       };
 
       try {
@@ -3779,7 +3779,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
           btn.textContent = '✓ Copiado';
           setTimeout(() => { btn.textContent = old; }, 1500);
         }
-      } catch (e) {}
+      } catch (e) { console.error('pollEngineMgr:', e); }
     }
 
     function renderAgentSnippets() {
@@ -3791,32 +3791,35 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       const endpoint = `http://${host}:${port}/v1`;
       setText('connEndpointLabel', endpoint);
       setText('lanReadyFoot', `✓ Listo en red local · ${Math.round(ctx / 1024)}K contexto`);
+      const useProxy = !$('syncUseProxy') || $('syncUseProxy').checked;
+      const provKeyYaml = useProxy ? 'local_ai_hub' : 'basalt_lan';
+      const provKeyJson = useProxy ? 'local-ai-hub' : 'basalt-lan';
       const s = {
         hermes:
 `# ~/.hermes/config.yaml — Hermes Agent
 providers:
-  basalt_lan:
+  ${provKeyYaml}:
     base_url: ${endpoint}
-    key_env: BASALT_API_KEY
+    key_env: HUB_API_KEY
     transport: chat_completions
     models:
       ${model}: {}
 
 model:
   default: ${model}
-  provider: custom:basalt_lan`,
+  provider: custom:${provKeyYaml}`,
         pi:
 JSON.stringify({
   "$schema": "https://pi.dev/schemas/models.schema.json",
   "providers": {
-    "basalt-lan": {
+    [provKeyJson]: {
       "baseUrl": endpoint,
       "api": "openai-completions",
       "apiKey": key,
       "models": [
         {
           "id": model,
-          "name": `${model} (Basalt-Ada LAN)`,
+          "name": `${model} (${useProxy ? 'Local AI Hub' : 'Basalt-Ada LAN'})`,
           "type": "chat",
           "maxContext": ctx
         }
@@ -3855,7 +3858,9 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       const el = $(id);
       if (el) el.addEventListener('input', renderAgentSnippets);
     });
+    let _syncProxyDirty = false;
     if ($('syncUseProxy')) $('syncUseProxy').addEventListener('change', () => {
+      _syncProxyDirty = true;
       const portInput = $('connPort');
       if (portInput) portInput.value = String($('syncUseProxy').checked ? (window._hubPort || 8765) : (window._basaltPort || 8080));
       renderAgentSnippets();
@@ -3884,7 +3889,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         const useProxy = !$('syncUseProxy') || $('syncUseProxy').checked;
         if (portInput && document.activeElement !== portInput) portInput.value = String(useProxy ? (window._hubPort || 8765) : window._basaltPort);
         renderAgentSnippets();
-      } catch (e) {}
+      } catch (e) { console.error('pollEngineMgr:', e); }
     }
 
     async function loadAntiLoopConfig() {
@@ -4072,7 +4077,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
               if (msg.telemetry) pollTelemetry(msg.telemetry);
               if (msg.downloads) pollDownloads(msg.downloads);
             }
-          } catch (e) {}
+          } catch (e) { console.error('pollEngineMgr:', e); }
         };
         ws.onclose = () => {
           _wsConnected = false;
@@ -4411,7 +4416,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
           }
         }
         _updateProxyBadge('piProxyBadge', d);
-        if ($('syncUseProxy') && document.activeElement !== $('syncUseProxy')) {
+        if ($('syncUseProxy') && !_syncProxyDirty && document.activeElement !== $('syncUseProxy')) {
           $('syncUseProxy').checked = !!d.sync_via_proxy;
         }
         const urlSummary = Object.entries(d.provider_urls || {})
@@ -4807,8 +4812,12 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         const rect = svg.getBoundingClientRect();
         const relX = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * W;
         const frac = Math.min(1, Math.max(0, (relX - padL) / cw));
-        const idx = Math.min(gpuPts.length - 1, Math.max(0, Math.round(frac * (gpuPts.length - 1))));
-        const pt = gpuPts[idx];
+        const targetTs = tMin + frac * (tMax - tMin);
+        let pt = gpuPts[0], bestDist = Math.abs(gpuPts[0].ts - targetTs);
+        for (let i = 1; i < gpuPts.length; i++) {
+          const d = Math.abs(gpuPts[i].ts - targetTs);
+          if (d < bestDist) { bestDist = d; pt = gpuPts[i]; }
+        }
         const hl = $('histHoverLine');
         if (hl) { hl.setAttribute('x1', xAt(pt.ts)); hl.setAttribute('x2', xAt(pt.ts)); hl.setAttribute('stroke-opacity', '0.7'); }
         const tt = $('histChartTooltip');
@@ -5268,6 +5277,9 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
     }
 
     function openSwarmPairModal() {
+      if ($('swarmPairSelectedWrap')) $('swarmPairSelectedWrap').style.display = 'none';
+      setText('swarmPairMsg', '');
+      setText('swarmManualMsg', '');
       const m = $('swarmPairModal');
       if (m) m.classList.add('open');
     }
@@ -5294,7 +5306,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         setText('swarmPinCount', p.locked ? `Bloqueado · ${Math.ceil(p.expires_in_s)}s` : `Rota en ${Math.ceil(p.expires_in_s)}s`);
         setText('swarmPinFails', `Fallos: ${p.failed_attempts} / ${p.max_attempts}`);
         const lk = $('swarmPinLocked'); if (lk) lk.style.display = p.locked ? '' : 'none';
-      } catch (e) {}
+      } catch (e) { console.error('pollEngineMgr:', e); }
     }
     async function refreshSwarmStatus() {
       try {
@@ -5359,7 +5371,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         _swarmAntiLoopCfg = d.settings || {};
         if ($('swarmAntiLoopEnabled')) $('swarmAntiLoopEnabled').checked = _swarmAntiLoopCfg.enabled !== false;
         if ($('swarmAntiLoopMaxThink') && _swarmAntiLoopCfg.max_thinking_chars) $('swarmAntiLoopMaxThink').value = _swarmAntiLoopCfg.max_thinking_chars;
-      } catch (e) {}
+      } catch (e) { console.error('pollEngineMgr:', e); }
     }
     async function saveSwarmAntiLoop() {
       try {
@@ -5374,7 +5386,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
           _renderSwarmHexMap();
           showInfoToast('Reglas Anti-Loop guardadas');
         }
-      } catch (e) {}
+      } catch (e) { console.error('pollEngineMgr:', e); }
     }
     if ($('swarmAntiLoopEnabled')) $('swarmAntiLoopEnabled').addEventListener('change', saveSwarmAntiLoop);
     if ($('swarmAntiLoopMaxThink')) $('swarmAntiLoopMaxThink').addEventListener('change', saveSwarmAntiLoop);
@@ -5492,6 +5504,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         loadConfig(),
         loadCatalog(),
         refreshModels(),
+        pollEngineMgr(true),
         renderAgentSnippets(),
       ]);
       // telemetry & downloads stream over /ws; HTTP polling only acts as fallback if WS drops
