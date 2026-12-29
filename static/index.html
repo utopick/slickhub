@@ -889,8 +889,8 @@
           </div>
         </div>
 
-        <div class="scroll-y" id="paneRec" style="flex:1"><div class="cards-grid" id="recGrid"></div></div>
-        <div class="scroll-y" id="paneCatalog" style="flex:1;display:none"><div class="cards-grid" id="catalogGrid"></div></div>
+        <div class="scroll-y" id="paneRec" style="flex:1"><div class="cards-grid" id="recGrid"><div class="empty" style="grid-column:1/-1">⏳ Cargando modelos recomendados…</div></div></div>
+        <div class="scroll-y" id="paneCatalog" style="flex:1;display:none"><div class="cards-grid" id="catalogGrid"><div class="empty" style="grid-column:1/-1">⏳ Cargando catálogo…</div></div></div>
         <div class="scroll-y" id="paneDisk" style="flex:1;display:none"><div class="cards-grid" id="localGrid"></div></div>
         <div class="scroll-y" id="paneSpec" style="flex:1;display:none"><div class="cards-grid" id="specialistsGrid"></div></div>
 
@@ -922,13 +922,16 @@
           </div>
           <svg id="dlSpeedChart" class="dl-chart-svg" viewBox="0 0 600 60" preserveAspectRatio="none"></svg>
         </div>
-        <div class="row" style="margin-top:8px;justify-content:space-between">
-          <span class="mono muted" style="font-size:10.5px">Simultáneas:</span>
+        <div class="row" style="margin-top:8px;justify-content:space-between;align-items:center">
+          <span class="row" style="gap:6px;align-items:center">
+            <span class="badge standby" id="dlSyncBadge" style="font-size:9.5px">⏳ Conectando…</span>
+            <span class="mono muted" style="font-size:10.5px">Simultáneas:</span>
+          </span>
           <select id="dlConcurrency" onchange="setDownloadConcurrency(this.value)" style="padding:2px 6px;font-size:11px">
             <option value="1">1 (en cola)</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
           </select>
         </div>
-        <div class="scroll-y" id="dlActiveList" style="flex:1;margin-top:4px"></div>
+        <div class="scroll-y" id="dlActiveList" style="flex:1;margin-top:4px"><div class="empty">⏳ Cargando descargas…</div></div>
         <div id="dlCompletedBox" style="display:none;margin-top:8px;border-top:1px solid var(--border);padding-top:6px">
           <div class="card-title" style="margin-bottom:4px"><span class="mint">✓ Completadas recientemente</span></div>
           <div id="dlCompletedList"></div>
@@ -3457,7 +3460,11 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       try {
         const ws = new WebSocket(`${proto}//${location.host}/ws`);
         _wsLive = ws;
-        ws.onopen = () => { _wsConnected = true; };
+        ws.onopen = () => {
+          _wsConnected = true;
+          const b = $('dlSyncBadge');
+          if (b) { b.className = 'badge ok'; b.textContent = '● Live WS'; }
+        };
         ws.onmessage = ev => {
           if (document.hidden) return;
           try {
@@ -3471,6 +3478,8 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         ws.onclose = () => {
           _wsConnected = false;
           _wsLive = null;
+          const b = $('dlSyncBadge');
+          if (b) { b.className = 'badge standby'; b.textContent = '⏳ Reconectando…'; }
           setTimeout(connectLiveWs, 2500);
         };
         ws.onerror = () => { try { ws.close(); } catch (e) {} };
