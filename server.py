@@ -3426,7 +3426,38 @@ async def sync_pi_models(req: PiSyncRequest) -> dict[str, Any]:
     }
 
 
-HERMES_CONFIG_PATH = Path.home() / ".hermes" / "config.yaml"
+def _resolve_hermes_config_path() -> Path:
+    candidates = [
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Hermes" / "config.yaml",
+        Path(os.environ.get("APPDATA", "")) / "Hermes" / "config.yaml",
+        Path.home() / ".hermes" / "config.yaml",
+    ]
+    for p in candidates:
+        if str(p) and p.exists():
+            return p
+    return Path.home() / ".hermes" / "config.yaml"
+
+
+HERMES_CONFIG_PATH = _resolve_hermes_config_path()
+
+
+def _update_hermes_model_base_url(text: str, new_base_url: str) -> str:
+    """Update the active `base_url:` under top-level `model:` without disturbing comments."""
+    lines = text.splitlines()
+    in_model = False
+    for i, raw in enumerate(lines):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        if indent == 0:
+            in_model = bool(re.match(r"^model:\s*(?:#.*)?$", stripped))
+            continue
+        if in_model and re.match(r"^base_url:\s*", stripped):
+            prefix = raw[:indent]
+            lines[i] = f'{prefix}base_url: "{new_base_url}"'
+            return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
+    return text
 
 
 def _hermes_provider_key(pkey: str) -> str:
@@ -3758,6 +3789,9 @@ async def sync_hermes_models(req: PiSyncRequest) -> dict[str, Any]:
     via_proxy = bool(load_config().get("sync_via_proxy", True)) if req.use_proxy is None else bool(req.use_proxy)
     proxy_url = next((v.get("baseUrl") for v in hermes_providers.values() if v.get("baseUrl")), f"http://127.0.0.1:{swarm.HUB_PORT}/v1") if via_proxy else None
     merged = _merge_hermes_config(existing_text, hermes_providers, proxy_url=proxy_url)
+
+    if proxy_url:
+        merged = _update_hermes_model_base_url(merged, proxy_url)
 
     try:
         HERMES_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
