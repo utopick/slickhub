@@ -34,11 +34,14 @@ def restart_hub_posix(pid: int, port: int, base_dir: Path, python_exe: str) -> d
         "log = open(os.path.join(cwd, 'db', 'hub.log'), 'a', encoding='utf-8', errors='replace')\n"
         "subprocess.Popen(\n"
         "    [py, '-m', 'uvicorn', 'server:app', '--host', '0.0.0.0', '--port', str(port)],\n"
-        "    cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,\n"
+        "    cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,\n"
         ")\n"
     )
     subprocess.Popen(
         [python_exe, "-c", helper],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
         start_new_session=True,
         close_fds=True,
     )
