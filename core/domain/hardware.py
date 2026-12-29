@@ -47,10 +47,15 @@ def detect_gpu_arch(name: str | None = None) -> dict[str, str]:
 def engine_arch_compat(eid: str, gpu_arch: dict[str, str]) -> dict[str, Any]:
     arch = gpu_arch["arch"]
     lbl = gpu_arch["label"]
-    if eid in ("mlx-lm", "mlx-vlm"):
+    if eid in ("mlx-lm", "mlx-vlm", "omlx", "splash", "mtplx"):
         if arch == "mlx":
-            return {"status": "ok", "recommended": True, "label": f"Óptimo · {lbl}", "tooltip": "MLX está diseñado nativamente para Apple Silicon (Metal / memoria unificada)."}
-        return {"status": "off", "recommended": False, "label": "Requiere Apple Silicon", "tooltip": "MLX solo funciona en macOS con chips Apple Silicon (M1–M5). Usa un nodo Mac en Swarm."}
+            desc = {
+                "omlx": "oMLX añade caché KV en dos niveles (RAM + SSD NVMe), continuous batching y soporte MTP nativo en Apple Silicon.",
+                "splash": "Splash (Inco AI) está optimizado para máximo throughput Metal/Apple Silicon en M3/M4/M5.",
+                "mtplx": "MTPLX ejecuta Multi-Token Prediction (MTP) nativo sobre MLX en Apple Silicon.",
+            }.get(eid, "MLX está diseñado nativamente para Apple Silicon (Metal / memoria unificada).")
+            return {"status": "ok", "recommended": True, "label": f"Óptimo · {lbl}", "tooltip": desc}
+        return {"status": "off", "recommended": False, "label": "Requiere Apple Silicon", "tooltip": f"{eid} solo funciona en macOS con chips Apple Silicon. Usa un nodo Mac en Swarm."}
     if arch == "mlx":
         if eid in ("ollama", "hermes"):
             return {"status": "ok", "recommended": False, "label": f"Compatible · {lbl}", "tooltip": f"{eid} funciona nativamente en macOS Apple Silicon."}

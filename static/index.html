@@ -1999,6 +1999,31 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
     </div>
   </div>
 
+  <div class="modal-backdrop" id="deleteModelModal" onclick="if(event.target===this) closeDeleteModelModal()">
+    <div class="modal-box" style="max-width:440px">
+      <div class="modal-title" style="color:var(--red)">🗑 Eliminar modelo del disco</div>
+      <div style="margin-top:8px;font-size:12.5px">
+        Vas a eliminar permanentemente:
+        <div class="mono" id="delModelName" style="margin-top:6px;font-weight:700;word-break:break-all">--</div>
+        <div class="row" style="gap:6px;margin-top:4px;align-items:center">
+          <span class="badge off" id="delModelSize">--</span>
+        </div>
+        <div class="muted mono" id="delModelPath" style="margin-top:6px;font-size:10.5px;word-break:break-all">--</div>
+      </div>
+      <div style="margin-top:14px;padding:10px 12px;background:rgba(248,113,113,0.08);border:1px solid rgba(248,113,113,0.28);border-radius:10px">
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;margin-bottom:6px">
+          <span id="delModelSliderLabel" style="color:#fca5a5">Desliza hasta el final para confirmar</span>
+          <span class="mono" id="delModelSliderPct">0%</span>
+        </div>
+        <input type="range" id="delModelSlider" min="0" max="100" value="0" style="width:100%;accent-color:var(--red);cursor:pointer" />
+      </div>
+      <div class="modal-actions" style="margin-top:14px">
+        <button type="button" onclick="closeDeleteModelModal()">Cancelar</button>
+        <button type="button" class="danger" id="btnConfirmDeleteModel" disabled onclick="confirmDeleteModel()">🗑 Eliminar definitivamente</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-backdrop" id="powerModal" onclick="if(event.target===this) closePowerModal()">
     <div class="modal-box">
       <div class="modal-title">Energía del PC</div>
@@ -2537,6 +2562,15 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       return { kind: 'general', icon: '💬', label: 'General' };
     }
 
+    function isEngineInstalled(eid) {
+      const list = window._enginesManageCache || [];
+      if (!list.length) return true; // avoid false warning before first engine check
+      const hit = list.find(x => x.id === eid);
+      return hit ? !!hit.installed : false;
+    }
+    function missingEngineBtn(label) {
+      return `<button class="sm" style="border-color:rgba(251,191,36,0.45);color:#fbbf24" title="Instala ${esc(label)} desde la pestaña Motores" onclick="switchTab('engines')">⚠ Falta ${esc(label)}</button>`;
+    }
     function isAppleSilicon() {
       const arch = window._catalogCache?.hw_profile?.gpu_arch?.arch || '';
       if (arch === 'mlx') return true;
@@ -2595,39 +2629,55 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
             + `<span class="badge ok">✓ DESCARGADO</span>`
             + `<span class="badge standby">◐ CARGANDO…</span>`
             + `</span>`;
-        } else if (localMatch && localMatch.ext === '.basalt') {
-          if (isAppleSilicon()) {
-            actionBtn = `<span style="display:flex;gap:6px;align-items:center;width:100%;justify-content:space-between">`
-              + `<span class="badge ok">✓ DESCARGADO</span>`
-              + `<span class="badge off" title="Basalt requiere GPU NVIDIA CUDA (no funciona en Apple Silicon / MLX)">Solo NVIDIA</span>`
-              + `</span>`;
+        } else if (localMatch && localMatch.path) {
+          const delBtn = `<button class="sm danger" title="Eliminar archivo del disco" onclick='openDeleteModelModal(${JSON.stringify(localMatch.path)}, ${JSON.stringify(m.title || localMatch.name)}, ${JSON.stringify(localMatch.size_human || "")})'>🗑</button>`;
+          if (localMatch.ext === '.basalt') {
+            if (isAppleSilicon()) {
+              actionBtn = `<span style="display:flex;gap:6px;align-items:center;width:100%;justify-content:space-between">`
+                + `<span class="badge off" title="Basalt requiere GPU NVIDIA CUDA (no funciona en Apple Silicon / MLX)">Solo NVIDIA</span>`
+                + delBtn
+                + `</span>`;
+            } else {
+              const alias = getBasaltAliasForPath(localMatch);
+              const loadEl = isEngineInstalled('basalt-ada')
+                ? `<button class="sm mint-btn" onclick='loadModel("basalt-ada", ${JSON.stringify(alias)}, ${JSON.stringify(localMatch.path)})'>▶ Cargar</button>`
+                : missingEngineBtn('Basalt-Ada');
+              actionBtn = `<span style="display:flex;gap:6px;align-items:center;width:100%;justify-content:space-between">`
+                + `<span class="badge ok">✓ DESCARGADO</span>`
+                + `<span style="display:flex;gap:5px;align-items:center">${loadEl}${delBtn}</span>`
+                + `</span>`;
+            }
+          } else if (localMatch.ext === '.gguf') {
+            if (localMatch.loadable === false) {
+              const missTip = (localMatch.missing_shards && localMatch.missing_shards.length)
+                ? `Faltan partes: ${localMatch.missing_shards.join(', ')}`
+                : 'Archivo auxiliar o incompleto';
+              actionBtn = `<span style="display:flex;gap:6px;align-items:center;width:100%;justify-content:space-between">`
+                + `<span class="badge standby" title="${esc(missTip)}">⚠ INCOMPLETO</span>`
+                + delBtn
+                + `</span>`;
+            } else if (isAppleSilicon()) {
+              actionBtn = `<span style="display:flex;gap:6px;align-items:center;width:100%;justify-content:space-between">`
+                + `<span class="badge formula" title="En Mac usa llama-server, Ollama o LM Studio para modelos .gguf">GGUF · Metal</span>`
+                + delBtn
+                + `</span>`;
+            } else {
+              const isWizza = String(m.formula || '').toLowerCase().includes('wizza');
+              const primaryFormula = isWizza ? 'wizza' : 'unsloth';
+              const engLabel = isWizza ? 'Wizza' : 'Unsloth';
+              const primaryLabel = isWizza ? '▶ Cargar en Wizza' : '▶ Abrir';
+              const loadEl = isEngineInstalled(primaryFormula)
+                ? `<button class="sm ${isWizza ? 'mint-btn' : 'primary'}" onclick='loadModel(${JSON.stringify(primaryFormula)}, ${JSON.stringify(localMatch.name)}, ${JSON.stringify(localMatch.path)})'>${primaryLabel}</button>`
+                : missingEngineBtn(engLabel);
+              actionBtn = `<span style="display:flex;gap:6px;align-items:center;width:100%;justify-content:space-between">`
+                + `<span class="badge ok">✓ DESCARGADO</span>`
+                + `<span style="display:flex;gap:5px;align-items:center">${loadEl}${delBtn}</span>`
+                + `</span>`;
+            }
           } else {
-            const alias = getBasaltAliasForPath(localMatch);
             actionBtn = `<span style="display:flex;gap:6px;align-items:center;width:100%;justify-content:space-between">`
               + `<span class="badge ok">✓ DESCARGADO</span>`
-              + `<button class="sm mint-btn" onclick='loadModel("basalt-ada", ${JSON.stringify(alias)}, ${JSON.stringify(localMatch.path)})'>▶ Cargar</button>`
-              + `</span>`;
-          }
-        } else if (localMatch && localMatch.ext === '.gguf') {
-          if (localMatch.loadable === false) {
-            const missTip = (localMatch.missing_shards && localMatch.missing_shards.length)
-              ? `Faltan partes: ${localMatch.missing_shards.join(', ')}`
-              : 'Archivo auxiliar o incompleto';
-            actionBtn = `<span style="display:flex;gap:6px;align-items:center;width:100%;justify-content:space-between">`
-              + `<span class="badge standby" title="${esc(missTip)}">⚠ INCOMPLETO</span>`
-              + `</span>`;
-          } else if (isAppleSilicon()) {
-            actionBtn = `<span style="display:flex;gap:6px;align-items:center;width:100%;justify-content:space-between">`
-              + `<span class="badge ok">✓ DESCARGADO</span>`
-              + `<span class="badge formula" title="En Mac usa llama-server, Ollama o LM Studio para modelos .gguf">GGUF · Metal</span>`
-              + `</span>`;
-          } else {
-            const isWizza = String(m.formula || '').toLowerCase().includes('wizza');
-            const primaryFormula = isWizza ? 'wizza' : 'unsloth';
-            const primaryLabel = isWizza ? '▶ Cargar en Wizza' : '▶ Abrir';
-            actionBtn = `<span style="display:flex;gap:6px;align-items:center;width:100%;justify-content:space-between">`
-              + `<span class="badge ok">✓ DESCARGADO</span>`
-              + `<button class="sm ${isWizza ? 'mint-btn' : 'primary'}" onclick='loadModel(${JSON.stringify(primaryFormula)}, ${JSON.stringify(localMatch.name)}, ${JSON.stringify(localMatch.path)})'>${primaryLabel}</button>`
+              + delBtn
               + `</span>`;
           }
         } else {
@@ -2883,7 +2933,9 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         } else if (isBasalt) {
           btn = isAppleSilicon()
             ? `<span class="badge off" title="Basalt requiere GPU NVIDIA CUDA (no funciona en Apple Silicon / MLX)">Solo NVIDIA</span>`
-            : `<button class="sm mint-btn" onclick='loadModel("basalt-ada", ${JSON.stringify(alias)}, ${JSON.stringify(m.path)})'>▶ Cargar en Basalt</button>`;
+            : (isEngineInstalled('basalt-ada')
+                ? `<button class="sm mint-btn" onclick='loadModel("basalt-ada", ${JSON.stringify(alias)}, ${JSON.stringify(m.path)})'>▶ Cargar en Basalt</button>`
+                : missingEngineBtn('Basalt-Ada'));
         } else if (isGguf) {
           if (m.is_auxiliary) {
             btn = `<span class="badge formula">Auxiliar (mmproj/dflash)</span>`;
@@ -2893,10 +2945,13 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
           } else if (isAppleSilicon()) {
             btn = `<span class="badge formula" title="En Mac usa llama-server, Ollama o LM Studio para modelos .gguf">llama-server / Ollama / LM Studio</span>`;
           } else {
-            btn = `<span style="display:flex;gap:6px;flex-wrap:wrap;width:100%;justify-content:flex-end">`
-              + `<button class="sm mint-btn" onclick='loadModel("wizza", ${JSON.stringify(m.name)}, ${JSON.stringify(m.path)})'>▶ Cargar en Wizza</button>`
-              + `<button class="sm primary" onclick='loadModel("unsloth", ${JSON.stringify(m.name)}, ${JSON.stringify(m.path)})'>▶ Unsloth</button>`
-              + `</span>`;
+            const wizzaEl = isEngineInstalled('wizza')
+              ? `<button class="sm mint-btn" onclick='loadModel("wizza", ${JSON.stringify(m.name)}, ${JSON.stringify(m.path)})'>▶ Cargar en Wizza</button>`
+              : missingEngineBtn('Wizza');
+            const unslothEl = isEngineInstalled('unsloth')
+              ? `<button class="sm primary" onclick='loadModel("unsloth", ${JSON.stringify(m.name)}, ${JSON.stringify(m.path)})'>▶ Unsloth</button>`
+              : missingEngineBtn('Unsloth');
+            btn = `<span style="display:flex;gap:6px;flex-wrap:wrap;width:100%;justify-content:flex-end">${wizzaEl}${unslothEl}</span>`;
           }
         } else {
           btn = '';
@@ -2905,6 +2960,12 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
           ? `<span class="badge ${m.complete_shards === false ? 'err' : 'formula'}">${m.shard_total} partes</span>`
           : '';
         const srcChip = isManaged ? `<span class="badge ok">click-click-chat</span>` : '';
+        const delBtn = (ls.state !== 'loaded' && ls.state !== 'loading' && m.path)
+          ? `<button class="sm danger" title="Eliminar archivo del disco" onclick='openDeleteModelModal(${JSON.stringify(m.path)}, ${JSON.stringify(m.name)}, ${JSON.stringify(m.size_human || "")})'>🗑</button>`
+          : '';
+        const footHtml = btn
+          ? `<span style="display:flex;gap:6px;align-items:center;width:100%;justify-content:space-between">${btn}${delBtn}</span>`
+          : (delBtn ? `<span style="display:flex;gap:6px;align-items:center;width:100%;justify-content:flex-end">${delBtn}</span>` : '');
         return `
           <div class="${cardCls}">
             <div>
@@ -2921,7 +2982,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
                 ${statusChip}
               </div>
             </div>
-            <div class="cat-foot" style="margin-top:6px">${btn}</div>
+            <div class="cat-foot" style="margin-top:6px">${footHtml}</div>
           </div>`;
       };
       const parts = [];
@@ -2940,6 +3001,70 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         parts.push(`<div class="muted" style="grid-column:1/-1;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;margin:${topMargin} 0 2px;display:flex;justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:4px"><span>Encontrados en disco</span><span class="mono">${scanned.length}</span></div>${scanned.map(m => renderLocalRawCard(m, false)).join('')}`);
       }
       grid.innerHTML = parts.join('');
+    }
+
+    /* ===== Modal de eliminación de modelos con slider ===== */
+    let _pendingDeletePath = '';
+    function openDeleteModelModal(path, name, sizeHuman) {
+      _pendingDeletePath = path || '';
+      setText('delModelName', name || path || '--');
+      setText('delModelSize', sizeHuman || 'archivo en disco');
+      setText('delModelPath', path || '--');
+      const sl = $('delModelSlider');
+      const btn = $('btnConfirmDeleteModel');
+      if (sl) sl.value = '0';
+      if (btn) btn.disabled = true;
+      setText('delModelSliderPct', '0%');
+      setText('delModelSliderLabel', 'Desliza hasta el final para confirmar');
+      const m = $('deleteModelModal');
+      if (m) m.classList.add('open');
+    }
+    function closeDeleteModelModal() {
+      _pendingDeletePath = '';
+      const m = $('deleteModelModal');
+      if (m) m.classList.remove('open');
+    }
+    if ($('delModelSlider')) {
+      const sl = $('delModelSlider');
+      const btn = $('btnConfirmDeleteModel');
+      const syncSlider = () => {
+        const v = Number(sl.value || 0);
+        setText('delModelSliderPct', `${v}%`);
+        const ok = v >= 98;
+        if (btn) btn.disabled = !ok;
+        setText('delModelSliderLabel', ok ? 'Confirmado · ya puedes eliminar' : 'Desliza hasta el final para confirmar');
+      };
+      sl.addEventListener('input', syncSlider);
+      sl.addEventListener('change', () => {
+        if (Number(sl.value || 0) < 98) {
+          sl.value = '0';
+          syncSlider();
+        }
+      });
+    }
+    async function confirmDeleteModel() {
+      if (!_pendingDeletePath) return;
+      const btn = $('btnConfirmDeleteModel');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch('/api/models/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: _pendingDeletePath }),
+        });
+        const d = await res.json();
+        if (!res.ok) {
+          showErrorToast(d.detail || 'No se pudo eliminar el modelo.');
+          if (btn) btn.disabled = false;
+          return;
+        }
+        closeDeleteModelModal();
+        showInfoToast(d.message || 'Modelo eliminado.');
+        await Promise.allSettled([refreshModels(), loadCatalog()]);
+      } catch (e) {
+        showErrorToast('Error al eliminar: ' + e.message);
+        if (btn) btn.disabled = false;
+      }
     }
 
     /* ===== Explorador HuggingFace ===== */
@@ -3412,7 +3537,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
             actions.push(`<button class="sm" title="Reiniciar ${esc(e.name)}" onclick="engineAction('${e.id}','restart')">↻ Reiniciar</button>`);
           actions.push(`<button class="sm danger" title="Detener el proceso de ${esc(e.name)}" onclick="engineAction('${e.id}','stop')">■ Detener</button>`);
         }
-        if (e.install_status === 'error' && e.install_log_full && e.install_log_full.length)
+        if (e.install_log_full && e.install_log_full.length)
           actions.push(`<button class="sm" title="Ver salida detallada del instalador" onclick='showEngineLog(${JSON.stringify(e.name)}, window._engineLogs[${JSON.stringify(e.id)}] || "")'>Ver log</button>`);
         if (e.can_start)
           actions.push(`<button class="sm ${e.autostart ? 'mint-btn' : ''}" title="${e.autostart ? 'Quitar del arranque automático con click-click-chat' : 'Arrancar automáticamente al iniciar click-click-chat'}" onclick="toggleEngineAutostart('${e.id}', ${!e.autostart})">${e.autostart ? '⚡ Inicio' : 'Inicio'}</button>`);
@@ -6220,6 +6345,10 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       ['No compatibles', 'Incompatible'],
       ['Descargados en click-click-chat / Catálogo', 'Downloaded in click-click-chat / Catalog'],
       ['Encontrados en disco', 'Found on disk'],
+      ['🗑 Eliminar modelo del disco', '🗑 Delete model from disk'],
+      ['Desliza hasta el final para confirmar', 'Slide all the way to confirm'],
+      ['Confirmado · ya puedes eliminar', 'Confirmed · ready to delete'],
+      ['🗑 Eliminar definitivamente', '🗑 Delete permanently'],
       ['HF Token (opcional, repos privados/gated)', 'HF Token (optional, private/gated repos)'],
       ['Pirate Face (BitTorrent acelerado)', 'Pirate Face (accelerated BitTorrent)'],
       ['Activar torrent', 'Enable torrent'],

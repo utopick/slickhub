@@ -1012,6 +1012,33 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
         "install_cmd": ["winget", "install", "--id", "Ollama.Ollama", "-e", "--accept-source-agreements", "--accept-package-agreements"],
         "check_paths": [Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe"],
     },
+    "omlx": {
+        "name": "oMLX",
+        "category": "LLM / Agentes (Apple Silicon · Metal)",
+        "desc": "Servidor MLX de alto rendimiento con caché KV paginada en SSD NVMe, continuous batching, MTP y API OpenAI/Anthropic en :8000.",
+        "port": 8000,
+        "can_install": sys.platform == "darwin",
+        "install_cmd": ["brew", "install", "jundot/omlx/omlx"],
+        "check_paths": [Path("/Applications/oMLX.app")],
+    },
+    "splash": {
+        "name": "Splash (Metal)",
+        "category": "LLM (Apple Silicon · Metal)",
+        "desc": "Motor nativo Metal/Apple Silicon de Inco AI orientado a máximo throughput (tok/s) y API OpenAI/Anthropic en :8005.",
+        "port": 8005,
+        "can_install": sys.platform == "darwin",
+        "install_cmd": ["brew", "install", "incoai/tap/splash"],
+        "check_paths": [],
+    },
+    "mtplx": {
+        "name": "MTPLX (MTP)",
+        "category": "LLM / MTP (Apple Silicon · MLX)",
+        "desc": "Runtime Apple Silicon con Multi-Token Prediction (MTP) nativo sobre MLX y perfiles térmicos en :8006.",
+        "port": 8006,
+        "can_install": sys.platform == "darwin",
+        "install_cmd": ["uv", "pip", "install", "-U", "mtplx"],
+        "check_paths": [],
+    },
     "mlx-lm": {
         "name": "MLX LM Server",
         "category": "LLM (Apple Silicon · MLX)",
@@ -1092,7 +1119,7 @@ def _find_engine_path(eid: str) -> str | None:
         hit = next((p for p in BASALT_AMPERE_ROOT.parent.rglob("basalt.exe") if p.is_file()), None)
         if hit:
             return str(hit)
-    if eid in ("ollama", "hermes"):
+    if eid in ("ollama", "hermes", "omlx", "splash", "mtplx"):
         import shutil
         return shutil.which(eid)
     if eid == "mlx-lm":
@@ -1115,6 +1142,9 @@ def _engine_running_procs(eid: str) -> list[dict[str, Any]]:
         "qengine": ["qengine-serve", "qengine.exe", "qengine", "qwengine"],
         "unsloth": ["unsloth-studio", "unsloth"],
         "ollama": ["ollama"],
+        "omlx": ["omlx serve", "omlx.app", "omlx"],
+        "splash": ["splash serve", "splash"],
+        "mtplx": ["mtplx start", "mtplx quickstart", "mtplx"],
         "mlx-lm": ["mlx_lm.server", "mlx_lm"],
         "mlx-vlm": ["mlx_vlm.server", "mlx_vlm"],
         "comfyui": ["comfyui"],
@@ -1184,6 +1214,14 @@ async def get_engine_logs(eid: str) -> dict[str, Any]:
         if job and job.get("log"):
             lines = [f"[install:{job.get('status')}] {x}" for x in list(job.get("log") or [])[-80:]]
             source = "install_job"
+        else:
+            ilog = DB_DIR / f"{eid}-install.log"
+            if ilog.exists():
+                try:
+                    lines = ilog.read_text(encoding="utf-8", errors="replace").splitlines()[-80:]
+                    source = ilog.name
+                except Exception:
+                    pass
 
     procs = _engine_running_procs(eid)
     if not lines:
@@ -1260,6 +1298,14 @@ def _refresh_engines_snapshot_sync() -> dict[str, Any]:
         found_path = _find_engine_path(eid)
         procs = proc_map.get(eid, [])
         job = _install_jobs.get(eid)
+        full_log = list(job.get("log") or []) if job else []
+        if not full_log:
+            ilog = DB_DIR / f"{eid}-install.log"
+            if ilog.exists():
+                try:
+                    full_log = ilog.read_text(encoding="utf-8", errors="replace").splitlines()[-200:]
+                except Exception:
+                    pass
         out.append({
             "id": eid,
             "name": spec["name"],
@@ -1271,12 +1317,12 @@ def _refresh_engines_snapshot_sync() -> dict[str, Any]:
             "running": len(procs) > 0,
             "procs": procs,
             "can_install": bool(spec["can_install"]),
-            "can_start": bool(found_path) and eid in ("basalt-ada", "basalt-ampere", "strata", "wizza", "qengine", "unsloth", "ollama", "mlx-lm", "mlx-vlm", "acestep", "heartmula", "hermes"),
+            "can_start": bool(found_path) and eid in ("basalt-ada", "basalt-ampere", "strata", "wizza", "qengine", "unsloth", "ollama", "omlx", "splash", "mtplx", "mlx-lm", "mlx-vlm", "acestep", "heartmula", "hermes"),
             "autostart": eid in autostart_set,
             "arch_compat": _engine_arch_compat(eid, gpu_arch),
             "install_status": job["status"] if job else None,
-            "install_log": (job.get("log") or [])[-8:] if job else [],
-            "install_log_full": list(job.get("log") or []) if job else [],
+            "install_log": full_log[-8:],
+            "install_log_full": full_log,
         })
     payload = {
         "engines": out,
@@ -1382,6 +1428,11 @@ async def _run_engine_install(eid: str, cmd: list[str]) -> None:
     except Exception as exc:
         job["status"] = "error"
         job["log"].append(f"ERROR: {type(exc).__name__}: {exc}")
+    finally:
+        try:
+            (DB_DIR / f"{eid}-install.log").write_text("\n".join(job["log"][-200:]), encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 
 
 @app.post("/api/engines/{eid}/install")
@@ -1584,6 +1635,37 @@ async def engine_start(eid: str) -> dict[str, Any]:
                 )
             else:
                 raise HTTPException(status_code=404, detail="No se encontró lanzador en heartmula-lab.")
+            _managed_procs[eid] = proc
+        elif eid == "omlx":
+            exe = _find_engine_path("omlx")
+            if not exe:
+                raise HTTPException(status_code=404, detail="oMLX no está instalado (brew install jundot/omlx/omlx).")
+            env = dict(os.environ)
+            env["OMLX_PORT"] = "8000"
+            log_f = open(DB_DIR / "omlx.log", "w", encoding="utf-8", errors="replace")
+            if exe.endswith(".app"):
+                proc = subprocess.Popen(["open", exe], stdout=log_f, stderr=subprocess.STDOUT)
+            else:
+                proc = subprocess.Popen([exe, "serve"], env=env, stdout=log_f, stderr=subprocess.STDOUT, start_new_session=True)
+            _managed_procs[eid] = proc
+        elif eid == "splash":
+            exe = _find_engine_path("splash")
+            if not exe:
+                raise HTTPException(status_code=404, detail="Splash no está instalado (brew install incoai/tap/splash).")
+            cfg = load_config()
+            model_arg = str(cfg.get("splash_model") or "").strip()
+            cmd = [exe, "serve", "--port", "8005"]
+            if model_arg:
+                cmd += ["--model", model_arg]
+            log_f = open(DB_DIR / "splash.log", "w", encoding="utf-8", errors="replace")
+            proc = subprocess.Popen(cmd, stdout=log_f, stderr=subprocess.STDOUT, start_new_session=True)
+            _managed_procs[eid] = proc
+        elif eid == "mtplx":
+            exe = _find_engine_path("mtplx")
+            if not exe:
+                raise HTTPException(status_code=404, detail="MTPLX no está instalado (uv pip install -U mtplx).")
+            log_f = open(DB_DIR / "mtplx.log", "w", encoding="utf-8", errors="replace")
+            proc = subprocess.Popen([exe, "quickstart", "--port", "8006"], stdout=log_f, stderr=subprocess.STDOUT, start_new_session=True)
             _managed_procs[eid] = proc
         elif eid in ("mlx-lm", "mlx-vlm"):
             mod = "mlx_lm.server" if eid == "mlx-lm" else "mlx_vlm.server"
@@ -1889,6 +1971,8 @@ async def load_model_action(req: ModelLoadRequest) -> dict[str, Any]:
         return {"ok": True, "message": "Wizza Engine ya está activo en :8090; selecciona el modelo GGUF en su interfaz Studio."}
 
     if formula in ("unsloth", "gguf", "unsloth / gguf"):
+        if not _find_engine_path("unsloth"):
+            raise HTTPException(status_code=404, detail="Falta el motor requerido: Unsloth Desktop no está instalado. En Mac puedes usar llama-server, Ollama o LM Studio para modelos .gguf.")
         if not _engine_running_procs("unsloth"):
             await engine_start("unsloth")
             return {"ok": True, "message": "Abriendo Unsloth Desktop (:8888) para cargar tu GGUF..."}
@@ -1906,6 +1990,70 @@ async def load_model_action(req: ModelLoadRequest) -> dict[str, Any]:
             raise HTTPException(status_code=502, detail=str(exc))
 
     raise HTTPException(status_code=400, detail=f"Carga remota no implementada para {formula}.")
+
+
+class DeleteModelRequest(BaseModel):
+    path: str
+
+
+@app.post("/api/models/delete")
+async def delete_local_model(req: DeleteModelRequest) -> dict[str, Any]:
+    """Delete a model file inside configured download_dir or scan_paths."""
+    raw = (req.path or "").strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Ruta vacía.")
+    target = Path(raw).resolve()
+    if not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail=f"Archivo no encontrado: {target.name}")
+
+    cfg = load_config()
+    allowed_roots: list[Path] = []
+    dl_dir = str(cfg.get("download_dir") or "").strip()
+    if dl_dir:
+        allowed_roots.append(Path(dl_dir).resolve())
+    for p in cfg.get("scan_paths") or []:
+        if str(p).strip():
+            allowed_roots.append(Path(p).resolve())
+
+    def _is_inside(child: Path, root: Path) -> bool:
+        try:
+            child.relative_to(root)
+            return True
+        except ValueError:
+            return False
+
+    if not any(_is_inside(target, r) for r in allowed_roots):
+        raise HTTPException(status_code=403, detail="Ruta fuera de las carpetas de modelos configuradas.")
+
+    allowed_exts = {e.lower() for e in (cfg.get("model_extensions") or [])} | {
+        ".gguf", ".basalt", ".safetensors", ".bin", ".pt", ".pth", ".onnx", ".npz",
+    }
+    if target.suffix.lower() not in allowed_exts:
+        raise HTTPException(status_code=400, detail=f"Extensión no permitida: {target.suffix}")
+
+    size = target.stat().st_size
+    parent = target.parent
+    try:
+        target.unlink()
+        # Clean up empty immediate subfolder (e.g. org__repo) without touching the root itself
+        if parent not in allowed_roots and any(_is_inside(parent, r) for r in allowed_roots):
+            try:
+                if not any(parent.iterdir()):
+                    parent.rmdir()
+            except OSError:
+                pass
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"No se pudo eliminar: {exc}")
+
+    _log_gpu("info", "model_delete", f"Modelo eliminado: {target.name} ({_human_bytes(size)})")
+    return {
+        "ok": True,
+        "deleted": str(target),
+        "name": target.name,
+        "freed_bytes": size,
+        "freed_human": _human_bytes(size),
+        "message": f"Eliminado {target.name} ({_human_bytes(size)} liberados).",
+    }
 
 
 @app.post("/api/models/unload")
@@ -1932,6 +2080,8 @@ async def unload_model_action(req: ModelLoadRequest) -> dict[str, Any]:
         return {"ok": True, "stopped": res.get("stopped", 0), "message": "Wizza Engine detenido para liberar VRAM."}
 
     if formula in ("unsloth", "gguf", "unsloth / gguf"):
+        if not _find_engine_path("unsloth"):
+            raise HTTPException(status_code=404, detail="Falta el motor requerido: Unsloth Desktop no está instalado. En Mac puedes usar llama-server, Ollama o LM Studio para modelos .gguf.")
         if not _engine_running_procs("unsloth"):
             await engine_start("unsloth")
             return {"ok": True, "message": "Abriendo Unsloth Desktop (:8888) para cargar tu GGUF..."}
@@ -2219,6 +2369,9 @@ async def list_frontends() -> dict[str, Any]:
         {"id": "llama-server", "name": "llama-server (llama.cpp)", "category": "LLM", "desc": "Interfaz web y API OpenAI de llama.cpp.", "port": 8081, "path": "/", "api_path": "/v1", "engine_id": None},
         {"id": "unsloth", "name": "Unsloth Server", "category": "LLM / QLoRA", "desc": "Servidor y API de Unsloth Desktop.", "port": 8888, "path": "/", "api_path": "/v1", "engine_id": "unsloth"},
         {"id": "ollama", "name": "Ollama", "category": "LLM", "desc": "API local de modelos GGUF (Ollama).", "port": 11434, "path": "/", "api_path": "/v1", "engine_id": "ollama"},
+        {"id": "omlx", "name": "oMLX", "category": "LLM / Agentes (Metal)", "desc": "Servidor MLX con caché KV en SSD, MTP y continuous batching.", "port": 8000, "path": "/", "api_path": "/v1", "engine_id": "omlx"},
+        {"id": "splash", "name": "Splash (Metal)", "category": "LLM (Metal)", "desc": "Motor Metal/Apple Silicon orientado a máximo throughput (tok/s).", "port": 8005, "path": "/", "api_path": "/v1", "engine_id": "splash"},
+        {"id": "mtplx", "name": "MTPLX (MTP)", "category": "LLM / MTP (MLX)", "desc": "Multi-Token Prediction (MTP) nativo sobre MLX en Apple Silicon.", "port": 8006, "path": "/", "api_path": "/v1", "engine_id": "mtplx"},
         {"id": "mlx-lm", "name": "MLX LM Server", "category": "LLM (MLX)", "desc": "Servidor OpenAI-compatible para Apple Silicon (Metal/MLX).", "port": 8082, "path": "/", "api_path": "/v1", "engine_id": "mlx-lm"},
         {"id": "mlx-vlm", "name": "MLX VLM Server", "category": "LLM / Visión (MLX)", "desc": "Servidor multimodal OpenAI-compatible para Apple Silicon (Metal/MLX).", "port": 8084, "path": "/", "api_path": "/v1", "engine_id": "mlx-vlm"},
         {"id": "lmstudio", "name": "LM Studio", "category": "LLM", "desc": "Servidor local OpenAI-compatible de LM Studio.", "port": 1234, "path": "/", "api_path": "/v1", "engine_id": "lmstudio"},
@@ -2236,7 +2389,7 @@ async def list_frontends() -> dict[str, Any]:
             online = True if item["id"] == "hub" else _tcp_open(port)
             eid = item["engine_id"]
             installed = bool(_find_engine_path(eid)) if eid and eid in ENGINE_SPECS else None
-            can_start = bool(installed) and eid in ("basalt-ada", "basalt-ampere", "strata", "wizza", "qengine", "unsloth", "ollama", "mlx-lm", "mlx-vlm", "acestep", "heartmula", "hermes")
+            can_start = bool(installed) and eid in ("basalt-ada", "basalt-ampere", "strata", "wizza", "qengine", "unsloth", "ollama", "omlx", "splash", "mtplx", "mlx-lm", "mlx-vlm", "acestep", "heartmula", "hermes")
             arch_compat = _engine_arch_compat(eid, gpu_arch) if eid and eid in ENGINE_SPECS else None
             out.append({
                 **item,
@@ -4165,6 +4318,106 @@ CURATED_CATALOG: list[dict[str, Any]] = [
         "fit": "12 GB VRAM + 64 GB RAM",
         "ctx": "128K",
         "desc": "Qwen3.8 Flash Next GSQ-RCO abliterated de SC117 para Wizza Engine (subcarpeta IQ2_XS).",
+    },
+    # ---- Apple Silicon / MLX: 16 GB (M4 MacBook Air / Mac mini base) ----
+    {
+        "id": "mlx-gemma4-e4b-4bit",
+        "title": "Gemma 4 E4B · MLX 4-bit",
+        "badge": "MLX 16GB",
+        "badge_type": "ok",
+        "repo": "mlx-community/gemma-4-e4b-it-4bit",
+        "filename": "",
+        "size_human": "~3.5 GiB",
+        "size_bytes": 0,
+        "formula": "mlx-lm",
+        "fit": "Mac ≥ 16 GB (M4 Air / Mini base)",
+        "ctx": "32K–128K",
+        "desc": "Ligero, muy rápido y cero swap en Macs de 16 GB con navegador + IDE abiertos. Ideal para Air sin ventilador.",
+    },
+    {
+        "id": "mlx-ministral3-3b-4bit",
+        "title": "Ministral 3 3B Instruct · MLX 4-bit",
+        "badge": "MLX 16GB",
+        "badge_type": "ok",
+        "repo": "mlx-community/Ministral-3-3B-Instruct-2512-4bit",
+        "filename": "",
+        "size_human": "~2.2 GiB",
+        "size_bytes": 0,
+        "formula": "mlx-lm",
+        "fit": "Mac ≥ 8–16 GB (M4 Air / Mini base)",
+        "ctx": "32K–128K",
+        "desc": "Ultrarrápido para tareas ágiles y resúmenes con mínimo consumo de memoria unificada.",
+    },
+    {
+        "id": "mlx-qwen35-4b-optiq-4bit",
+        "title": "Qwen3.5-4B · MLX OptiQ 4-bit",
+        "badge": "MLX 16GB",
+        "badge_type": "ok",
+        "repo": "mlx-community/Qwen3.5-4B-OptiQ-4bit",
+        "filename": "",
+        "size_human": "~3.0 GiB",
+        "size_bytes": 0,
+        "formula": "mlx-lm",
+        "fit": "Mac ≥ 16 GB (M4 Air / Mini base)",
+        "ctx": "32K–128K",
+        "desc": "Cuantización mixta OptiQ para Apple Silicon: excelente velocidad y calidad sin presión de RAM.",
+    },
+    {
+        "id": "mlx-qwen35-9b-optiq-4bit",
+        "title": "Qwen3.5-9B · MLX OptiQ 4-bit",
+        "badge": "MLX ★ 16GB",
+        "badge_type": "ok",
+        "repo": "mlx-community/Qwen3.5-9B-OptiQ-4bit",
+        "filename": "",
+        "size_human": "~6.0 GiB",
+        "size_bytes": 0,
+        "formula": "mlx-lm",
+        "fit": "Mac ≥ 16 GB (M4 Air / Mini base)",
+        "ctx": "32K–128K",
+        "desc": "Favorito para M4 Air / Mini 16 GB: gran equilibrio entre razonamiento, código y margen de memoria.",
+    },
+    {
+        "id": "mlx-gemma4-12b-4bit",
+        "title": "Gemma 4 12B · MLX 4-bit",
+        "badge": "MLX 16GB+",
+        "badge_type": "standby",
+        "repo": "mlx-community/gemma-4-12B-4bit",
+        "filename": "",
+        "size_human": "~7.8 GiB",
+        "size_bytes": 0,
+        "formula": "mlx-lm",
+        "fit": "Mac ≥ 16–24 GB (Air/Mini con ctx moderado)",
+        "ctx": "32K–64K",
+        "desc": "Muy capaz para redacción y chat general; en 16 GB conviene cerrar apps pesadas y moderar el contexto.",
+    },
+    {
+        "id": "mlx-ministral3-14b-4bit",
+        "title": "Ministral 3 14B Instruct · MLX 4-bit",
+        "badge": "MLX 16GB+",
+        "badge_type": "standby",
+        "repo": "mlx-community/Ministral-3-14B-Instruct-2512-4bit",
+        "filename": "",
+        "size_human": "~8.8 GiB",
+        "size_bytes": 0,
+        "formula": "mlx-lm",
+        "fit": "Mac ≥ 16–24 GB (justo en 16 GB)",
+        "ctx": "32K",
+        "desc": "Gran calidad de instrucciones y razonamiento en 14B. En 16 GB va justo; óptimo en 24 GB+.",
+    },
+    # ---- Apple Silicon / MLX: 24–32 GB (M4 Pro / Mac mini 24–32 GB) ----
+    {
+        "id": "mlx-gemma4-26b-a4b-4bit",
+        "title": "Gemma 4 26B-A4B MoE · MLX 4-bit",
+        "badge": "MLX 24GB+",
+        "badge_type": "formula",
+        "repo": "mlx-community/gemma-4-26b-a4b-it-4bit",
+        "filename": "",
+        "size_human": "~15.5 GiB",
+        "size_bytes": 0,
+        "formula": "mlx-lm",
+        "fit": "Mac ≥ 24–32 GB (M4 Pro / Mini 24GB+)",
+        "ctx": "32K–128K",
+        "desc": "MoE rápido (4B activos) para Macs de 24–32 GB. Excede la memoria útil de un Air/Mini de 16 GB.",
     },
     {
         "id": "mlx-qwen4-35b-a3b-3bit",
