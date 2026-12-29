@@ -1665,37 +1665,40 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
             <span class="badge formula" id="gpuTabFan">-- %</span>
           </div>
         </div>
-        <div class="card gpu-chart-card">
-          <div class="card-title"><span>Consumo (W)</span><span class="t-right mono muted" id="gpuChartPowerMeta">--</span></div>
+        <div class="card gpu-chart-card" id="gpuPowerChartCard">
+          <div class="card-title"><span id="gpuPowerChartTitle">Consumo (W)</span><span class="t-right mono muted" id="gpuChartPowerMeta">--</span></div>
           <div class="gpu-chart-wrap" id="gpuChartPower"></div>
           <div class="gpu-chart-legend" id="gpuChartPowerLegend"></div>
         </div>
-        <div class="card gpu-chart-card">
+        <div class="card gpu-chart-card" id="gpuEffChartCard">
           <div class="card-title"><span>Eficiencia (tok/s por W)</span><span class="t-right mono muted" id="gpuEffKwh">-- kWh</span></div>
           <div class="gpu-chart-wrap" id="gpuChartEff"></div>
           <div class="gpu-chart-legend" id="gpuChartEffLegend"></div>
         </div>
       </div>
       <div class="col">
-        <div class="card gpu-temp-card">
-          <div class="card-title"><span>Temperatura (°C) · Utilización (%)</span><span class="t-right mono muted" id="gpuChartTempMeta">--</span></div>
+        <div class="card gpu-temp-card" id="gpuTempChartCard">
+          <div class="card-title"><span id="gpuTempChartTitle">Temperatura (°C) · Utilización (%)</span><span class="t-right mono muted" id="gpuChartTempMeta">--</span></div>
           <div class="gpu-chart-wrap" id="gpuChartTemp"></div>
           <div class="gpu-chart-legend" id="gpuChartTempLegend"></div>
         </div>
         <div class="card">
-          <div class="card-title"><span>⚡ Power Limit GPU</span><span class="t-right mono" id="gpuTabPlTxt">-- / -- W</span></div>
-          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-            <input type="range" id="gpuTabPlSlider" min="100" max="305" step="5" value="285" style="flex:1;min-width:100px;accent-color:var(--mint)">
-            <span class="mono" id="gpuTabPlVal" style="font-size:11px;min-width:44px">285 W</span>
-            <button class="sm mint-btn" id="btnGpuTabPlApply" type="button">Aplicar</button>
+          <div class="card-title"><span id="gpuTabPlTitle">⚡ Power Limit GPU</span><span class="t-right mono" id="gpuTabPlTxt">-- / -- W</span></div>
+          <div id="gpuTabPlControls">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <input type="range" id="gpuTabPlSlider" min="100" max="305" step="5" value="285" style="flex:1;min-width:100px;accent-color:var(--mint)">
+              <span class="mono" id="gpuTabPlVal" style="font-size:11px;min-width:44px">285 W</span>
+              <button class="sm mint-btn" id="btnGpuTabPlApply" type="button">Aplicar</button>
+            </div>
+            <div class="chip-row" style="margin-top:6px">
+              <button class="sm" data-gpu-tab-pl-preset="150" type="button">150W</button>
+              <button class="sm" data-gpu-tab-pl-preset="200" type="button">200W</button>
+              <button class="sm" data-gpu-tab-pl-preset="240" type="button">240W</button>
+              <button class="sm" data-gpu-tab-pl-preset="285" type="button">285W</button>
+              <span class="muted" id="gpuTabPlHint" style="font-size:10px;margin-left:auto"></span>
+            </div>
           </div>
-          <div class="chip-row" style="margin-top:6px">
-            <button class="sm" data-gpu-tab-pl-preset="150" type="button">150W</button>
-            <button class="sm" data-gpu-tab-pl-preset="200" type="button">200W</button>
-            <button class="sm" data-gpu-tab-pl-preset="240" type="button">240W</button>
-            <button class="sm" data-gpu-tab-pl-preset="285" type="button">285W</button>
-            <span class="muted" id="gpuTabPlHint" style="font-size:10px;margin-left:auto"></span>
-          </div>
+          <div id="gpuTabPlMacNote" class="muted" style="display:none;font-size:11px;line-height:1.4">Apple Silicon gestiona potencia y temperatura automáticamente (Power Limit no aplica en macOS).</div>
           <div style="display:flex;gap:6px;align-items:center;margin-top:10px">
             <span class="muted" style="font-size:11.5px">Rango:</span>
             <select id="gpuRange"><option value="1h">1h</option><option value="6h">6h</option><option value="24h">24h</option><option value="7d">7d</option></select>
@@ -4701,12 +4704,18 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         _gpuAutoForm = isMacGpu ? 'mlx' : (d.form_factor === 'laptop' ? 'laptop' : 'pcie');
         _applyGpuGraphicMode();
         const num = v => v == null ? '--' : Number(v).toFixed(0);
+        ['gpuTabTemp', 'gpuTabDraw', 'gpuTabClock', 'gpuTabFan'].forEach(id => {
+          const el = $(id);
+          if (el) el.style.display = isMacGpu ? 'none' : '';
+        });
         setText('gpuTabTemp', `${num(d.temp_c)} °C`);
         setText('gpuTabDraw', `${num(d.draw_w)} / ${num(d.limit_w)} W`);
         setText('gpuTabClock', `${num(d.clk_core_mhz)} MHz`);
         setText('gpuTabPstate', d.pstate || '--');
-        setText('gpuTabVram', `${num(d.vram_used_mb)} / ${num(d.vram_total_mb)} MB`);
-        setText('gpuTabUtil', `${num(d.util_gpu)} %`);
+        setText('gpuTabVram', isMacGpu
+          ? `${memUsedGb} / ${memTotGb} GB Unificada`
+          : `${num(d.vram_used_mb)} / ${num(d.vram_total_mb)} MB`);
+        setText('gpuTabUtil', isMacGpu ? `GPU ${num(d.util_gpu)} %` : `${num(d.util_gpu)} %`);
         setText('gpuTabFan', `${num(d.fan_pct)} %`);
         const fanDur = d.fan_pct > 0 ? Math.max(0.3, 120 / d.fan_pct) : 0;
         ['gpuFan1', 'gpuFan2', 'gpuFan3', 'gpuLapFan1', 'gpuLapFan2'].forEach(id => {
@@ -4721,6 +4730,14 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
             if (led) led.setAttribute('fill', ledColor);
           });
         }
+        const plControls = $('gpuTabPlControls'), plMacNote = $('gpuTabPlMacNote'), plTxt = $('gpuTabPlTxt'), effCard = $('gpuEffChartCard');
+        if (plControls) plControls.style.display = isMacGpu ? 'none' : '';
+        if (plMacNote) plMacNote.style.display = isMacGpu ? '' : 'none';
+        if (plTxt) plTxt.style.display = isMacGpu ? 'none' : '';
+        if (effCard) effCard.style.display = isMacGpu ? 'none' : '';
+        setText('gpuTabPlTitle', isMacGpu ? '⏱ Rango de telemetría' : '⚡ Power Limit GPU');
+        setText('gpuPowerChartTitle', isMacGpu ? 'Memoria Unificada (GB)' : 'Consumo (W)');
+        setText('gpuTempChartTitle', isMacGpu ? 'Utilización GPU / Memoria (%)' : 'Temperatura (°C) · Utilización (%)');
         setText('gpuTabPlTxt', `${num(d.draw_w)} W / ${num(d.limit_w)} W`);
         setText('gpuTabPlHint', d.is_admin ? 'Admin OK' : 'Requiere Admin');
         if (!_gpuTabPlDirty && $('gpuTabPlSlider')) { $('gpuTabPlSlider').value = String(Math.round(d.limit_w || 285)); setText('gpuTabPlVal', `${Math.round(d.limit_w || 285)} W`); }
@@ -4732,27 +4749,43 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         const vals = k => pts.map(p => p[k]).filter(v => v != null && Number.isFinite(Number(v))).map(Number);
         const drawVals = vals('draw_w');
         const limVals = vals('limit_w');
-        const pMax = Math.max(50, ...drawVals, ...limVals) * 1.1;
-        _renderChart($('gpuChartPower'), [
-          { label: 'Consumo W', values: drawVals, color: '#3ce5b4', fill: true },
-          { label: 'Límite W', values: limVals, color: '#fbbf24', dash: true },
-        ], { meta: $('gpuChartPowerMeta'), legend: $('gpuChartPowerLegend'), timestamps: tsList, leftRange: [0, pMax], leftUnit: 'W' });
-        const tempVals = vals('temp_c');
-        const utilVals = vals('util_gpu');
-        const tMin = tempVals.length ? Math.min(30, Math.floor(Math.min(...tempVals) / 10) * 10) : 20;
-        const tMax = tempVals.length ? Math.max(85, Math.ceil(Math.max(...tempVals) / 10) * 10) : 90;
-        _renderChart($('gpuChartTemp'), [
-          { label: 'Temp °C', values: tempVals, color: '#f87171', fill: true, axis: 'left' },
-          { label: 'Util %', values: utilVals, color: '#3b82f6', fill: true, axis: 'right' },
-        ], { meta: $('gpuChartTempMeta'), legend: $('gpuChartTempLegend'), timestamps: tsList, leftRange: [tMin, tMax], rightRange: [0, 100], leftUnit: '°C', rightUnit: '%' });
-        const avgDraw = drawVals.length ? drawVals.reduce((a, b) => a + b, 0) / drawVals.length : 0;
-        const evs = (h.token_events || []).filter(e => (e.tok_s || 0) > 0 && avgDraw > 0);
-        const effVals = evs.map(e => (e.tok_s || 0) / avgDraw);
-        const effMax = effVals.length ? Math.max(...effVals) * 1.15 : 1;
-        _renderChart($('gpuChartEff'), [
-          { label: 'tok/s por W', values: effVals, color: '#a78bfa', fill: true },
-        ], { legend: $('gpuChartEffLegend'), timestamps: evs.map(e => e.ts), leftRange: [0, effMax], emptyMsg: 'Sin eventos de inferencia en este rango' });
-        setText('gpuEffKwh', `${(h.energy_kwh || 0).toFixed(3)} kWh`);
+        if (isMacGpu) {
+          const memUsedVals = vals('vram_used_mb').map(v => v / 1024);
+          const memTotVals = vals('vram_total_mb').map(v => v / 1024);
+          const mMax = Math.max(4, ...memUsedVals, ...memTotVals) * 1.05;
+          _renderChart($('gpuChartPower'), [
+            { label: 'Memoria usada GB', values: memUsedVals, color: '#3ce5b4', fill: true },
+            { label: 'Total GB', values: memTotVals, color: '#fbbf24', dash: true },
+          ], { meta: $('gpuChartPowerMeta'), legend: $('gpuChartPowerLegend'), timestamps: tsList, leftRange: [0, mMax], leftUnit: ' GB' });
+          const utilVals = vals('util_gpu');
+          const memPctVals = vals('util_mem');
+          _renderChart($('gpuChartTemp'), [
+            { label: 'GPU %', values: utilVals, color: '#3ce5b4', fill: true, axis: 'left' },
+            { label: 'Memoria %', values: memPctVals, color: '#3b82f6', fill: true, axis: 'left' },
+          ], { meta: $('gpuChartTempMeta'), legend: $('gpuChartTempLegend'), timestamps: tsList, leftRange: [0, 100], leftUnit: '%' });
+        } else {
+          const pMax = Math.max(50, ...drawVals, ...limVals) * 1.1;
+          _renderChart($('gpuChartPower'), [
+            { label: 'Consumo W', values: drawVals, color: '#3ce5b4', fill: true },
+            { label: 'Límite W', values: limVals, color: '#fbbf24', dash: true },
+          ], { meta: $('gpuChartPowerMeta'), legend: $('gpuChartPowerLegend'), timestamps: tsList, leftRange: [0, pMax], leftUnit: 'W' });
+          const tempVals = vals('temp_c');
+          const utilVals = vals('util_gpu');
+          const tMin = tempVals.length ? Math.min(30, Math.floor(Math.min(...tempVals) / 10) * 10) : 20;
+          const tMax = tempVals.length ? Math.max(85, Math.ceil(Math.max(...tempVals) / 10) * 10) : 90;
+          _renderChart($('gpuChartTemp'), [
+            { label: 'Temp °C', values: tempVals, color: '#f87171', fill: true, axis: 'left' },
+            { label: 'Util %', values: utilVals, color: '#3b82f6', fill: true, axis: 'right' },
+          ], { meta: $('gpuChartTempMeta'), legend: $('gpuChartTempLegend'), timestamps: tsList, leftRange: [tMin, tMax], rightRange: [0, 100], leftUnit: '°C', rightUnit: '%' });
+          const avgDraw = drawVals.length ? drawVals.reduce((a, b) => a + b, 0) / drawVals.length : 0;
+          const evs = (h.token_events || []).filter(e => (e.tok_s || 0) > 0 && avgDraw > 0);
+          const effVals = evs.map(e => (e.tok_s || 0) / avgDraw);
+          const effMax = effVals.length ? Math.max(...effVals) * 1.15 : 1;
+          _renderChart($('gpuChartEff'), [
+            { label: 'tok/s por W', values: effVals, color: '#a78bfa', fill: true },
+          ], { legend: $('gpuChartEffLegend'), timestamps: evs.map(e => e.ts), leftRange: [0, effMax], emptyMsg: 'Sin eventos de inferencia en este rango' });
+          setText('gpuEffKwh', `${(h.energy_kwh || 0).toFixed(3)} kWh`);
+        }
         await refreshGpuLogs();
       } catch (e) { console.error(e); }
     }
