@@ -2152,6 +2152,14 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
     }
 
     const _FIT_ORDER = { vram: 0, tight: 1, ram_offload: 2, variable: 3, ram_slow: 4, too_big: 5, incompatible: 6 };
+    const _KIND_SECTIONS = [
+      { kind: 'general', icon: '💬', label: 'Generalistas' },
+      { kind: 'code',    icon: '💻', label: 'Código' },
+      { kind: 'vision',  icon: '👁️', label: 'Visión / VLM' },
+      { kind: 'image',   icon: '🎨', label: 'Imagen / 3D' },
+      { kind: 'video',   icon: '🎬', label: 'Video' },
+      { kind: 'audio',   icon: '🎵', label: 'Audio / Música / Voz' },
+    ];
     function renderCatalogPanes() {
       const d = window._catalogCache;
       if (!d) return;
@@ -2167,7 +2175,19 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         .filter(m => matchesFilter(`${m.title} ${m.repo} ${m.filename} ${m.desc} ${m.formula}`))
         .sort((a, b) => (_FIT_ORDER[a.hw_fit?.tier] ?? 9) - (_FIT_ORDER[b.hw_fit?.tier] ?? 9));
       setText('recCountLabel', String(allRec.length));
-      setHtml('recGrid', allRec.length ? allRec.map(renderCatalogCard).join('') : `<div class="empty" style="grid-column:1/-1">No hay modelos recomendados que coincidan con "${esc(_modelFilter)}".</div>`);
+      if (!allRec.length) {
+        setHtml('recGrid', `<div class="empty" style="grid-column:1/-1">No hay modelos recomendados que coincidan con "${esc(_modelFilter)}".</div>`);
+      } else {
+        const grouped = _KIND_SECTIONS.map(sec => {
+          const items = allRec.filter(m => detectModelKind(m).kind === sec.kind);
+          if (!items.length) return '';
+          return `<div style="grid-column:1/-1;display:flex;align-items:center;gap:8px;margin:10px 0 2px;padding-bottom:4px;border-bottom:1px solid var(--border);font-size:12px;font-weight:700;color:#d6e2f5;letter-spacing:0.02em">
+            <span>${sec.icon} ${sec.label}</span>
+            <span class="badge formula">${items.length}</span>
+          </div>` + items.map(renderCatalogCard).join('');
+        }).join('');
+        setHtml('recGrid', grouped);
+      }
       setHtml('catalogGrid', cat.length ? cat.map(renderCatalogCard).join('') : `<div class="empty" style="grid-column:1/-1">Nada coincide con "${esc(_modelFilter)}".</div>`);
       setHtml('specialistsGrid', spec.length ? spec.map(renderCatalogCard).join('') : `<div class="empty" style="grid-column:1/-1">Nada coincide con "${esc(_modelFilter)}".</div>`);
     }
