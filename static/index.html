@@ -823,7 +823,7 @@
       <!-- Columna izquierda: Hardware & Memoria -->
       <div class="col">
         <div class="card">
-          <div class="card-title"><span>Memoria · RTX 4070 Ti + System RAM</span><span class="t-right mono muted" id="gpuShort">--</span></div>
+          <div class="card-title"><span>Memoria · GPU + System RAM</span><span class="t-right mono muted" id="gpuShort">--</span></div>
           <div class="bar-row"><span class="mint">VRAM</span><span class="mono" id="vramTxt">-- / -- GB</span></div>
           <div class="bar-track"><i class="seg-used" id="vramFill" style="width:0%"></i></div>
           <svg class="spark" id="sparkGpu" viewBox="0 0 200 34" preserveAspectRatio="none"></svg>
@@ -948,7 +948,7 @@
 
         <div class="budget-card">
           <div class="row" style="justify-content:space-between">
-            <span style="font-weight:700;font-size:12.5px;color:#e6f4f0">Presupuesto Estimado RTX 4070 Ti (12.0 GB VRAM)</span>
+            <span style="font-weight:700;font-size:12.5px;color:#e6f4f0">Presupuesto Estimado de VRAM</span>
             <span class="verdict ok" id="budgetVerdict">Óptimo ✓</span>
           </div>
           <div class="bud-bar">
@@ -988,7 +988,7 @@
             </span>
           </div>
           <div class="ctl-card">
-            <div><div class="ctl-name">Torre Visión</div><div class="ctl-help">dynamic: en 64 GB RAM (0 VRAM en reposo)</div></div>
+            <div><div class="ctl-name">Torre Visión</div><div class="ctl-help">dynamic: en System RAM (0 VRAM en reposo)</div></div>
             <span class="seg" id="segVision">
               <button data-v="dynamic" class="rec">dynamic · RAM</button><button data-v="off">off</button>
             </span>
@@ -3566,7 +3566,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       const supported = isBasaltQwen4(modelPath);
       const specs = [
         { id: 'segDrafter', fallbackOff: 'none', fallbackOn: 'mtp', help: 'Especulación: varios tokens por pasada' },
-        { id: 'segVision', fallbackOff: 'off', fallbackOn: 'dynamic', help: 'dynamic: en 64 GB RAM (0 VRAM en reposo)' },
+        { id: 'segVision', fallbackOff: 'off', fallbackOn: 'dynamic', help: 'dynamic: en System RAM (0 VRAM en reposo)' },
         { id: 'segPle', fallbackOff: '', fallbackOn: 'ram', help: 'Ubicación de la tabla n-gram (~10.7 GiB)' },
       ];
       specs.forEach(({ id, fallbackOff, fallbackOn, help }) => {
@@ -6017,7 +6017,8 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       ['Torre Visión', 'Vision Tower'],
       ['Motores Gestionados', 'Managed Engines'],
       ['Configurador Basalt-Ada & Simulador VRAM', 'Basalt-Ada Configurator & VRAM Simulator'],
-      ['Presupuesto Estimado RTX 4070 Ti (12.0 GB VRAM)', 'Estimated Budget (12.0 GB VRAM)'],
+      ['Memoria · GPU + System RAM', 'Memory · GPU + System RAM'],
+      ['Presupuesto Estimado de VRAM', 'Estimated VRAM Budget'],
       ['Modelo (.basalt)', 'Model (.basalt)'],
       ['Precisión de caché de claves/valores', 'Key/value cache precision'],
       ['Ubicación de la tabla n-gram (~10.7 GiB)', 'n-gram table location (~10.7 GiB)'],
@@ -6025,11 +6026,11 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       ['Especulación: varios tokens por pasada', 'Speculation: multiple tokens per pass'],
       ['Tamaño de ventana · Hermes pide mín. 64K', 'Window size · Hermes requires min. 64K'],
       ['0 VRAM en reposo hasta petición', '0 VRAM while idle until request'],
-      ['dynamic: en 64 GB RAM (0 VRAM en reposo)', 'dynamic: in 64 GB RAM (0 VRAM while idle)'],
+      ['dynamic: en System RAM (0 VRAM en reposo)', 'dynamic: in System RAM (0 VRAM while idle)'],
       ['💾 Guardar y Aplicar', '💾 Save & Apply'],
       ['⚙ Rutas globales y config.json ›', '⚙ Global paths & config.json ›'],
       ['Óptimo ✓', 'Optimal ✓'],
-      ['★ Catálogo RTX 4070 Ti', '★ Featured Catalog'],
+      ['★ Catálogo', '★ Featured Catalog'],
       ['🎨 Especialistas', '🎨 Specialists'],
       ['💾 En Disco (', '💾 On Disk ('],
       ['🔎 Explorador HuggingFace', '🔎 HuggingFace Explorer'],

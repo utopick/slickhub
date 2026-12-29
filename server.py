@@ -1069,7 +1069,7 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
     "comfyui": {
         "name": "ComfyUI",
         "category": "Imagen / 3D (FLUX, TRELLIS.2)",
-        "desc": "Interfaz por nodos ideal para FLUX.1 y TRELLIS.2 en 12 GB VRAM.",
+        "desc": "Interfaz por nodos ideal para FLUX.1 y TRELLIS.2.",
         "port": 8188,
         "can_install": True,
         "install_cmd": ["git", "clone", "--progress", "https://github.com/comfyanonymous/ComfyUI.git", str(COMFYUI_DIR)],
@@ -3999,7 +3999,7 @@ async def update_config(payload: ConfigUpdate) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Curated Model Catalog (verified for RTX 4070 Ti 12 GB VRAM + 64 GB RAM)
+# Curated Model Catalog (hardware fit evaluated dynamically per machine)
 # ---------------------------------------------------------------------------
 
 CURATED_CATALOG: list[dict[str, Any]] = [
@@ -4071,7 +4071,7 @@ CURATED_CATALOG: list[dict[str, Any]] = [
         "formula": "basalt-ada",
         "fit": "12 GB all-in",
         "ctx": "128K",
-        "desc": "Cabe entero con DFlash 2 + Visión + 128K KV dentro de tu RTX 4070 Ti.",
+        "desc": "Cabe entero con DFlash 2 + Visión + 128K KV en GPUs de 12 GB VRAM.",
     },
     {
         "id": "nemochonk-95b",
@@ -4127,7 +4127,7 @@ CURATED_CATALOG: list[dict[str, Any]] = [
         "formula": "unsloth / gguf",
         "fit": "12 GB VRAM puro",
         "ctx": "32K–64K",
-        "desc": "Ultrarrápido 100% dentro de tu RTX 4070 Ti con margen para KV cache. Genial para Pi.",
+        "desc": "Ultrarrápido 100% en 12 GB VRAM con margen para KV cache. Genial para Pi.",
     },
     {
         "id": "wizza-qwen4-uncensored",
@@ -4184,6 +4184,34 @@ CURATED_CATALOG: list[dict[str, Any]] = [
         "fit": "12 GB VRAM + 64 GB RAM",
         "ctx": "128K",
         "desc": "Qwen3.8 Flash Next GSQ-RCO abliterated de SC117 para Wizza Engine (subcarpeta IQ2_XS).",
+    },
+    {
+        "id": "mlx-qwen4-35b-a3b-3bit",
+        "title": "Qwen4-35B-A3B · MLX 3-bit",
+        "badge": "MLX",
+        "badge_type": "ok",
+        "repo": "mlx-community/Qwen4-35B-A3B-3bit",
+        "filename": "",
+        "size_human": "~25 GiB",
+        "size_bytes": 0,
+        "formula": "mlx-lm",
+        "fit": "Apple Silicon ≥ 32 GB",
+        "ctx": "32K–128K",
+        "desc": "Qwen4 MoE 35B (3B activos) en formato MLX 3-bit para Macs con memoria unificada ajustada (32 GB+).",
+    },
+    {
+        "id": "mlx-qwen4-35b-a3b-4bit",
+        "title": "Qwen4-35B-A3B · MLX 4-bit",
+        "badge": "MLX",
+        "badge_type": "ok",
+        "repo": "mlx-community/Qwen4-35B-A3B-4bit",
+        "filename": "",
+        "size_human": "~32 GiB",
+        "size_bytes": 0,
+        "formula": "mlx-lm",
+        "fit": "Apple Silicon ≥ 48 GB",
+        "ctx": "32K–128K",
+        "desc": "Qwen4 MoE 35B (3B activos) en formato MLX 4-bit. Punto dulce para Macs Pro/Max/Studio con 48 GB+.",
     },
     {
         "id": "mlx-qwen3-30b-a3b",
