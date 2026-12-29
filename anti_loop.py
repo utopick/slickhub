@@ -26,7 +26,7 @@ DEFAULTS: dict[str, Any] = {
     "default_temperature": 0.7,
     "disable_thinking": False,
     "concise_prompt": False,
-    "max_thinking_chars": 12000,
+    "max_thinking_chars": 0,
     "loop_window_chars": 900,
     "loop_min_chunk": 48,
     "loop_min_repeats": 3,
