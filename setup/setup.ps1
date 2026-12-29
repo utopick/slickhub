@@ -1,8 +1,8 @@
 ﻿# Local AI Hub — Setup por pasos para Windows (PowerShell + winget)
-# Uso: .\setup.ps1
+# Uso: .\setup\setup.ps1
 
 $ErrorActionPreference = "Stop"
-Set-Location $PSScriptRoot
+Set-Location (Split-Path -Parent $PSScriptRoot)
 
 Write-Host "==========================================" -ForegroundColor Cyan
 Write-Host "  Local AI Hub — Setup (Windows / winget)" -ForegroundColor Cyan
@@ -32,7 +32,7 @@ function Install-WingetPkg([string]$id, [string]$label) {
 Step 1 "Comprobando winget..."
 if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
     Write-Host "[ERROR] No se encontró winget." -ForegroundColor Red
-    Write-Host "        Instala 'App Installer' desde Microsoft Store y vuelve a ejecutar .\setup.ps1" -ForegroundColor Yellow
+    Write-Host "        Instala 'App Installer' desde Microsoft Store y vuelve a ejecutar .\setup\setup.ps1" -ForegroundColor Yellow
     exit 1
 }
 Write-Host "[OK] winget detectado." -ForegroundColor Green
@@ -49,7 +49,7 @@ if (Get-Command uv -ErrorAction SilentlyContinue) {
 
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
     Write-Host "[AVISO] 'uv' se instaló pero aún no está en el PATH de esta ventana." -ForegroundColor Yellow
-    Write-Host "        Cierra y abre una PowerShell nueva, y vuelve a ejecutar .\setup.ps1" -ForegroundColor Yellow
+    Write-Host "        Cierra y abre una PowerShell nueva, y vuelve a ejecutar .\setup\setup.ps1" -ForegroundColor Yellow
     exit 1
 }
 
@@ -130,10 +130,10 @@ Step 6 "Listo para arrancar Local AI Hub"
 Write-Host "[OK] Instalación completada." -ForegroundColor Green
 Write-Host ""
 Write-Host "Siguientes pasos:"
-Write-Host "  1. Arrancar en local:      .\start.cmd"
-Write-Host "  2. Arrancar en LAN:        .\start-lan.cmd"
+Write-Host "  1. Arrancar en local:      .\setup\start.cmd"
+Write-Host "  2. Arrancar en LAN:        .\setup\start-lan.cmd"
 Write-Host "  3. Abrir en el navegador:  http://127.0.0.1:8765"
 Write-Host "  4. (Opcional) Autoinicio + Firewall (PowerShell Admin):"
-Write-Host "     .\setup-autostart-and-firewall.ps1"
+Write-Host "     .\setup\setup-autostart-and-firewall.ps1"
 Write-Host ""
 Write-Host "Tip: Abre la pestaña 'First Steps' para comprobar GPU, disco, motor y modelos." -ForegroundColor Gray

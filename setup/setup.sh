@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR"
+cd "$SCRIPT_DIR/.."
 
 echo "=========================================="
 echo "  Local AI Hub — Setup (Windows / winget)"
@@ -41,7 +41,7 @@ if [ -n "$WINGET" ]; then
   echo "[OK] winget detectado: $WINGET"
 else
   echo "[ERROR] No se encontró winget."
-  echo "        Instala 'App Installer' desde Microsoft Store y vuelve a ejecutar ./setup.sh"
+  echo "        Instala 'App Installer' desde Microsoft Store y vuelve a ejecutar ./setup/setup.sh"
   exit 1
 fi
 
@@ -65,7 +65,7 @@ fi
 
 if [ -z "$UV_BIN" ]; then
   echo "[AVISO] 'uv' se instaló pero aún no está en el PATH de esta terminal."
-  echo "        Cierra y abre una terminal nueva, y vuelve a ejecutar ./setup.sh"
+  echo "        Cierra y abre una terminal nueva, y vuelve a ejecutar ./setup/setup.sh"
   exit 1
 fi
 
@@ -121,10 +121,10 @@ step 6 "Listo para arrancar Local AI Hub"
 echo "[OK] Instalación completada."
 echo
 echo "Siguientes pasos:"
-echo "  1. Arrancar en local:      ./start.cmd  (o cmd //c start.cmd)"
-echo "  2. Arrancar en LAN:        ./start-lan.cmd"
+echo "  1. Arrancar en local:      ./setup/start.cmd  (o cmd //c setup/start.cmd)"
+echo "  2. Arrancar en LAN:        ./setup/start-lan.cmd"
 echo "  3. Abrir en el navegador:  http://127.0.0.1:8765"
 echo "  4. (Opcional) Autoinicio + Firewall (PowerShell Admin):"
-echo "     .\\setup-autostart-and-firewall.ps1"
+echo "     .\\setup\\setup-autostart-and-firewall.ps1"
 echo
 echo "Tip: Abre la pestaña 'First Steps' para comprobar GPU, disco, motor y modelos."

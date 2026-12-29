@@ -1,7 +1,7 @@
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
-$HubDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$HubDir = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $PyExe = Join-Path $HubDir ".venv\Scripts\python.exe"
 if (-not (Test-Path $PyExe)) { $PyExe = "python" }
 $LogFile = Join-Path $HubDir "hub.log"

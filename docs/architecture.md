@@ -18,9 +18,12 @@ click-click-chat/
 ├── docs/
 │   ├── architecture.md  # This document
 │   └── screenshots/
-├── start-tray.ps1       # Windows systray launcher (zero extra deps)
-├── start-tray.cmd       # Double-click wrapper for systray launcher
-├── setup.ps1 / setup.sh # OS bootstrap scripts
+├── setup/
+│   ├── start-tray.ps1   # Windows systray launcher (zero extra deps)
+│   ├── start-tray.cmd   # Double-click wrapper for systray launcher
+│   ├── start.cmd        # Localhost launcher
+│   ├── start-lan.cmd    # LAN launcher
+│   └── setup.ps1 / .sh  # OS bootstrap & autostart scripts
 └── test_*.py            # Domain unit tests
 ```
 
@@ -30,7 +33,7 @@ click-click-chat/
 flowchart LR
     subgraph Inbound["Inbound Adapters"]
         UI["Web UI (static/index.html)"]
-        Tray["Windows Systray (start-tray.ps1)"]
+        Tray["Windows Systray (setup/start-tray.ps1)"]
         Agents["Pi / Hermes / OpenAI Clients"]
     end
 

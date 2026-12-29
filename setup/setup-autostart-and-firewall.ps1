@@ -2,7 +2,7 @@
 # abre los puertos 8765 (frontal) y 8080 (Basalt-Ada) SOLO en red Privada
 # y crea una tarea programada elevada solo para aplicar el Power Limit de la GPU.
 # Ejecutar en PowerShell como Administrador.
-# Uso opcional: .\setup-autostart-and-firewall.ps1 -GpuPowerLimitW 200  (0 = no crear tarea)
+# Uso opcional: .\setup\setup-autostart-and-firewall.ps1 -GpuPowerLimitW 200  (0 = no crear tarea)
 
 param(
     [int]$GpuPowerLimitW = 200
@@ -10,13 +10,13 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$hubDir = $PSScriptRoot
+$hubDir = Split-Path -Parent $PSScriptRoot
 $aiRoot = if (Test-Path "D:\") { "D:\AI" } else { Join-Path $HOME "AI" }
 
 # 1) Acceso directo en carpeta de Inicio de Windows (arranca el icono systray sin ventana CMD visible)
 $startupDir = [Environment]::GetFolderPath("Startup")
 $vbsTarget  = Join-Path $startupDir "LocalAIHub-LAN.vbs"
-$trayScript = Join-Path $hubDir "start-tray.ps1"
+$trayScript = Join-Path $PSScriptRoot "start-tray.ps1"
 $hubVbsContent = @"
 Set sh = CreateObject("WScript.Shell")
 sh.Run "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""$trayScript""", 0, False

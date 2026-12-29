@@ -39,20 +39,20 @@ Run the setup script for your OS:
 
 - **Windows (PowerShell):**
   ```powershell
-  .\setup.ps1
+  .\setup\setup.ps1
   ```
 - **macOS / Linux:**
   ```bash
-  chmod +x setup.sh && ./setup.sh
+  chmod +x setup/setup.sh && ./setup/setup.sh
   ```
 
 This installs dependencies via `uv sync` and creates a local `config.json` from `config.example.json` (git-ignored).
 
 ### 2. Start the Hub
 
-- **Windows (localhost only):** double-click `start.cmd`
-- **Windows (LAN access):** double-click `start-lan.cmd`
-- **Windows (background / systray):** double-click `start-tray.cmd` (adds a tray icon with Open / Restart / View Log / Quit; run `setup-autostart-and-firewall.ps1` once to start it at boot and open TCP port `8765`)
+- **Windows (localhost only):** double-click `setup\start.cmd`
+- **Windows (LAN access):** double-click `setup\start-lan.cmd`
+- **Windows (background / systray):** double-click `setup\start-tray.cmd` (adds a tray icon with Open / Restart / View Log / Quit; run `setup\setup-autostart-and-firewall.ps1` once to start it at boot and open TCP port `8765`)
 - **macOS / Linux:**
   ```bash
   uv run uvicorn server:app --host 0.0.0.0 --port 8765
