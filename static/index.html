@@ -2106,12 +2106,17 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
           <button class="sm mint-btn" style="white-space:nowrap;flex:0 0 auto" title="Abrir la lista completa de archivos en HuggingFace" onclick="browseHfRepo('${esc(m.repo)}')">Ver archivos</button>
           <button class="sm primary" style="white-space:nowrap;flex:1 1 auto;text-align:center" title="Detecta y descarga automáticamente el/los archivo(s) recomendados de este repo (evita mezclar quants)" onclick='downloadRecommended(${JSON.stringify(m.repo)}, ${JSON.stringify(m.title)}, this)'>⚡ Descargar recomendados</button>
         </div>`;
-      } else if (hasPfSeeds) {
-        actionBtn = `<button class="sm primary" title="Descarga híbrida automática: Pirate Face (${pf.seeders} seeds) + HuggingFace (web seed)" onclick='startAutoDownload(${JSON.stringify(m.url)}, ${JSON.stringify(m.filename)}, ${JSON.stringify(m.filename)}, ${JSON.stringify(m.repo)}, ${m.size_bytes})'>⚡ Descargar (PF+HF)</button>`;
       } else if (pfOnlyHf) {
-        actionBtn = `<button class="sm" title="No listado en Pirate Face todavía: se descargará desde HuggingFace" onclick='startAutoDownload(${JSON.stringify(m.url)}, ${JSON.stringify(m.filename)}, ${JSON.stringify(m.filename)}, ${JSON.stringify(m.repo)}, ${m.size_bytes})'>↓ Descargar (HF)</button>`;
+        actionBtn = `<button class="sm" title="No listado en Pirate Face todavía: se descargará desde HuggingFace" onclick='startHfDownload(${JSON.stringify(m.url)}, ${JSON.stringify(m.filename)}, ${JSON.stringify(m.repo)}, ${m.size_bytes})'>↓ Descargar (HF)</button>`;
       } else {
-        actionBtn = `<button class="sm primary" title="Descarga híbrida automática: Pirate Face (peers) + HuggingFace (web seed / respaldo)" onclick='startAutoDownload(${JSON.stringify(m.url)}, ${JSON.stringify(m.filename)}, ${JSON.stringify(m.filename)}, ${JSON.stringify(m.repo)}, ${m.size_bytes})'>⚡ Descargar (PF+HF)</button>`;
+        const pfTip = hasPfSeeds
+          ? `Solo Pirate Face BitTorrent (${pf.seeders} seeds)`
+          : 'Solo Pirate Face BitTorrent (swarm)';
+        actionBtn = `<div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">
+          <button class="sm" title="Solo HuggingFace HTTP directo" onclick='startHfDownload(${JSON.stringify(m.url)}, ${JSON.stringify(m.filename)}, ${JSON.stringify(m.repo)}, ${m.size_bytes})'>↓ HF</button>
+          <button class="sm mint-btn" title="${esc(pfTip)}" onclick='startPirateFaceDownload(${JSON.stringify(m.repo)}, ${JSON.stringify(m.filename)}, ${JSON.stringify(m.filename)}, ${JSON.stringify(m.url)}, ${m.size_bytes})'>⚡ PF</button>
+          <button class="sm primary" title="Híbrido: Pirate Face + HuggingFace (web seed / respaldo)" onclick='startAutoDownload(${JSON.stringify(m.url)}, ${JSON.stringify(m.filename)}, ${JSON.stringify(m.filename)}, ${JSON.stringify(m.repo)}, ${m.size_bytes})'>⚡ PF+HF</button>
+        </div>`;
       }
       const fit = m.hw_fit || null;
       const fitBadge = fit
