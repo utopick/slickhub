@@ -216,6 +216,10 @@ def _init_telemetry_db() -> None:
                 completion_tokens INTEGER, duration_s REAL, tok_s REAL, energy_wh REAL);
             CREATE TABLE IF NOT EXISTS gpu_logs (
                 ts REAL NOT NULL, level TEXT, event TEXT, details TEXT);
+            CREATE TABLE IF NOT EXISTS engine_status_snapshot (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                payload_json TEXT NOT NULL,
+                updated_at REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS request_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 ts REAL NOT NULL, agent TEXT, engine TEXT, model TEXT,
@@ -1176,16 +1180,59 @@ async def get_engine_logs(eid: str) -> dict[str, Any]:
     }
 
 
-@app.get("/api/engines/manage")
-async def engines_manage_status() -> dict[str, Any]:
+_ENGINE_PROC_KEYS: dict[str, list[str]] = {
+    "basalt-ada": ["basalt.exe", "basalt-ada"],
+    "basalt-ampere": ["basalt-ampere", "basalt_ampere"],
+    "strata": ["strata.exe", "strata-control", "strata"],
+    "wizza": ["wizza desktop", "wizza-engine", "wizza_server", "wizza_launcher"],
+    "qengine": ["qengine-serve", "qengine.exe", "qengine", "qwengine"],
+    "unsloth": ["unsloth-studio", "unsloth"],
+    "ollama": ["ollama"],
+    "mlx-lm": ["mlx_lm.server", "mlx_lm"],
+    "mlx-vlm": ["mlx_vlm.server", "mlx_vlm"],
+    "comfyui": ["comfyui"],
+    "acestep": ["ace-step", "acestep"],
+    "heartmula": ["heartmula"],
+    "hermes": ["hermes.exe", "hermes-agent", "hermes_agent", "hermes gateway", "hermes dashboard", "hermes webapp"],
+}
+
+
+def _scan_all_engine_procs() -> dict[str, list[dict[str, Any]]]:
+    """Single psutil process_iter pass for all engines (instead of 13 separate scans)."""
+    hits: dict[str, list[dict[str, Any]]] = {eid: [] for eid in ENGINE_SPECS}
+    for p in psutil.process_iter(["pid", "name", "cmdline", "memory_info"]):
+        try:
+            text = f"{p.info.get('name') or ''} {' '.join(p.info.get('cmdline') or [])}".lower()
+            if "server:app" in text:
+                continue
+            info = None
+            for eid in ENGINE_SPECS:
+                keys = _ENGINE_PROC_KEYS.get(eid, [eid])
+                if any(k in text for k in keys):
+                    if eid == "basalt-ada" and ("basalt-ampere" in text or "basalt_ampere" in text):
+                        continue
+                    if info is None:
+                        info = {
+                            "pid": p.info["pid"],
+                            "name": p.info.get("name") or "",
+                            "ram_mb": round((p.info["memory_info"].rss / (1024 * 1024)), 1) if p.info.get("memory_info") else 0.0,
+                        }
+                    hits[eid].append(info)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    return hits
+
+
+def _refresh_engines_snapshot_sync() -> dict[str, Any]:
     if not _gpu_name_cache:
-        await asyncio.to_thread(_sample_gpu_sync)
+        _sample_gpu_sync()
     gpu_arch = _detect_gpu_arch(_gpu_name_cache)
     autostart_set = set(load_config().get("autostart_engines") or [])
+    proc_map = _scan_all_engine_procs()
     out = []
     for eid, spec in ENGINE_SPECS.items():
         found_path = _find_engine_path(eid)
-        procs = _engine_running_procs(eid)
+        procs = proc_map.get(eid, [])
         job = _install_jobs.get(eid)
         out.append({
             "id": eid,
@@ -1205,7 +1252,54 @@ async def engines_manage_status() -> dict[str, Any]:
             "install_log": (job.get("log") or [])[-8:] if job else [],
             "install_log_full": list(job.get("log") or []) if job else [],
         })
-    return {"engines": out, "gpu_arch": gpu_arch, "autostart_engines": sorted(autostart_set)}
+    payload = {
+        "engines": out,
+        "gpu_arch": gpu_arch,
+        "autostart_engines": sorted(autostart_set),
+        "updated_at": time.time(),
+    }
+    try:
+        with sqlite3.connect(TELEMETRY_PATH) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO engine_status_snapshot(id, payload_json, updated_at) VALUES (1, ?, ?)",
+                (json.dumps(payload, ensure_ascii=False), payload["updated_at"]),
+            )
+    except Exception:
+        pass
+    return payload
+
+
+def _read_engines_snapshot_sync() -> dict[str, Any] | None:
+    try:
+        with sqlite3.connect(TELEMETRY_PATH) as conn:
+            row = conn.execute("SELECT payload_json FROM engine_status_snapshot WHERE id = 1").fetchone()
+            if row and row[0]:
+                return json.loads(row[0])
+    except Exception:
+        pass
+    return None
+
+
+async def _engines_monitor_loop() -> None:
+    while True:
+        try:
+            await asyncio.to_thread(_refresh_engines_snapshot_sync)
+        except Exception:
+            pass
+        await asyncio.sleep(5.0)
+
+
+@app.on_event("startup")
+async def _startup_engines_monitor() -> None:
+    asyncio.create_task(_engines_monitor_loop())
+
+
+@app.get("/api/engines/manage")
+async def engines_manage_status() -> dict[str, Any]:
+    snap = await asyncio.to_thread(_read_engines_snapshot_sync)
+    if snap is not None:
+        return snap
+    return await asyncio.to_thread(_refresh_engines_snapshot_sync)
 
 
 class AutostartEnginesRequest(BaseModel):
