@@ -18,6 +18,7 @@ import httpx
 import psutil
 import anti_loop
 import swarm
+from core.domain import hardware as hw_domain
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -960,66 +961,11 @@ def _engine_running_procs(eid: str) -> list[dict[str, Any]]:
 
 
 def _detect_gpu_arch(name: str | None = None) -> dict[str, str]:
-    nm = (name or _gpu_name_cache or "").lower()
-    if any(k in nm for k in ("apple", "mlx", "metal", "m1 ", "m2 ", "m3 ", "m4 ", "m5 ")) or (not nm and sys.platform == "darwin" and platform.machine().lower() == "arm64"):
-        return {"arch": "mlx", "sm": "metal", "label": "Apple Silicon (MLX)"}
-    if not nm:
-        return {"arch": "cpu", "sm": "cpu", "label": "CPU / sin NVIDIA"}
-    if any(k in nm for k in ("blackwell", "rtx 50", "rtx pro 6000", "rtx pro 4500", "rtx pro 4000", "rtx pro 2000", "rtx pro 1000", "rtx pro 500", "b100", "b200", "gb10")):
-        return {"arch": "blackwell", "sm": "sm_120", "label": "Blackwell (sm_120)"}
-    if any(k in nm for k in ("rtx 40", "l40", "l4", "ada", "rtx 6000 ada", "rtx 5000 ada", "rtx 4000 ada", "rtx 2000 ada")):
-        return {"arch": "ada", "sm": "sm_89", "label": "Ada (sm_89)"}
-    if any(k in nm for k in ("rtx 30", "a100", "a6000", "a5000", "a4000", "a2000", "a10", "a40")):
-        return {"arch": "ampere", "sm": "sm_86", "label": "Ampere (sm_86)"}
-    if any(k in nm for k in ("rtx 20", "gtx 16", "t4", "titan rtx")):
-        return {"arch": "turing", "sm": "sm_75", "label": "Turing (sm_75)"}
-    return {"arch": "nvidia", "sm": "cuda", "label": "NVIDIA CUDA"}
+    return hw_domain.detect_gpu_arch(name or _gpu_name_cache or "")
 
 
 def _engine_arch_compat(eid: str, gpu_arch: dict[str, str]) -> dict[str, Any]:
-    arch = gpu_arch["arch"]
-    lbl = gpu_arch["label"]
-    if eid in ("mlx-lm", "mlx-vlm"):
-        if arch == "mlx":
-            return {"status": "ok", "recommended": True, "label": f"Óptimo · {lbl}", "tooltip": "MLX está diseñado nativamente para Apple Silicon (Metal / memoria unificada)."}
-        return {"status": "off", "recommended": False, "label": "Requiere Apple Silicon", "tooltip": "MLX solo funciona en macOS con chips Apple Silicon (M1–M5). Usa un nodo Mac en Swarm."}
-    if arch == "mlx":
-        if eid in ("ollama", "hermes"):
-            return {"status": "ok", "recommended": False, "label": f"Compatible · {lbl}", "tooltip": f"{eid} funciona nativamente en macOS Apple Silicon."}
-        if eid in ("basalt-ada", "basalt-ampere", "qengine", "wizza"):
-            return {"status": "off", "recommended": False, "label": "Requiere NVIDIA", "tooltip": "Este motor usa kernels CUDA de NVIDIA. En Mac usa MLX LM/VLM u Ollama."}
-        return {"status": "warn", "recommended": False, "label": f"Revisar · {lbl}", "tooltip": f"Verifica soporte MPS/Metal en macOS para {eid}."}
-    if arch == "cpu":
-        if eid in ("ollama", "hermes"):
-            return {"status": "ok", "recommended": True, "label": "CPU OK", "tooltip": f"{eid} funciona en CPU sin GPU NVIDIA (más lento)."}
-        return {"status": "off", "recommended": False, "label": "Requiere NVIDIA", "tooltip": "No se detectó GPU NVIDIA. Este motor necesita CUDA para rendir correctamente."}
-    if eid == "basalt-ada":
-        if arch == "ada":
-            return {"status": "ok", "recommended": True, "label": f"Óptimo · {lbl}", "tooltip": "Basalt-Ada está compilado y afinado específicamente para arquitectura Ada Lovelace (sm_89, RTX 40xx)."}
-        if arch == "blackwell":
-            return {"status": "warn", "recommended": False, "label": f"Revisar · {lbl}", "tooltip": "Basalt-Ada está orientado a Ada (sm_89). En Blackwell (sm_120) puede fallar o rendir menos; prueba QEngine o llama-server."}
-        return {"status": "warn", "recommended": False, "label": f"Parcial · {lbl}", "tooltip": "Basalt-Ada está afinado para RTX 40xx (sm_89). En otras generaciones puede requerir compilación específica."}
-    if eid == "basalt-ampere":
-        if arch == "ampere":
-            return {"status": "ok", "recommended": True, "label": f"Óptimo · {lbl}", "tooltip": "Basalt-Ampere está compilado y afinado específicamente para arquitectura Ampere (sm_86/sm_80, RTX 30xx / A100 / A6000)."}
-        if arch in ("ada", "blackwell"):
-            return {"status": "warn", "recommended": False, "label": f"Revisar · {lbl}", "tooltip": "Basalt-Ampere está orientado a Ampere (sm_86/sm_80). En Ada usa Basalt-Ada; en Blackwell usa QEngine."}
-        return {"status": "warn", "recommended": False, "label": f"Parcial · {lbl}", "tooltip": "Basalt-Ampere está afinado para RTX 30xx / A100 (sm_86/sm_80). Verifica soporte CUDA en tu GPU."}
-    if eid == "qengine":
-        if arch == "blackwell":
-            return {"status": "ok", "recommended": True, "label": f"Óptimo · {lbl}", "tooltip": "QEngine está optimizado nativamente para Blackwell (sm_120) con kernels de alto rendimiento y API OpenAI/Anthropic."}
-        if arch in ("ada", "ampere"):
-            return {"status": "ok", "recommended": False, "label": f"Compatible · {lbl}", "tooltip": "QEngine soporta RTX 3000/4000/5000 (Ampere, Ada y Blackwell)."}
-        return {"status": "warn", "recommended": False, "label": f"Revisar · {lbl}", "tooltip": "QEngine está pensado para RTX 30/40/50 (sm_80+). Verifica compatibilidad CUDA en tu GPU."}
-    if eid == "wizza":
-        if arch in ("ada", "ampere"):
-            return {"status": "ok", "recommended": False, "label": f"Compatible · {lbl}", "tooltip": "Wizza Engine usa CUDA 12 con Auto Pack y AutoTune; compatible con Ampere y Ada."}
-        if arch == "blackwell":
-            return {"status": "warn", "recommended": False, "label": f"Revisar · {lbl}", "tooltip": "Wizza Engine usa binarios CUDA 12; en Blackwell (sm_120) comprueba que la release incluya kernels sm_120."}
-        return {"status": "warn", "recommended": False, "label": f"Parcial · {lbl}", "tooltip": "Comprueba que la versión de CUDA de Wizza soporte tu arquitectura."}
-    if eid in ("ollama", "hermes"):
-        return {"status": "ok", "recommended": False, "label": f"Compatible · {lbl}", "tooltip": "Funciona tanto en GPU NVIDIA moderna como con offloading a RAM/CPU."}
-    return {"status": "ok", "recommended": False, "label": f"Compatible · {lbl}", "tooltip": f"Compatible con {lbl} mediante PyTorch/CUDA (ajusta el tamaño del modelo a tu VRAM)."}
+    return hw_domain.engine_arch_compat(eid, gpu_arch)
 
 
 @app.get("/api/engines/manage")
@@ -4146,120 +4092,11 @@ def _detect_hw_profile(dl_dir: Path) -> dict[str, Any]:
 
 
 def _parse_entry_size_gb(entry: dict[str, Any]) -> float:
-    sb = entry.get("size_bytes") or 0
-    if sb and sb > 0:
-        return round(float(sb) / (1024 ** 3), 1)
-    m = _SIZE_HUMAN_RE.search(str(entry.get("size_human") or ""))
-    if not m:
-        return 0.0
-    val = float(m.group(1))
-    unit = m.group(2).lower()
-    if unit in ("mib", "mb"):
-        return round(val / 1024.0, 1)
-    return round(val, 1)
+    return hw_domain.parse_entry_size_gb(entry)
 
 
 def _evaluate_model_fit(entry: dict[str, Any], hw: dict[str, Any]) -> dict[str, Any]:
-    vram = float(hw.get("vram_gb") or 0.0)
-    ram = float(hw.get("ram_gb") or 0.0)
-    disk_tier = str(hw.get("disk_tier") or "unknown")
-    disk_label = str(hw.get("disk_label") or "Disco")
-    disk_mbs = hw.get("disk_mb_s")
-    arch = str((hw.get("gpu_arch") or {}).get("arch") or "")
-    formula = str(entry.get("formula") or "").lower()
-    text = f"{entry.get('title','')} {entry.get('desc','')} {entry.get('repo','')} {entry.get('filename','')}"
-    is_moe = bool(_MOE_HINT_RE.search(text))
-    size_gb = _parse_entry_size_gb(entry)
-
-    disk_note = ""
-    if disk_tier == "nvme":
-        disk_note = f"NVMe ({disk_mbs:.0f} MB/s) · carga rápida"
-    elif disk_tier == "ssd":
-        disk_note = f"SSD ({disk_mbs:.0f} MB/s) · carga media"
-    elif disk_tier == "hdd":
-        disk_note = f"⚠ HDD ({disk_mbs:.0f} MB/s) · carga lenta"
-
-    if formula in ("mlx-lm", "mlx-vlm") and arch != "mlx":
-        return {
-            "tier": "incompatible",
-            "recommended": False,
-            "label": "Solo Apple Silicon",
-            "color": "off",
-            "disk_note": disk_note,
-            "size_gb": size_gb,
-            "is_moe": is_moe,
-            "reason": "Modelo MLX exclusivo para macOS Apple Silicon (Metal / memoria unificada).",
-        }
-
-    if size_gb <= 0:
-        return {
-            "tier": "variable",
-            "recommended": False,
-            "label": "Tamaño variable",
-            "color": "formula",
-            "disk_note": disk_note,
-            "size_gb": 0.0,
-            "is_moe": is_moe,
-            "reason": "El repo contiene varios cuantizados; elige uno según tu VRAM y RAM.",
-        }
-
-    # On Apple Silicon unified memory, RAM acts as VRAM
-    eff_vram = ram * 0.75 if arch == "mlx" else vram
-
-    if eff_vram > 0 and size_gb <= eff_vram * 0.85:
-        return {
-            "tier": "vram",
-            "recommended": True,
-            "label": "⚡ Cabe en VRAM",
-            "color": "ok",
-            "disk_note": disk_note,
-            "size_gb": size_gb,
-            "is_moe": is_moe,
-            "reason": f"~{size_gb} GB cabe cómodamente en {eff_vram:.1f} GB de VRAM disponible. {disk_note}".strip(),
-        }
-    if eff_vram > 0 and size_gb <= eff_vram * 1.05:
-        return {
-            "tier": "tight",
-            "recommended": True,
-            "label": "⚠ Justo en VRAM",
-            "color": "standby",
-            "disk_note": disk_note,
-            "size_gb": size_gb,
-            "is_moe": is_moe,
-            "reason": f"~{size_gb} GB entra muy justo en {eff_vram:.1f} GB de VRAM (usa KV cache int8/q8 y contexto moderado). {disk_note}".strip(),
-        }
-    if is_moe and size_gb <= (vram * 0.75 + ram * 0.75):
-        return {
-            "tier": "ram_offload",
-            "recommended": True,
-            "label": "🧠 MoE + RAM",
-            "color": "formula",
-            "disk_note": disk_note,
-            "size_gb": size_gb,
-            "is_moe": True,
-            "reason": f"MoE (~{size_gb} GB) usable con offload de expertos a {ram:.0f} GB RAM + {vram:.0f} GB VRAM. {disk_note}".strip(),
-        }
-    if size_gb <= (vram * 0.6 + ram * 0.75):
-        return {
-            "tier": "ram_slow",
-            "recommended": False,
-            "label": "🐢 Offload RAM",
-            "color": "standby",
-            "disk_note": disk_note,
-            "size_gb": size_gb,
-            "is_moe": is_moe,
-            "reason": f"Modelo denso (~{size_gb} GB) excede {vram:.0f} GB VRAM; funcionará lento repartiendo capas en {ram:.0f} GB RAM. {disk_note}".strip(),
-        }
-    return {
-        "tier": "too_big",
-        "recommended": False,
-        "label": "✕ Excede RAM/VRAM",
-        "color": "off",
-        "disk_note": disk_note,
-        "size_gb": size_gb,
-        "is_moe": is_moe,
-        "reason": f"~{size_gb} GB supera la capacidad práctica de {vram:.0f} GB VRAM + {ram:.0f} GB RAM.",
-    }
+    return hw_domain.evaluate_model_fit(entry, hw)
 
 
 def _hydrate_catalog_item(entry: dict[str, Any], dl_dir: Path, hw: dict[str, Any] | None = None) -> dict[str, Any]:

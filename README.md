@@ -52,7 +52,7 @@ This installs dependencies via `uv sync` and creates a local `config.json` from 
 
 - **Windows (localhost only):** double-click `start.cmd`
 - **Windows (LAN access):** double-click `start-lan.cmd`
-- **Windows (background / autostart):** run `start-lan-hidden.vbs` (or run `setup-autostart-and-firewall.ps1` once to register startup and open TCP port `8765`)
+- **Windows (background / systray):** double-click `start-tray.cmd` (adds a tray icon with Open / Restart / View Log / Quit; run `setup-autostart-and-firewall.ps1` once to start it at boot and open TCP port `8765`)
 - **macOS / Linux:**
   ```bash
   uv run uvicorn server:app --host 0.0.0.0 --port 8765
@@ -93,7 +93,7 @@ All local settings and secrets live in `config.json` (git-ignored). Common keys:
 | `sync_via_proxy` | — | `false` (enable in **Benchmark & Agents** to route Pi/Hermes via `:8765/v1`) |
 | `anti_loop` | — | Configurable in **Settings → Anti-loop Guard** |
 
-For macOS Apple Silicon setup details, see [MACOS_DEPLOY.md](MACOS_DEPLOY.md).
+For architecture and Mermaid diagrams, see [docs/architecture.md](docs/architecture.md). For macOS Apple Silicon setup details, see [MACOS_DEPLOY.md](MACOS_DEPLOY.md).
 
 ---
 
