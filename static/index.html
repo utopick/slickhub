@@ -2713,6 +2713,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       }
       setHtml('catalogGrid', cat.length ? cat.map(renderCatalogCard).join('') : `<div class="empty" style="grid-column:1/-1">Nada coincide con "${esc(_modelFilter)}".</div>`);
       setHtml('specialistsGrid', spec.length ? spec.map(renderCatalogCard).join('') : `<div class="empty" style="grid-column:1/-1">Nada coincide con "${esc(_modelFilter)}".</div>`);
+      renderLocalCards();
     }
 
     window._catalogCache = null;
@@ -2811,7 +2812,31 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         grid.innerHTML = `<div class="empty" style="grid-column:1/-1">${_modelFilter ? `Nada coincide con "${esc(_modelFilter)}".` : 'Sin modelos (&gt;50 MB) todavía. Usa el catálogo para descargar a ' + esc(window._dlDir) + '.'}</div>`;
         return;
       }
-      grid.innerHTML = models.map(m => {
+      const allCat = [...(window._catalogCache?.catalog || []), ...(window._catalogCache?.specialists || [])];
+      const pathToCat = new Map();
+      const usedCatIds = new Set();
+      for (const c of allCat) {
+        const hit = findLocalModelForCatalog(c);
+        if (hit && hit.path && !pathToCat.has(hit.path)) {
+          pathToCat.set(hit.path, c);
+        }
+      }
+      const dlDirLow = String(window._dlDir || '').replace(/[\\\/]+$/, '').toLowerCase();
+      const dlFiles = new Set((window._downloadsCache || []).filter(x => x.status === 'completed').map(x => String(x.filename || '').toLowerCase()).filter(Boolean));
+      const managed = [];
+      const scanned = [];
+      for (const m of models) {
+        const cat = pathToCat.get(m.path) || null;
+        const pLow = String(m.path || '').toLowerCase();
+        const inDlDir = !!(dlDirLow && pLow.startsWith(dlDirLow));
+        const inDlHist = dlFiles.has(String(m.name || '').toLowerCase());
+        if (cat || inDlDir || inDlHist) {
+          managed.push({ m, cat });
+        } else {
+          scanned.push(m);
+        }
+      }
+      const renderLocalRawCard = (m, isManaged) => {
         const isBasalt = m.ext === '.basalt';
         const isGguf = m.ext === '.gguf';
         const ls = getModelLoadState(m);
@@ -2855,6 +2880,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         const shardChip = (m.shard_total && m.shard_total > 1)
           ? `<span class="badge ${m.complete_shards === false ? 'err' : 'formula'}">${m.shard_total} partes</span>`
           : '';
+        const srcChip = isManaged ? `<span class="badge ok">click-click-chat</span>` : '';
         return `
           <div class="${cardCls}">
             <div>
@@ -2864,6 +2890,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
               </div>
               <div class="muted mono path-cell" style="font-size:10px;margin-top:4px" title="${esc(m.path)}">${esc(m.dir)}</div>
               <div style="margin-top:5px;display:flex;gap:5px;flex-wrap:wrap">
+                ${srcChip}
                 <span class="badge ${fmtBadgeClass(m.ext)}">${esc(m.ext.toUpperCase())}</span>
                 <span class="badge ${formulaClass(m.formula_hint)}">${esc(m.formula_hint)}</span>
                 ${shardChip}
@@ -2872,7 +2899,23 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
             </div>
             <div class="cat-foot" style="margin-top:6px">${btn}</div>
           </div>`;
-      }).join('');
+      };
+      const parts = [];
+      if (managed.length) {
+        const managedCards = managed.map(({ m, cat }) => {
+          if (cat && !usedCatIds.has(cat.id)) {
+            usedCatIds.add(cat.id);
+            return renderCatalogCard(cat);
+          }
+          return renderLocalRawCard(m, true);
+        }).join('');
+        parts.push(`<div class="muted" style="grid-column:1/-1;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;margin:0 0 2px;display:flex;justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:4px"><span>Descargados en click-click-chat / Catálogo</span><span class="mono">${managed.length}</span></div>${managedCards}`);
+      }
+      if (scanned.length) {
+        const topMargin = managed.length ? '12px' : '0';
+        parts.push(`<div class="muted" style="grid-column:1/-1;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;margin:${topMargin} 0 2px;display:flex;justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:4px"><span>Encontrados en disco</span><span class="mono">${scanned.length}</span></div>${scanned.map(m => renderLocalRawCard(m, false)).join('')}`);
+      }
+      grid.innerHTML = parts.join('');
     }
 
     /* ===== Explorador HuggingFace ===== */
@@ -6144,6 +6187,8 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       ['Instalados', 'Installed'],
       ['No instalados', 'Not installed'],
       ['No compatibles', 'Incompatible'],
+      ['Descargados en click-click-chat / Catálogo', 'Downloaded in click-click-chat / Catalog'],
+      ['Encontrados en disco', 'Found on disk'],
       ['HF Token (opcional, repos privados/gated)', 'HF Token (optional, private/gated repos)'],
       ['Pirate Face (BitTorrent acelerado)', 'Pirate Face (accelerated BitTorrent)'],
       ['Activar torrent', 'Enable torrent'],

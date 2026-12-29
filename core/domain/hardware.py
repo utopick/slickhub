@@ -139,6 +139,23 @@ def evaluate_model_fit(entry: dict[str, Any], hw: dict[str, Any]) -> dict[str, A
             "reason": "Modelo MLX exclusivo para macOS Apple Silicon (Metal / memoria unificada).",
         }
 
+    fn_low = str(entry.get("filename") or "").lower()
+    is_cuda_only = (
+        fn_low.endswith(".basalt")
+        or any(k in formula for k in ("basalt", "wizza", "qengine", "vllm", "sglang"))
+    )
+    if arch == "mlx" and is_cuda_only:
+        return {
+            "tier": "incompatible",
+            "recommended": False,
+            "label": "Solo NVIDIA CUDA",
+            "color": "off",
+            "disk_note": disk_note,
+            "size_gb": size_gb,
+            "is_moe": is_moe,
+            "reason": "Formato o motor exclusivo para GPUs NVIDIA CUDA (no funciona en Apple Silicon / MLX).",
+        }
+
     if size_gb <= 0:
         return {
             "tier": "variable",
@@ -152,30 +169,32 @@ def evaluate_model_fit(entry: dict[str, Any], hw: dict[str, Any]) -> dict[str, A
         }
 
     eff_vram = ram * 0.75 if arch == "mlx" else vram
+    mem_pool_moe = ram * 0.75 if arch == "mlx" else (vram * 0.75 + ram * 0.75)
+    mem_pool_slow = ram * 0.85 if arch == "mlx" else (vram * 0.6 + ram * 0.75)
 
     if eff_vram > 0 and size_gb <= eff_vram * 0.85:
         return {
             "tier": "vram",
             "recommended": True,
-            "label": "⚡ Cabe en VRAM",
+            "label": "⚡ Cabe en memoria unificada" if arch == "mlx" else "⚡ Cabe en VRAM",
             "color": "ok",
             "disk_note": disk_note,
             "size_gb": size_gb,
             "is_moe": is_moe,
-            "reason": f"~{size_gb} GB cabe cómodamente en {eff_vram:.1f} GB de VRAM disponible. {disk_note}".strip(),
+            "reason": f"~{size_gb} GB cabe cómodamente en {eff_vram:.1f} GB {'de memoria unificada útil' if arch == 'mlx' else 'de VRAM disponible'}. {disk_note}".strip(),
         }
     if eff_vram > 0 and size_gb <= eff_vram * 1.05:
         return {
             "tier": "tight",
             "recommended": True,
-            "label": "⚠ Justo en VRAM",
+            "label": "⚠ Justo en memoria" if arch == "mlx" else "⚠ Justo en VRAM",
             "color": "standby",
             "disk_note": disk_note,
             "size_gb": size_gb,
             "is_moe": is_moe,
-            "reason": f"~{size_gb} GB entra muy justo en {eff_vram:.1f} GB de VRAM (usa KV cache int8/q8 y contexto moderado). {disk_note}".strip(),
+            "reason": f"~{size_gb} GB entra muy justo en {eff_vram:.1f} GB {'de memoria unificada útil' if arch == 'mlx' else 'de VRAM'} (usa KV cache int8/q8 y contexto moderado). {disk_note}".strip(),
         }
-    if is_moe and size_gb <= (vram * 0.75 + ram * 0.75):
+    if is_moe and size_gb <= mem_pool_moe:
         return {
             "tier": "ram_offload",
             "recommended": True,
@@ -186,7 +205,7 @@ def evaluate_model_fit(entry: dict[str, Any], hw: dict[str, Any]) -> dict[str, A
             "is_moe": True,
             "reason": f"MoE (~{size_gb} GB) usable con offload de expertos a {ram:.0f} GB RAM + {vram:.0f} GB VRAM. {disk_note}".strip(),
         }
-    if size_gb <= (vram * 0.6 + ram * 0.75):
+    if size_gb <= mem_pool_slow:
         return {
             "tier": "ram_slow",
             "recommended": False,
