@@ -1161,15 +1161,15 @@
         </div>
         <div class="row" style="margin-bottom:10px">
           <div class="field" style="flex:1;min-width:120px"><label>Host</label><input id="connHost" value="127.0.0.1" style="width:100%" /></div>
-          <div class="field" style="width:70px"><label>Puerto</label><input id="connPort" value="8080" style="width:100%" /></div>
+          <div class="field" style="width:70px"><label>Puerto</label><input id="connPort" value="8765" style="width:100%" /></div>
           <div class="field" style="flex:1;min-width:90px"><label>Modelo</label><input id="connModel" value="qwen4" style="width:100%" /></div>
           <div class="field" style="width:80px"><label>API Key</label><input id="connKey" value="local" style="width:100%" /></div>
           <div class="field" style="width:90px"><label>Contexto</label><input id="connCtx" value="131072" style="width:100%" /></div>
         </div>
         <div class="row" style="margin-bottom:8px;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
           <label style="cursor:pointer;display:flex;align-items:center;gap:6px;font-size:11.5px">
-            <input type="checkbox" id="syncUseProxy" />
-            <span>Pasar por proxy del Hub (<code>:8765/v1</code>) para activar anti-bucle</span>
+            <input type="checkbox" id="syncUseProxy" checked />
+            <span>Pasar por proxy del Hub (<code>:8765/v1</code>) para telemetría, historial y anti-bucle</span>
           </label>
           <span class="muted" style="font-size:10.5px">Usa <code>127.0.0.1:8765</code> en local (sin token)</span>
         </div>
@@ -1801,48 +1801,134 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       </div>
     </section>
 
+    <!-- ================= TAB SWARM HEXAGONAL ================= -->
     <section class="page" id="page-swarm">
-      <div class="col">
-        <div class="card" id="swarmPinCard" style="display:none">
-          <div class="card-title"><span>🔐 Tu código de emparejamiento</span><span class="t-right mono muted" id="swarmPinCount">--</span></div>
-          <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
-            <div class="mono" id="swarmPinCode" style="font-size:38px;letter-spacing:12px;color:var(--mint)">····</div>
-            <div style="display:grid;gap:4px">
-              <span class="muted mono" id="swarmPinFails" style="font-size:11px">Fallos: 0 / 5</span>
-              <span class="mono" id="swarmPinLocked" style="font-size:11px;color:var(--red);display:none">Bloqueado hasta el próximo código</span>
+      <!-- Izquierda / Centro (70%): Mapa Hexagonal del Swarm -->
+      <div class="card swarm-canvas-card">
+        <div class="swarm-hud">
+          <div>
+            <div style="font-weight:700;font-size:14.5px;letter-spacing:-0.01em">Mapa Hexagonal del Swarm</div>
+            <div class="muted" style="font-size:11px">Visualización de topología distribuida, motores locales y enrutamiento LAN</div>
+          </div>
+          <div class="swarm-hud-pills">
+            <span class="badge ok mono" id="swarmLivePill">● Live</span>
+            <button class="swarm-toggle active" id="btnSwarmToggleFlow" type="button">⇄ Flujo de Tokens</button>
+            <button class="swarm-toggle active" id="btnSwarmToggleLat" type="button">◷ Latencias</button>
+            <button class="swarm-toggle" id="btnSwarmResetView" type="button">↻ Reset Vista</button>
+          </div>
+        </div>
+        <div class="swarm-svg-wrap" id="swarmSvgWrap">
+          <svg id="swarmHexSvg" viewBox="0 0 900 540" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Mapa Hexagonal del Swarm"></svg>
+        </div>
+        <div class="swarm-foot-strip">
+          <span id="swarmFootTraffic">Tráfico: --</span>
+          <span id="swarmFootPeers">0 nodos emparejados</span>
+          <span id="swarmFootAntiLoop">Anti-loop: --</span>
+          <span id="swarmFootSelf">--</span>
+        </div>
+      </div>
+
+      <!-- Derecha (30%): Inspector Táctico & Cola del Swarm -->
+      <div class="swarm-inspector">
+        <div class="card" id="swarmInspectorCard">
+          <div class="card-title">
+            <span>Inspector Táctico</span>
+            <span class="t-right badge ok" id="swarmInspBadge">--</span>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+            <div style="min-width:0;flex:1">
+              <div style="font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" id="swarmInspName">HUB ROUTER</div>
+              <div class="muted mono" style="font-size:11px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" id="swarmInspSub">--</div>
+              <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap" id="swarmInspBadges"></div>
             </div>
-            <button class="sm" id="btnSwarmRotate" type="button">↻ Nuevo código</button>
+            <svg width="68" height="68" viewBox="0 0 68 68" style="flex-shrink:0" id="swarmInspGauge">
+              <circle cx="34" cy="34" r="27" fill="none" stroke="#1e283b" stroke-width="6"/>
+              <circle id="swarmInspGaugeArc" cx="34" cy="34" r="27" fill="none" stroke="#3b82f6" stroke-width="6" stroke-linecap="round" stroke-dasharray="169.6" stroke-dashoffset="169.6" transform="rotate(-90 34 34)"/>
+              <text id="swarmInspGaugeTxt" x="34" y="34" text-anchor="middle" dominant-baseline="central" fill="#eaf0f8" font-family="var(--mono)" font-size="12" font-weight="700">--%</text>
+            </svg>
           </div>
-          <div class="muted" style="font-size:10.5px;margin-top:6px">El código rota cada 10 s. Máximo 5 intentos fallidos por código.</div>
-        </div>
-        <div class="card">
-          <div class="card-title"><span>📡 Equipos detectados en LAN</span><span class="t-right mono muted" id="swarmSelfName">--</span></div>
-          <div id="swarmDiscovered" style="display:grid;gap:7px"><span class="muted">Escaneando…</span></div>
-          <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap;align-items:center">
-            <input id="swarmManualUrl" placeholder="http://192.168.1.50:8765" style="flex:1;min-width:220px" />
-            <input id="swarmManualCode" placeholder="0000" maxlength="4" inputmode="numeric" class="mono" style="width:70px;text-align:center" />
-            <button class="sm mint-btn" id="btnSwarmManual" type="button">Emparejar por IP</button>
+          <div class="swarm-metrics-grid" style="margin-top:10px" id="swarmInspGrid">
+            <div class="swarm-metric-box"><span class="muted">TTFT</span><b class="mono" id="swarmInspM1">--</b></div>
+            <div class="swarm-metric-box"><span class="muted">Decode</span><b class="mono" id="swarmInspM2">--</b></div>
+            <div class="swarm-metric-box"><span class="muted">Modelos</span><b class="mono" id="swarmInspM3">--</b></div>
+            <div class="swarm-metric-box"><span class="muted">Puerto / LAN</span><b class="mono" id="swarmInspM4">--</b></div>
           </div>
-          <span class="muted mono" id="swarmManualMsg" style="font-size:10.5px;margin-top:6px;min-height:14px"></span>
+          <div class="chip-row" style="margin-top:8px" id="swarmInspChips"></div>
+          <div class="row" style="margin-top:8px" id="swarmInspActions"></div>
         </div>
+
         <div class="card">
-          <div class="card-title"><span>🤝 Nodos emparejados</span></div>
-          <div id="swarmPeers" style="display:grid;gap:7px"><span class="muted">Ninguno todavía.</span></div>
+          <div class="card-title">
+            <span>Enrutamiento &amp; Reglas</span>
+            <span class="t-right mono muted" id="swarmSelfName" style="font-size:10.5px">--</span>
+          </div>
+          <div class="swarm-rule-row">
+            <span>Protección Anti-Loop</span>
+            <label class="swarm-switch"><input type="checkbox" id="swarmAntiLoopEnabled" checked /><span class="swarm-slider"></span></label>
+          </div>
+          <div class="swarm-rule-row">
+            <span class="muted" style="font-size:11.5px">Máx. thinking (chars)</span>
+            <input type="number" id="swarmAntiLoopMaxThink" min="2000" max="100000" step="1000" value="18000" class="mono" style="width:92px;padding:3px 7px;font-size:11.5px;text-align:right" />
+          </div>
+          <div id="swarmPinCard" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <div>
+                <div class="muted" style="font-size:10.5px">Código PIN local</div>
+                <div class="mono" id="swarmPinCode" style="font-size:22px;letter-spacing:6px;color:var(--mint);line-height:1.2">····</div>
+              </div>
+              <div style="text-align:right">
+                <div class="mono muted" id="swarmPinCount" style="font-size:10.5px">--</div>
+                <div class="muted mono" id="swarmPinFails" style="font-size:10px">Fallos: 0 / 5</div>
+                <div class="mono" id="swarmPinLocked" style="font-size:10px;color:var(--red);display:none">Bloqueado</div>
+              </div>
+              <button class="sm" id="btnSwarmRotate" type="button" title="Generar nuevo PIN">↻</button>
+            </div>
+          </div>
         </div>
+
+        <div class="card" style="flex:1 1 auto;display:flex;flex-direction:column;min-height:140px">
+          <div class="card-title">
+            <span>Flujo en Vivo</span>
+            <span class="t-right mono muted" id="swarmFeedMeta" style="font-size:10px">--</span>
+          </div>
+          <div class="swarm-feed" id="swarmLiveFeed"><span class="muted">Cargando eventos...</span></div>
+        </div>
+
+        <button class="mint-btn" id="btnSwarmOpenPairModal" type="button" style="width:100%;padding:9px 12px;flex-shrink:0">+ Emparejar nuevo equipo (PIN)</button>
       </div>
     </section>
   </main>
 
   <!-- ================= MODALES & TOAST ================= -->
   <div class="modal-backdrop" id="swarmPairModal" onclick="if(event.target===this) closeSwarmPairModal()">
-    <div class="modal-box" style="max-width:340px">
-      <div class="modal-title" id="swarmPairTitle">Emparejar nodo</div>
-      <div class="muted mono" style="font-size:11.5px" id="swarmPairTarget">--</div>
-      <input id="swarmPairCode" class="mono" maxlength="4" inputmode="numeric" placeholder="0000" style="width:100%;text-align:center;font-size:26px;letter-spacing:10px;margin-top:12px" />
-      <div class="muted" id="swarmPairMsg" style="font-size:11px;margin-top:8px;min-height:15px"></div>
+    <div class="modal-box" style="max-width:440px">
+      <div class="modal-title" id="swarmPairTitle">Emparejar nodo LAN</div>
+      <div class="muted" style="font-size:11.5px;margin-bottom:10px">Selecciona un equipo detectado en LAN o introduce su IP y el PIN de 4 dígitos.</div>
+      <div id="swarmDiscovered" style="display:grid;gap:6px;margin-bottom:10px"><span class="muted">Escaneando…</span></div>
+      <div id="swarmPairSelectedWrap" style="display:none;margin-bottom:10px">
+        <div class="muted mono" style="font-size:11.5px" id="swarmPairTarget">--</div>
+        <input id="swarmPairCode" class="mono" maxlength="4" inputmode="numeric" placeholder="0000" style="width:100%;text-align:center;font-size:26px;letter-spacing:10px;margin-top:8px" />
+        <div class="muted" id="swarmPairMsg" style="font-size:11px;margin-top:6px;min-height:15px"></div>
+        <div class="modal-actions" style="margin-top:8px">
+          <button type="button" onclick="$('swarmPairSelectedWrap').style.display='none'">Atrás</button>
+          <button class="mint-btn" type="button" id="btnSwarmPairGo" onclick="submitSwarmPair()">Emparejar</button>
+        </div>
+      </div>
+      <div style="border-top:1px solid var(--border);padding-top:10px">
+        <div class="muted" style="font-size:11px;margin-bottom:6px">Emparejar manualmente por IP:</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <input id="swarmManualUrl" placeholder="http://192.168.1.50:8765" style="flex:1;min-width:190px" />
+          <input id="swarmManualCode" placeholder="0000" maxlength="4" inputmode="numeric" class="mono" style="width:70px;text-align:center" />
+          <button class="sm mint-btn" id="btnSwarmManual" type="button">Emparejar</button>
+        </div>
+        <span class="muted mono" id="swarmManualMsg" style="font-size:10.5px;margin-top:6px;display:block;min-height:14px"></span>
+      </div>
+      <div style="border-top:1px solid var(--border);padding-top:10px;margin-top:8px">
+        <div class="muted" style="font-size:11px;margin-bottom:6px">Nodos emparejados:</div>
+        <div id="swarmPeers" style="display:grid;gap:6px;max-height:130px;overflow-y:auto"><span class="muted">Ninguno todavía.</span></div>
+      </div>
       <div class="modal-actions">
-        <button onclick="closeSwarmPairModal()">Cancelar</button>
-        <button class="mint-btn" id="btnSwarmPairGo" onclick="submitSwarmPair()">Emparejar</button>
+        <button type="button" onclick="closeSwarmPairModal()">Cerrar</button>
       </div>
     </div>
   </div>
@@ -2004,6 +2090,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       try { localStorage.setItem('hub_active_tab', name); } catch (e) {}
       if (name === 'frontends') pollFrontends();
       if (name === 'start') pollFirstSteps();
+      if (name === 'history') { if (typeof pollHistoryTab === 'function') pollHistoryTab(); }
       if (name === 'swarm') { if (typeof startSwarmPoll === 'function') startSwarmPoll(); }
       else { if (typeof stopSwarmPoll === 'function') stopSwarmPoll(); }
     }
@@ -2022,7 +2109,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
 
     /* ===== Header: pill LAN clicable ===== */
     $('lanPill').addEventListener('click', () => {
-      const url = `http://${window._lanIp}:${window._basaltPort}/v1`;
+      const url = `http://${window._lanIp}:${window._hubPort || 8765}/v1`;
       copyText(url, null);
       const el = $('lanPillText');
       const old = el.textContent;
@@ -3768,6 +3855,11 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       const el = $(id);
       if (el) el.addEventListener('input', renderAgentSnippets);
     });
+    if ($('syncUseProxy')) $('syncUseProxy').addEventListener('change', () => {
+      const portInput = $('connPort');
+      if (portInput) portInput.value = String($('syncUseProxy').checked ? (window._hubPort || 8765) : (window._basaltPort || 8080));
+      renderAgentSnippets();
+    });
     $('btnCopyEndpoint').addEventListener('click', e => copyText($('connEndpointLabel').textContent, e.target));
     $('agentTabs').addEventListener('click', e => {
       const b = e.target.closest('.atab');
@@ -3789,7 +3881,8 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         setText('netBasaltPort', String(window._basaltPort));
         setText('lanPillText', `LAN · ${window._lanIp}:${window._hubPort}`);
         const portInput = $('connPort');
-        if (portInput && document.activeElement !== portInput) portInput.value = String(window._basaltPort);
+        const useProxy = !$('syncUseProxy') || $('syncUseProxy').checked;
+        if (portInput && document.activeElement !== portInput) portInput.value = String(useProxy ? (window._hubPort || 8765) : window._basaltPort);
         renderAgentSnippets();
       } catch (e) {}
     }
@@ -4923,13 +5016,267 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       switchTab('bench');
     });
 
-    /* ===== Swarm LAN (swar_design.md) ===== */
+    /* ===== Swarm LAN Hexagonal (swar_design.md) ===== */
     const _swarmIsLocal = ['127.0.0.1', 'localhost', '::1'].includes(location.hostname);
     let _swarmTimer = null, _swarmTick = 0, _swarmDiscovered = [], _swarmPaired = [], _swarmPairTarget = null;
+    let _swarmShowFlow = true, _swarmShowLat = true, _swarmSelectedId = 'hub-router';
+    let _swarmNodesMap = new Map(), _swarmSelf = {}, _swarmTel = {}, _swarmModelsData = {}, _swarmEnginesData = [], _swarmAntiLoopCfg = {};
+    let _swarmPiStatus = {}, _swarmHermesStatus = {};
+
+    function _hexPoints(cx, cy, r) {
+      const pts = [];
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 180) * (60 * i - 30);
+        pts.push(`${(cx + r * Math.cos(a)).toFixed(1)},${(cy + r * Math.sin(a)).toFixed(1)}`);
+      }
+      return pts.join(' ');
+    }
+
+    function _swarmNodeColors(tone, active) {
+      if (tone === 'mint') return { stroke: active ? '#3ce5b4' : '#24735e', fill: '#0b191a', glow: active ? 'rgba(60,229,180,0.38)' : 'none', badge: 'ok' };
+      if (tone === 'cobalt') return { stroke: active ? '#3b82f6' : '#254373', fill: '#0b1322', glow: active ? 'rgba(59,130,246,0.40)' : 'none', badge: 'ok' };
+      if (tone === 'amber') return { stroke: active ? '#f5b951' : '#7a5a24', fill: '#17140d', glow: active ? 'rgba(245,185,81,0.30)' : 'none', badge: 'standby' };
+      if (tone === 'violet') return { stroke: active ? '#a855f7' : '#532d78', fill: '#130e1e', glow: active ? 'rgba(168,85,247,0.35)' : 'none', badge: 'ok' };
+      return { stroke: '#2e3c54', fill: '#0d121c', glow: 'none', badge: 'off' };
+    }
+
+    function _renderSwarmHexMap() {
+      const svg = $('swarmHexSvg'); if (!svg) return;
+      _swarmNodesMap = new Map();
+      const cx = 450, cy = 270;
+      const nodes = [];
+      const links = [];
+
+      const gpu = (_swarmTel && _swarmTel.gpu) || {};
+      const vramUsedGb = gpu.vram_used_mb != null ? (gpu.vram_used_mb / 1024).toFixed(1) : '--';
+      const vramTotGb = gpu.vram_total_mb != null ? (gpu.vram_total_mb / 1024).toFixed(0) : '--';
+      const vramPct = (gpu.vram_used_mb && gpu.vram_total_mb) ? Math.round((gpu.vram_used_mb / gpu.vram_total_mb) * 100) : 0;
+
+      const endpoints = (_swarmModelsData && _swarmModelsData.endpoints) || [];
+      const onlineEps = endpoints.filter(e => e.online);
+      const localModels = (_swarmModelsData && _swarmModelsData.models) || [];
+      const activePeers = _swarmPaired.filter(p => p.live && p.live.online);
+
+      // Center node: HUB ROUTER
+      const hubNode = {
+        id: 'hub-router', x: cx, y: cy, r: 62, tone: 'cobalt', active: true,
+        title: 'HUB ROUTER', sub: `${window._lanIp || '127.0.0.1'}:${window._basaltPort || 8080}`,
+        foot: 'OPERATIVO', kind: 'hub',
+        metrics: { m1: `${onlineEps.length} activos`, m2: `${activePeers.length} peers`, m3: `${localModels.length} locales`, m4: `:${location.port || 8765}` },
+        pct: vramPct, chips: onlineEps.map(e => e.name), badge: 'OPERATIVO',
+      };
+      nodes.push(hubNode);
+
+      // Local GPU / Host node (top-left inner)
+      const gpuShort = (gpu.name || _swarmSelf.name || 'HOST LOCAL').replace(/NVIDIA GeForce /i, '').slice(0, 18);
+      nodes.push({
+        id: 'local-gpu', x: cx - 195, y: cy - 85, r: 52, tone: 'cobalt', active: !!gpu.vram_total_mb,
+        title: gpuShort, sub: `${vramUsedGb}/${vramTotGb} GB · ${gpu.temp_c != null ? Math.round(gpu.temp_c) + '°C' : '--'}`,
+        foot: gpu.draw_w != null ? `${Math.round(gpu.draw_w)} W` : (_swarmSelf.os || 'local'), kind: 'gpu',
+        metrics: { m1: gpu.temp_c != null ? `${Math.round(gpu.temp_c)} °C` : '--', m2: gpu.draw_w != null ? `${Math.round(gpu.draw_w)} W` : '--', m3: `${vramUsedGb}/${vramTotGb} GB`, m4: gpu.pstate || '--' },
+        pct: vramPct, chips: [gpu.name || 'Local Host'], badge: gpu.vram_total_mb ? 'ACTIVO' : 'CPU',
+      });
+      links.push({ from: 'local-gpu', to: 'hub-router', active: true, chip: gpu.vram_total_mb ? `${vramPct}% VRAM` : 'HOST', tone: 'cobalt' });
+
+      // Local engines (up to 3 slots around top/right inner ring)
+      const engSlots = [
+        { x: cx, y: cy - 158 },
+        { x: cx + 195, y: cy - 85 },
+        { x: cx + 195, y: cy + 85 },
+      ];
+      const engList = (_swarmEnginesData && _swarmEnginesData.length ? _swarmEnginesData : endpoints).slice(0, 3);
+      engList.forEach((eng, idx) => {
+        const ep = endpoints.find(e => (e.name || '').toLowerCase() === (eng.name || eng.id || '').toLowerCase()) || eng;
+        const isOn = !!(ep.online || eng.running);
+        const port = eng.port || (ep.url ? (ep.url.match(/:(\d+)/) || [])[1] : '--');
+        const models = ep.models || [];
+        const id = `eng-${eng.id || eng.name || idx}`;
+        const slot = engSlots[idx];
+        nodes.push({
+          id, x: slot.x, y: slot.y, r: 48, tone: isOn ? 'mint' : 'amber', active: isOn,
+          title: `${(eng.name || eng.id || 'MOTOR').toUpperCase().slice(0, 12)} :${port || '--'}`,
+          sub: isOn ? (models[0] ? String(models[0]).slice(0, 20) : 'Escuchando') : (eng.installed === false ? 'NO INSTALADO' : 'STANDBY'),
+          foot: isOn ? 'ACTIVO' : 'STANDBY', kind: 'engine', engineId: eng.id || eng.name, running: isOn,
+          metrics: { m1: isOn ? 'Online' : 'Standby', m2: models[0] ? String(models[0]).slice(0, 12) : '--', m3: `${models.length} cargados`, m4: `TCP :${port || '--'}` },
+          pct: isOn ? Math.max(25, vramPct) : 0, chips: models.slice(0, 4), badge: isOn ? 'ACTIVO' : 'STANDBY',
+        });
+        links.push({ from: 'hub-router', to: id, active: isOn, chip: isOn ? `:${port}` : 'Standby', tone: isOn ? 'mint' : 'muted' });
+      });
+
+      // Storage node (bottom-left inner)
+      nodes.push({
+        id: 'swarm-disk', x: cx - 195, y: cy + 85, r: 46, tone: 'muted', active: localModels.length > 0,
+        title: 'SWARM-DISCO', sub: `${localModels.length} modelos locales`,
+        foot: (_swarmModelsData.download_dir || 'models').split(/[\\/]/).filter(Boolean).pop() || 'disco', kind: 'disk',
+        metrics: { m1: `${localModels.length}`, m2: 'Local', m3: `${localModels.filter(m => m.ext === '.basalt').length} .basalt`, m4: `${localModels.filter(m => m.ext === '.gguf').length} .gguf` },
+        pct: Math.min(100, localModels.length * 10), chips: localModels.slice(0, 4).map(m => m.name), badge: 'ALMACÉN',
+      });
+      links.push({ from: 'swarm-disk', to: 'hub-router', active: false, chip: `${localModels.length} mod`, tone: 'muted' });
+
+      // Paired peers (bottom center / bottom right)
+      const peerSlots = [
+        { x: cx, y: cy + 162 },
+        { x: cx + 335, y: cy },
+        { x: cx - 335, y: cy },
+      ];
+      _swarmPaired.slice(0, 3).forEach((p, idx) => {
+        const lv = p.live || {};
+        const isOn = !!lv.online;
+        const slot = peerSlots[idx];
+        const id = `peer-${p.id}`;
+        const lat = lv.latency_ms != null ? `${lv.latency_ms} ms` : '--';
+        nodes.push({
+          id, x: slot.x, y: slot.y, r: 48, tone: isOn ? 'amber' : 'muted', active: isOn,
+          title: (p.name || 'PEER').toUpperCase().slice(0, 14),
+          sub: `${p.os || 'LAN'} · ${(p.base_url || '').replace(/^https?:\/\//, '')}`,
+          foot: isOn ? `${lat} · ${(lv.models || []).length} mod` : 'OFFLINE', kind: 'peer', peerIdx: idx,
+          metrics: { m1: lat, m2: isOn ? 'LAN OK' : 'Offline', m3: `${(lv.models || []).length} modelos`, m4: (p.base_url || '').replace(/^https?:\/\//, '').slice(0, 16) },
+          pct: isOn ? 100 : 0, chips: (lv.models || []).slice(0, 4).map(m => typeof m === 'string' ? m : (m.id || '')), badge: isOn ? 'LAN OK' : 'OFFLINE',
+        });
+        links.push({ from: 'hub-router', to: id, active: isOn, chip: isOn ? lat : 'offline', tone: isOn ? 'amber' : 'muted' });
+      });
+
+      // Outer ring: Agents (Hermes, Pi) + Pair Node Hex
+      const hermesOn = !!(_swarmHermesStatus && (_swarmHermesStatus.installed || _swarmHermesStatus.synced));
+      nodes.push({
+        id: 'agent-hermes', x: cx - 340, y: cy - 150, r: 44, tone: hermesOn ? 'violet' : 'muted', active: hermesOn,
+        title: 'HERMES AGENT', sub: hermesOn ? (_swarmHermesStatus.synced ? 'Sincronizado' : 'Instalado') : 'No detectado',
+        foot: hermesOn ? 'LISTO' : 'OPCIONAL', kind: 'agent',
+        metrics: { m1: hermesOn ? 'Listo' : '--', m2: 'CLI', m3: `${(_swarmHermesStatus.models || []).length} sync`, m4: 'Local /v1' },
+        pct: hermesOn ? 100 : 0, chips: ['Hermes CLI'], badge: hermesOn ? 'LISTO' : 'INACTIVO',
+      });
+      links.push({ from: 'agent-hermes', to: 'local-gpu', active: hermesOn, chip: 'Agente', tone: hermesOn ? 'violet' : 'muted' });
+
+      const piOn = !!(_swarmPiStatus && (_swarmPiStatus.installed || _swarmPiStatus.synced));
+      nodes.push({
+        id: 'agent-pi', x: cx - 340, y: cy + 150, r: 44, tone: piOn ? 'violet' : 'muted', active: piOn,
+        title: 'PI CODING', sub: piOn ? (_swarmPiStatus.synced ? 'Sincronizado' : 'Instalado') : 'No detectado',
+        foot: piOn ? 'LISTO' : 'OPCIONAL', kind: 'agent',
+        metrics: { m1: piOn ? 'Listo' : '--', m2: 'Agent', m3: `${(_swarmPiStatus.models || []).length} sync`, m4: 'Local /v1' },
+        pct: piOn ? 100 : 0, chips: ['Pi Agent'], badge: piOn ? 'LISTO' : 'INACTIVO',
+      });
+      links.push({ from: 'agent-pi', to: 'hub-router', active: piOn, chip: 'Agente', tone: piOn ? 'violet' : 'muted' });
+
+      // Pair New Node dashed hex (bottom-right)
+      nodes.push({
+        id: 'pair-new', x: cx + 340, y: cy + 155, r: 45, tone: 'dashed', active: false,
+        title: '+ EMPAREJAR NODO', sub: `${_swarmDiscovered.length} en LAN`, foot: 'PIN 4 dígitos', kind: 'pair',
+      });
+      links.push({ from: 'hub-router', to: 'pair-new', active: false, dashed: true, chip: '', tone: 'muted' });
+
+      nodes.forEach(n => _swarmNodesMap.set(n.id, n));
+
+      // Build SVG
+      let out = `<defs>
+        <pattern id="swarmHexGrid" width="56" height="48.5" patternUnits="userSpaceOnUse">
+          <polygon points="28,1 55,13 55,36 28,48 1,36 1,13" fill="none" stroke="#152033" stroke-width="0.8"/>
+        </pattern>
+        <filter id="swarmGlow" x="-30%" y="-30%" width="160%" height="160%">
+          <feDropShadow dx="0" dy="0" stdDeviation="6" flood-color="#3b82f6" flood-opacity="0.35"/>
+        </filter>
+      </defs>
+      <rect width="900" height="540" fill="url(#swarmHexGrid)" opacity="0.55"/>`;
+
+      // Links
+      links.forEach(lk => {
+        const a = _swarmNodesMap.get(lk.from), b = _swarmNodesMap.get(lk.to);
+        if (!a || !b) return;
+        const stroke = lk.tone === 'mint' ? '#3ce5b4' : lk.tone === 'cobalt' ? '#3b82f6' : lk.tone === 'amber' ? '#f5b951' : lk.tone === 'violet' ? '#a855f7' : '#253349';
+        const cls = (lk.active && _swarmShowFlow) ? 'swarm-link-active' : '';
+        const dash = lk.dashed ? 'stroke-dasharray="4 4"' : '';
+        out += `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${stroke}" stroke-width="${lk.active ? 2 : 1.2}" stroke-opacity="${lk.active ? 0.85 : 0.45}" class="${cls}" ${dash}/>`;
+        if (_swarmShowLat && lk.chip) {
+          const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+          out += `<g transform="translate(${mx},${my})">
+            <rect x="-28" y="-9" width="56" height="18" rx="5" fill="#0b111c" stroke="${stroke}" stroke-opacity="0.55" stroke-width="0.9"/>
+            <text x="0" y="3" text-anchor="middle" fill="#cbd5e1" font-family="var(--mono)" font-size="8.5">${esc(lk.chip)}</text>
+          </g>`;
+        }
+      });
+
+      // Hex nodes
+      nodes.forEach(n => {
+        const isSel = n.id === _swarmSelectedId;
+        if (n.tone === 'dashed') {
+          out += `<g class="swarm-hex-node" onclick="openSwarmPairModal()">
+            <polygon class="hex-poly" points="${_hexPoints(n.x, n.y, n.r)}" fill="#0a0f18" stroke="#334155" stroke-width="1.5" stroke-dasharray="5 4"/>
+            <text x="${n.x}" y="${n.y - 4}" text-anchor="middle" fill="#94a3b8" font-family="var(--sans)" font-size="10" font-weight="700">${esc(n.title)}</text>
+            <text x="${n.x}" y="${n.y + 12}" text-anchor="middle" fill="#64748b" font-family="var(--mono)" font-size="8.5">${esc(n.sub)}</text>
+          </g>`;
+          return;
+        }
+        const c = _swarmNodeColors(n.tone, n.active);
+        const selRing = isSel ? `<polygon points="${_hexPoints(n.x, n.y, n.r + 5)}" fill="none" stroke="#fff" stroke-opacity="0.45" stroke-width="1.4" stroke-dasharray="4 3"/>` : '';
+        out += `<g class="swarm-hex-node" onclick="selectSwarmNode('${esc(n.id)}')" ${n.active ? 'filter="url(#swarmGlow)"' : ''}>
+          ${selRing}
+          <polygon class="hex-poly" points="${_hexPoints(n.x, n.y, n.r)}" fill="${c.fill}" stroke="${c.stroke}" stroke-width="${isSel ? 2.4 : 1.7}"/>
+          <text x="${n.x}" y="${n.y - 10}" text-anchor="middle" fill="#eaf0f8" font-family="var(--mono)" font-size="${n.r > 55 ? 11 : 9.5}" font-weight="700">${esc(n.title)}</text>
+          <text x="${n.x}" y="${n.y + 6}" text-anchor="middle" fill="#94a3b8" font-family="var(--mono)" font-size="8.5">${esc(n.sub)}</text>
+          <text x="${n.x}" y="${n.y + 22}" text-anchor="middle" fill="${c.stroke}" font-family="var(--mono)" font-size="8" font-weight="700">${esc(n.foot)}</text>
+        </g>`;
+      });
+
+      svg.innerHTML = out;
+      setText('swarmFootTraffic', `Motores activos: ${onlineEps.length} · Modelos: ${localModels.length}`);
+      setText('swarmFootPeers', `${_swarmPaired.length} nodos emparejados (${activePeers.length} online)`);
+      setText('swarmFootAntiLoop', `Anti-loop: ${_swarmAntiLoopCfg.enabled !== false ? 'Activo' : 'Desactivado'}`);
+      setText('swarmFootSelf', `Nodo: ${_swarmSelf.name || '--'}`);
+      selectSwarmNode(_swarmSelectedId);
+    }
+
+    function selectSwarmNode(id) {
+      const n = _swarmNodesMap.get(id) || _swarmNodesMap.get('hub-router');
+      if (!n) return;
+      _swarmSelectedId = n.id;
+      setText('swarmInspName', n.title);
+      setText('swarmInspSub', n.sub);
+      const b = $('swarmInspBadge');
+      if (b) { b.textContent = n.badge || '--'; b.className = `t-right badge ${n.active ? 'ok' : 'standby'}`; }
+      const pct = Math.max(0, Math.min(100, Number(n.pct || 0)));
+      const circ = 169.6;
+      const arc = $('swarmInspGaugeArc');
+      if (arc) arc.setAttribute('stroke-dashoffset', (circ * (1 - pct / 100)).toFixed(1));
+      setText('swarmInspGaugeTxt', `${pct}%`);
+
+      const m = n.metrics || {};
+      setText('swarmInspM1', m.m1 || '--');
+      setText('swarmInspM2', m.m2 || '--');
+      setText('swarmInspM3', m.m3 || '--');
+      setText('swarmInspM4', m.m4 || '--');
+      setHtml('swarmInspChips', (n.chips || []).map(c => `<span class="badge formula">${esc(c)}</span>`).join(''));
+
+      const act = $('swarmInspActions');
+      if (act) {
+        if (n.kind === 'engine' && n.engineId) {
+          act.innerHTML = `<button class="sm ${n.running ? 'danger' : 'mint-btn'}" type="button" onclick="swarmToggleEngine('${esc(n.engineId)}', ${!n.running})">${n.running ? '■ Detener' : '▶ Iniciar'}</button>
+            <button class="sm" type="button" onclick="switchTab('bench')">Probar en Benchmark</button>`;
+        } else if (n.kind === 'peer' && n.peerIdx != null) {
+          act.innerHTML = `<button class="sm danger" type="button" onclick="unpairSwarm(${n.peerIdx})">Desvincular peer</button>
+            <button class="sm" type="button" onclick="switchTab('bench')">Probar en Benchmark</button>`;
+        } else {
+          act.innerHTML = `<button class="sm" type="button" onclick="switchTab('engines')">Gestionar Motores</button>
+            <button class="sm" type="button" onclick="switchTab('models')">Ver Modelos</button>`;
+        }
+      }
+    }
+
+    async function swarmToggleEngine(eid, start) {
+      try {
+        await fetch(`/api/engines/${encodeURIComponent(eid)}/${start ? 'start' : 'stop'}`, { method: 'POST' });
+        setTimeout(refreshSwarmStatus, 800);
+      } catch (e) { console.error(e); }
+    }
+
+    function openSwarmPairModal() {
+      const m = $('swarmPairModal');
+      if (m) m.classList.add('open');
+    }
+
     function startSwarmPoll() {
       if (_swarmTimer) return;
-      if (_swarmIsLocal) $('swarmPinCard').style.display = '';
+      if (_swarmIsLocal && $('swarmPinCard')) $('swarmPinCard').style.display = '';
       refreshSwarm();
+      loadSwarmAntiLoop();
       _swarmTimer = setInterval(() => {
         _swarmTick++;
         if (_swarmIsLocal) refreshSwarmPin();
@@ -4951,35 +5298,109 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
     }
     async function refreshSwarmStatus() {
       try {
-        const r = await fetch('/api/swarm/status');
+        const [swRes, telRes, modRes, engRes, logRes, piRes, hmRes] = await Promise.all([
+          fetch('/api/swarm/status'),
+          fetch('/api/telemetry'),
+          fetch('/api/models'),
+          fetch('/api/engines/manage'),
+          fetch('/api/gpu/logs?limit=15'),
+          fetch('/api/pi/status'),
+          fetch('/api/hermes/status'),
+        ]);
+        if (swRes.ok) {
+          const d = await swRes.json();
+          _swarmSelf = d.self || {};
+          setText('swarmSelfName', `${_swarmSelf.name || '--'} · ${_swarmSelf.os || ''}`);
+          _swarmDiscovered = d.discovered_peers || [];
+          const dd = $('swarmDiscovered');
+          if (dd) dd.innerHTML = _swarmDiscovered.length ? _swarmDiscovered.map((p, i) => `
+            <div style="display:flex;align-items:center;gap:8px;padding:7px 9px;border:1px solid var(--border-hi);border-radius:9px">
+              <span style="flex:1;min-width:0">${esc(p.name)} <span class="muted mono" style="font-size:10.5px">· ${esc(p.os || '?')} · ${esc(p.base_url)}</span></span>
+              <button class="sm mint-btn" type="button" onclick="openSwarmPair(${i})">Emparejar</button>
+            </div>`).join('') : '<span class="muted">Nadie detectado todavía (beacons UDP cada 5 s).</span>';
+          _swarmPaired = d.paired_peers || [];
+          const pp = $('swarmPeers');
+          if (pp) pp.innerHTML = _swarmPaired.length ? _swarmPaired.map((p, i) => {
+            const lv = p.live || {};
+            return `
+            <div style="display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:9px;border:1px solid ${lv.online ? 'var(--mint)' : 'var(--border-hi)'};${lv.online ? '' : 'opacity:.65'}">
+              <span style="flex:1;min-width:0">${esc(p.name)} <span class="muted mono" style="font-size:10.5px">· ${esc(p.os || '?')} · ${esc(p.base_url)}${lv.online ? ` · ${lv.latency_ms != null ? lv.latency_ms : '--'} ms · ${(lv.models || []).length} modelo(s)` : ' · offline'}</span></span>
+              <button class="sm danger" type="button" onclick="unpairSwarm(${i})">Desvincular</button>
+            </div>`;
+          }).join('') : '<span class="muted">Ningún nodo emparejado todavía.</span>';
+        }
+        if (telRes.ok) _swarmTel = await telRes.json();
+        if (modRes.ok) _swarmModelsData = await modRes.json();
+        if (engRes.ok) { const ed = await engRes.json(); _swarmEnginesData = ed.engines || []; }
+        if (piRes.ok) _swarmPiStatus = await piRes.json();
+        if (hmRes.ok) _swarmHermesStatus = await hmRes.json();
+        if (logRes.ok) {
+          const lg = await logRes.json();
+          const logs = lg.logs || [];
+          const feed = $('swarmLiveFeed');
+          if (feed) {
+            feed.innerHTML = logs.length ? logs.map(l => {
+              const t = new Date((l.ts || 0) * 1000).toLocaleTimeString();
+              const col = l.level === 'error' ? 'var(--red)' : l.level === 'warn' ? 'var(--amber)' : 'var(--mint)';
+              return `<div><span class="muted">${t}</span> <span style="color:${col}">${esc(l.event)}</span> ${esc(l.details || '')}</div>`;
+            }).join('') : '<span class="muted">Sin eventos recientes.</span>';
+          }
+          setText('swarmFeedMeta', `${logs.length} eventos`);
+        }
+        _renderSwarmHexMap();
+      } catch (e) { console.error(e); }
+    }
+
+    async function loadSwarmAntiLoop() {
+      try {
+        const r = await fetch('/api/anti-loop/config');
         if (!r.ok) return;
         const d = await r.json();
-        setText('swarmSelfName', `${(d.self && d.self.name) || '--'} · ${(d.self && d.self.os) || ''}`);
-        _swarmDiscovered = d.discovered_peers || [];
-        const dd = $('swarmDiscovered');
-        if (dd) dd.innerHTML = _swarmDiscovered.length ? _swarmDiscovered.map((p, i) => `
-          <div style="display:flex;align-items:center;gap:8px;padding:7px 9px;border:1px solid var(--border-hi);border-radius:9px">
-            <span style="flex:1;min-width:0">${esc(p.name)} <span class="muted mono" style="font-size:10.5px">· ${esc(p.os || '?')} · ${esc(p.base_url)}</span></span>
-            <button class="sm mint-btn" type="button" onclick="openSwarmPair(${i})">Emparejar</button>
-          </div>`).join('') : '<span class="muted">Nadie detectado todavía (beacons UDP cada 5 s).</span>';
-        _swarmPaired = d.paired_peers || [];
-        const pp = $('swarmPeers');
-        if (pp) pp.innerHTML = _swarmPaired.length ? _swarmPaired.map((p, i) => {
-          const lv = p.live || {};
-          return `
-          <div style="display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:9px;border:1px solid ${lv.online ? 'var(--mint)' : 'var(--border-hi)'};${lv.online ? '' : 'opacity:.65'}">
-            <span style="flex:1;min-width:0">${esc(p.name)} <span class="muted mono" style="font-size:10.5px">· ${esc(p.os || '?')} · ${esc(p.base_url)}${lv.online ? ` · ${lv.latency_ms != null ? lv.latency_ms : '--'} ms · ${(lv.models || []).length} modelo(s)` : ' · offline'}</span></span>
-            <button class="sm danger" type="button" onclick="unpairSwarm(${i})">Desvincular</button>
-          </div>`;
-        }).join('') : '<span class="muted">Ningún nodo emparejado todavía. Comparte tu código o empareja por IP.</span>';
+        _swarmAntiLoopCfg = d.settings || {};
+        if ($('swarmAntiLoopEnabled')) $('swarmAntiLoopEnabled').checked = _swarmAntiLoopCfg.enabled !== false;
+        if ($('swarmAntiLoopMaxThink') && _swarmAntiLoopCfg.max_thinking_chars) $('swarmAntiLoopMaxThink').value = _swarmAntiLoopCfg.max_thinking_chars;
       } catch (e) {}
     }
+    async function saveSwarmAntiLoop() {
+      try {
+        const body = {
+          enabled: !!$('swarmAntiLoopEnabled')?.checked,
+          max_thinking_chars: parseInt($('swarmAntiLoopMaxThink')?.value || '18000', 10) || 18000,
+        };
+        const r = await fetch('/api/anti-loop/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        if (r.ok) {
+          const d = await r.json();
+          _swarmAntiLoopCfg = d.settings || body;
+          _renderSwarmHexMap();
+          showInfoToast('Reglas Anti-Loop guardadas');
+        }
+      } catch (e) {}
+    }
+    if ($('swarmAntiLoopEnabled')) $('swarmAntiLoopEnabled').addEventListener('change', saveSwarmAntiLoop);
+    if ($('swarmAntiLoopMaxThink')) $('swarmAntiLoopMaxThink').addEventListener('change', saveSwarmAntiLoop);
+    if ($('btnSwarmOpenPairModal')) $('btnSwarmOpenPairModal').addEventListener('click', openSwarmPairModal);
+    if ($('btnSwarmToggleFlow')) $('btnSwarmToggleFlow').addEventListener('click', e => {
+      _swarmShowFlow = !_swarmShowFlow;
+      e.target.classList.toggle('active', _swarmShowFlow);
+      _renderSwarmHexMap();
+    });
+    if ($('btnSwarmToggleLat')) $('btnSwarmToggleLat').addEventListener('click', e => {
+      _swarmShowLat = !_swarmShowLat;
+      e.target.classList.toggle('active', _swarmShowLat);
+      _renderSwarmHexMap();
+    });
+    if ($('btnSwarmResetView')) $('btnSwarmResetView').addEventListener('click', () => {
+      _swarmSelectedId = 'hub-router';
+      _renderSwarmHexMap();
+    });
+
     function openSwarmPair(i) {
       _swarmPairTarget = (_swarmDiscovered[i] || {}).base_url || null;
       if (!_swarmPairTarget) return;
       setText('swarmPairTarget', _swarmPairTarget);
       setText('swarmPairMsg', '');
       $('swarmPairCode').value = '';
+      if ($('swarmPairSelectedWrap')) $('swarmPairSelectedWrap').style.display = '';
       $('swarmPairModal').classList.add('open');
       $('swarmPairCode').focus();
     }
@@ -5002,7 +5423,11 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       if (!/^\d{4}$/.test(code)) { setText('swarmPairMsg', 'El código debe tener 4 dígitos.'); return; }
       setText('swarmPairMsg', 'Emparejando…');
       const res = await _swarmInitiate(_swarmPairTarget, code, 'btnSwarmPairGo');
-      if (res.ok) { setText('swarmPairMsg', '✓ Emparejado'); closeSwarmPairModal(); refreshSwarmStatus(); }
+      if (res.ok) {
+        setText('swarmPairMsg', '✓ Emparejado');
+        if ($('swarmPairSelectedWrap')) $('swarmPairSelectedWrap').style.display = 'none';
+        refreshSwarmStatus();
+      }
       else setText('swarmPairMsg', res.error);
     }
     async function pairSwarmManual() {
@@ -5084,6 +5509,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       safePoll(pollPiStatus, 20000, ['bench']);
       safePoll(pollHermesStatus, 20000, ['bench']);
       safePoll(pollGpuTab, 6000, ['gpu']);
+      safePoll(pollHistoryTab, 12000, ['history']);
       // Refresh the newly active tab immediately when switching tabs
       if ($('tabNav')) {
         $('tabNav').addEventListener('click', ev => {
@@ -5094,6 +5520,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
           else if (t === 'engines') { pollEngineMgr(true); pollBasaltLive(); pollBasaltConfig(); }
           else if (t === 'models') { pollDownloads(); loadCatalog(); refreshModels(); }
           else if (t === 'bench') { pollPiStatus(); pollHermesStatus(); refreshModels(); pollEfficiencyBoard(); }
+          else if (t === 'history') { pollHistoryTab(); }
           else if (t === 'gpu') { pollGpuTab(); pollGpuPower(); }
           else if (t === 'settings') { loadConfig(); pollNetwork(); pollStorageInfo(); }
         });

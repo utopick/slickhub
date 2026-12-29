@@ -3148,7 +3148,7 @@ async def _collect_sync_providers(
     use_proxy: bool | None = None,
 ) -> dict[str, Any]:
     cfg = load_config()
-    via_proxy = bool(cfg.get("sync_via_proxy", False)) if use_proxy is None else bool(use_proxy)
+    via_proxy = bool(cfg.get("sync_via_proxy", True)) if use_proxy is None else bool(use_proxy)
     detected_lan = _detect_lan_ip()
     raw_host = host.strip()
     lan_host = raw_host or detected_lan
@@ -3248,7 +3248,8 @@ async def get_pi_status() -> dict[str, Any]:
         for pkey, pval in available_providers.items()
     }
 
-    in_sync = cfg_exists and not cfg_error and all(
+    want_proxy = bool(cfg.get("sync_via_proxy", True))
+    in_sync = cfg_exists and not cfg_error and (not want_proxy or all_proxy) and all(
         set(mids).issubset(set(configured_providers.get(pkey, [])))
         for pkey, mids in available_ids.items()
     )
@@ -3264,7 +3265,7 @@ async def get_pi_status() -> dict[str, Any]:
         "via_proxy_map": via_proxy_map,
         "via_proxy": all_proxy,
         "any_via_proxy": any_proxy,
-        "sync_via_proxy": bool(cfg.get("sync_via_proxy", False)),
+        "sync_via_proxy": bool(cfg.get("sync_via_proxy", True)),
         "hub_port": swarm.HUB_PORT,
         "available_providers": available_ids,
         "in_sync": in_sync,
@@ -3596,7 +3597,8 @@ async def get_hermes_status() -> dict[str, Any]:
         for pkey, pval in raw_available.items()
     }
 
-    in_sync = cfg_exists and not cfg_error and bool(available_ids) and all(
+    want_proxy = bool(cfg.get("sync_via_proxy", True))
+    in_sync = cfg_exists and not cfg_error and bool(available_ids) and (not want_proxy or all_proxy) and all(
         set(mids).issubset(set(configured_providers.get(hkey, [])))
         for hkey, mids in available_ids.items()
     )
@@ -3612,7 +3614,7 @@ async def get_hermes_status() -> dict[str, Any]:
         "via_proxy_map": via_proxy_map,
         "via_proxy": all_proxy,
         "any_via_proxy": any_proxy,
-        "sync_via_proxy": bool(cfg.get("sync_via_proxy", False)),
+        "sync_via_proxy": bool(cfg.get("sync_via_proxy", True)),
         "hub_port": swarm.HUB_PORT,
         "available_providers": available_ids,
         "in_sync": in_sync,
@@ -6018,7 +6020,22 @@ async def test_model(req: TestPromptRequest) -> StreamingResponse:
             approx_tokens = max(chunks, round(chars / 4))
             tps = round(approx_tokens / gen_s, 1) if approx_tokens else 0.0
             # ponytail: reuse the token-event path so the GPU tab efficiency chart gets data
-            await _record_token_event("hub", req.model, 0, approx_tokens, gen_s, tps)
+            await _record_token_event(req.formula or "hub", req.model, 0, approx_tokens, gen_s, tps)
+            await asyncio.to_thread(
+                _record_request_event,
+                agent="Benchmark",
+                engine=req.formula or "hub",
+                model=req.model,
+                ttft_ms=ttft_ms,
+                duration_ms=total_s * 1000.0,
+                prompt_tokens=0,
+                completion_tokens=approx_tokens,
+                tok_s=tps,
+                status="OK" if approx_tokens > 0 else "ERROR",
+                status_code=200,
+                prompt_preview=req.prompt[:400],
+                response_preview="".join(full_text)[:400],
+            )
             yield json.dumps(
                 {
                     "type": "done",
