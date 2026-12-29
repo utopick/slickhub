@@ -1654,8 +1654,10 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
 
     /* ===== Navegación por pestañas (localStorage + Alt+1..8) ===== */
     const TAB_ORDER = ['start', 'panel', 'engines', 'models', 'bench', 'frontends', 'settings', 'gpu', 'swarm'];
+    let activeTab = 'panel';
     function switchTab(name) {
       if (!TAB_ORDER.includes(name)) name = 'start';
+      activeTab = name;
       document.querySelectorAll('.navtab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
       document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + name));
       try { localStorage.setItem('hub_active_tab', name); } catch (e) {}
