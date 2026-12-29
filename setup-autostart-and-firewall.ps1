@@ -13,15 +13,16 @@ $ErrorActionPreference = "Stop"
 $hubDir = $PSScriptRoot
 $aiRoot = if (Test-Path "D:\") { "D:\AI" } else { Join-Path $HOME "AI" }
 
-# 1) Acceso directo en carpeta de Inicio de Windows (sin ventana CMD visible, con ruta absoluta)
+# 1) Acceso directo en carpeta de Inicio de Windows (arranca el icono systray sin ventana CMD visible)
 $startupDir = [Environment]::GetFolderPath("Startup")
 $vbsTarget  = Join-Path $startupDir "LocalAIHub-LAN.vbs"
+$trayScript = Join-Path $hubDir "start-tray.ps1"
 $hubVbsContent = @"
 Set sh = CreateObject("WScript.Shell")
-sh.Run "cmd /c cd /d ""$hubDir"" && uv run uvicorn server:app --host 0.0.0.0 --port 8765", 0, False
+sh.Run "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""$trayScript""", 0, False
 "@
 Set-Content -Path $vbsTarget -Value $hubVbsContent -Encoding ASCII
-Write-Host "[OK] Local AI Hub añadido al inicio de Windows: $vbsTarget" -ForegroundColor Green
+Write-Host "[OK] click-click-chat (systray) añadido al inicio de Windows: $vbsTarget" -ForegroundColor Green
 
 # 2) Opcional: añadir Basalt-Ada en modo lazy si está instalado y tiene un modelo .basalt descargado
 $basaltDir = Join-Path $aiRoot "basalt-ada\basalt-v0.11.0-ada.3-windows-x64"

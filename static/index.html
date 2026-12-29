@@ -2465,6 +2465,15 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       await pollDownloads();
     }
 
+    async function dlChooseSource(id, choice) {
+      await fetch(`/api/downloads/${id}/choose-source`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ choice }),
+      });
+      await pollDownloads();
+    }
+
     function renderDlRow(item) {
       const st = item.status;
       const badgeCls = st === 'downloading' ? 'formula' : st === 'queued' || st === 'paused' ? 'standby' : 'off';
@@ -2477,8 +2486,20 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       else if (st === 'queued') {
         btns.push(`<button class="sm mint-btn" title="Iniciar ahora sin esperar cola" onclick="dlAction('${item.id}','start-now')">▶ Ya</button>`);
         btns.push(`<button class="sm" onclick="dlAction('${item.id}','pause')">⏸</button>`);
-      } else if (st === 'paused' || st === 'error') btns.push(`<button class="sm mint-btn" onclick="dlAction('${item.id}','resume')">▶ Reanudar</button>`);
+      } else if ((st === 'paused' || st === 'error') && !item.stale_choice_required) {
+        btns.push(`<button class="sm mint-btn" onclick="dlAction('${item.id}','resume')">▶ Reanudar</button>`);
+      }
       btns.push(`<button class="sm danger" onclick="dlAction('${item.id}','delete')">✕</button>`);
+      const sw = item.stale_warning;
+      const staleBox = sw
+        ? `<div class="row" style="margin-top:5px;padding:6px 8px;border:1px solid var(--amber);border-radius:6px;background:rgba(251,191,36,0.08);justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">
+             <span style="font-size:11px;color:var(--amber)">⚠ Torrent stale: rev <code>${esc((sw.torrent_rev || '?').slice(0,12))}</code> vs HuggingFace <code>${esc((sw.hf_rev || '?').slice(0,12))}</code></span>
+             <span class="row" style="gap:5px">
+               <button class="sm mint-btn" type="button" title="Descargar la revisión del swarm vía BitTorrent" onclick="dlChooseSource('${item.id}','torrent')">⚡ Usar Torrent</button>
+               <button class="sm primary" type="button" title="Descargar la última revisión desde HuggingFace vía HTTP" onclick="dlChooseSource('${item.id}','http')">↓ Usar HTTP (HF)</button>
+             </span>
+           </div>`
+        : '';
       return `
         <div class="dl-item">
           <div class="dl-head">
@@ -2489,6 +2510,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
             </div>
             <div class="row" style="gap:4px;flex-shrink:0">${btns.join('')}</div>
           </div>
+          ${staleBox}
           ${renderDualBar(item)}
           <div class="dl-meta">
             <span>${esc(item.downloaded_human)} / ${esc(item.total_human)} (${item.pct}%)</span>

@@ -4109,13 +4109,13 @@ def _probe_disk_speed_mb_s(dl_dir: Path) -> float | None:
 
 
 def _detect_hw_profile(dl_dir: Path) -> dict[str, Any]:
-    sample = _sample_gpu_sync() if not _gpu_name_cache else None
+    sample = _sample_gpu_sync()
     gpu_name = (sample or {}).get("name") or _gpu_name_cache or ""
     gpu_arch = _detect_gpu_arch(gpu_name)
     vram_total_mb = (sample or {}).get("vram_total_mb")
     if not vram_total_mb:
         try:
-            with sqlite3.connect(DB_PATH) as conn:
+            with sqlite3.connect(TELEMETRY_PATH) as conn:
                 row = conn.execute(
                     "SELECT vram_total_mb FROM gpu_samples WHERE vram_total_mb > 0 ORDER BY ts DESC LIMIT 1"
                 ).fetchone()
@@ -4453,6 +4453,12 @@ async def pirateface_status() -> dict[str, Any]:
     }
 
 
+_PF_STALE_RE = re.compile(
+    r"\bstale\b.*?revision\s+([0-9a-f]{7,40}).*?(?:newer one,?\s*|vs\.?\s*)([0-9a-f]{7,40})",
+    re.IGNORECASE,
+)
+
+
 async def _run_pirateface_download(dl_id: str) -> None:
     item = _downloads.get(dl_id)
     if not item:
@@ -4541,6 +4547,23 @@ async def _run_pirateface_download(dl_id: str) -> None:
                     continue
 
                 item["source_msg"] = line[:180]
+                m_stale = _PF_STALE_RE.search(line)
+                if m_stale or ("stale " in line.lower() and "revision" in line.lower()):
+                    t_rev = m_stale.group(1) if m_stale else ""
+                    hf_rev = m_stale.group(2) if m_stale else ""
+                    item["stale_warning"] = {
+                        "message": line[:220],
+                        "torrent_rev": t_rev,
+                        "hf_rev": hf_rev,
+                    }
+                    if not item.get("allow_stale"):
+                        item["stale_choice_required"] = True
+                        item["source_msg"] = (
+                            f"Torrent desactualizado (rev {t_rev or '?'} vs HF {hf_rev or '?'}). "
+                            "Elige Usar Torrent o Usar HTTP (HF)."
+                        )
+                        _terminate_proc(proc)
+                        return -998, ""
                 old_dl = int(item.get("downloaded_bytes") or 0)
                 m_pct = _PF_PCT_RE.search(line)
                 if m_pct:
@@ -4609,6 +4632,13 @@ async def _run_pirateface_download(dl_id: str) -> None:
     try:
         rc, last_err = await asyncio.to_thread(_run_blocking)
         flag = _dl_cancel_flags.get(dl_id)
+        if rc == -998:
+            item["status"] = "paused"
+            item["speed_mbs"] = 0.0
+            item["eta_s"] = None
+            item["error"] = None
+            save_downloads()
+            return
         if flag == "pause" or rc == -999:
             item["status"] = "paused" if flag == "pause" else "canceled"
             item["speed_mbs"] = 0.0
@@ -5097,6 +5127,46 @@ async def pause_download(dl_id: str) -> dict[str, Any]:
     item["speed_mbs"] = 0.0
     item["connections"] = 0
     _terminate_proc(_dl_procs.get(dl_id))
+    save_downloads()
+    _pump_download_queue()
+    return {"ok": True, "download": _serialize_download(item)}
+
+
+class ChooseSourceRequest(BaseModel):
+    choice: str  # "torrent" | "http"
+
+
+@app.post("/api/downloads/{dl_id}/choose-source")
+async def choose_download_source(dl_id: str, payload: ChooseSourceRequest) -> dict[str, Any]:
+    item = _downloads.get(dl_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Descarga no encontrada")
+    choice = (payload.choice or "").strip().lower()
+    if choice not in ("torrent", "http"):
+        raise HTTPException(status_code=400, detail="choice debe ser 'torrent' o 'http'")
+    if dl_id in _dl_tasks and not _dl_tasks[dl_id].done():
+        _dl_cancel_flags[dl_id] = "pause"
+        _terminate_proc(_dl_procs.get(dl_id))
+        await asyncio.sleep(0.15)
+    item["stale_choice_required"] = False
+    item["error"] = None
+    item["speed_mbs"] = 0.0
+    item["eta_s"] = None
+    if choice == "torrent":
+        item["mode"] = "pirateface"
+        item["allow_stale"] = True
+        item["auto_fallback"] = False
+        rev = (item.get("stale_warning") or {}).get("torrent_rev") or ""
+        item["sources"] = f"PF torrent{f' ({rev[:8]})' if rev else ''}"
+        item["source_msg"] = "Continuando por torrent (revisión del swarm)..."
+    else:
+        item["mode"] = "http"
+        item["allow_stale"] = False
+        item["auto_fallback"] = False
+        rev = (item.get("stale_warning") or {}).get("hf_rev") or ""
+        item["sources"] = f"HF HTTP{f' ({rev[:8]})' if rev else ''}"
+        item["source_msg"] = "Cambiado a HTTP directo (última revisión de HuggingFace)..."
+    item["status"] = "queued"
     save_downloads()
     _pump_download_queue()
     return {"ok": True, "download": _serialize_download(item)}
