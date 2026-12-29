@@ -322,6 +322,12 @@
       padding: 11px 12px; display: flex; flex-direction: column; justify-content: space-between; gap: 7px;
       transition: border-color 0.15s ease, transform 0.15s ease;
     }
+    .cat-card.kind-general { border-left: 3px solid rgba(96,165,250,0.65); background: linear-gradient(135deg, rgba(96,165,250,0.05), var(--card-inner) 42%); }
+    .cat-card.kind-code    { border-left: 3px solid rgba(52,211,153,0.75); background: linear-gradient(135deg, rgba(52,211,153,0.06), var(--card-inner) 42%); }
+    .cat-card.kind-vision  { border-left: 3px solid rgba(34,211,238,0.75); background: linear-gradient(135deg, rgba(34,211,238,0.06), var(--card-inner) 42%); }
+    .cat-card.kind-image   { border-left: 3px solid rgba(167,139,250,0.80); background: linear-gradient(135deg, rgba(167,139,250,0.07), var(--card-inner) 42%); }
+    .cat-card.kind-video   { border-left: 3px solid rgba(244,63,94,0.80); background: linear-gradient(135deg, rgba(244,63,94,0.07), var(--card-inner) 42%); }
+    .cat-card.kind-audio   { border-left: 3px solid rgba(245,158,11,0.80); background: linear-gradient(135deg, rgba(245,158,11,0.07), var(--card-inner) 42%); }
     .cat-card:hover { border-color: var(--border-hi); transform: translateY(-1px); }
     .cat-card.selected { border-color: var(--cobalt); box-shadow: 0 0 0 1px rgba(59,130,246,0.3); }
     .cat-card.is-loaded { border-color: var(--mint); box-shadow: 0 0 0 1px rgba(60,229,180,0.38), 0 0 16px rgba(60,229,180,0.12); }
@@ -2018,6 +2024,16 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       return `<span class="badge" style="color:var(--muted);border-color:var(--border)" title="No publicado aún en Pirate Face (descarga por HuggingFace HTTP)">PF: solo HF</span>`;
     }
 
+    function detectModelKind(m) {
+      const txt = `${m.title || ''} ${m.desc || ''} ${m.repo || ''} ${m.filename || ''} ${m.badge || ''} ${m.formula || ''}`.toLowerCase();
+      if (/\b(wan2|wan\s|ltx|hunyuan.?video|cogvideo|mochi|vídeo|video)\b/.test(txt)) return { kind: 'video', icon: '🎬', label: 'Video' };
+      if (/\b(ace-?step|heartmula|music|música|audio|tts|whisper|kokoro|chatterbox|voice|voz|song|cancion|canción|speech)\b/.test(txt)) return { kind: 'audio', icon: '🎵', label: 'Audio' };
+      if (/\b(flux|trellis|sdxl|sd3|hidream|qwen.?image|imagen|3d|mesh|comfyui)\b/.test(txt)) return { kind: 'image', icon: '🎨', label: 'Imagen/3D' };
+      if (/\b(vlm|vl\b|vision|visión|llava|pixtral|mlx-vlm|mmproj)\b/.test(txt)) return { kind: 'vision', icon: '👁️', label: 'Visión' };
+      if (/\b(coder|coding|code|codestral|devstral|starcoder|código)\b/.test(txt)) return { kind: 'code', icon: '💻', label: 'Código' };
+      return { kind: 'general', icon: '💬', label: 'General' };
+    }
+
     function renderCatalogCard(m) {
       let dl = m.download;
       if ((!dl || (dl.status !== 'downloading' && dl.status !== 'queued' && dl.status !== 'paused' && dl.status !== 'error')) && m.repo) {
@@ -2043,10 +2059,11 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       const fmtB = ext ? `<span class="badge ${fmtBadgeClass(ext)}">${esc(ext.slice(1).toUpperCase())}</span>` : '';
       const localMatch = findLocalModelForCatalog(m);
       const ls = localMatch ? getModelLoadState(localMatch) : null;
-      const cardCls = ls && ls.state === 'loaded' ? 'cat-card is-loaded'
+      const mk = detectModelKind(m);
+      const cardCls = (ls && ls.state === 'loaded' ? 'cat-card is-loaded'
         : ls && ls.state === 'loading' ? 'cat-card is-loading'
         : ls && ls.state === 'error' ? 'cat-card is-error'
-        : 'cat-card';
+        : 'cat-card') + ` kind-${mk.kind}`;
       const loadStatusChip = ls && ls.state === 'loaded'
         ? `<span class="badge ok">● CARGADO</span>`
         : ls && ls.state === 'loading'
@@ -2107,7 +2124,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         <div class="${cardCls}">
           <div>
             <div class="cat-top">
-              <div class="cat-title">${esc(m.title)}</div>
+              <div class="cat-title" title="${esc(mk.label)}"><span style="margin-right:4px;font-size:12px">${mk.icon}</span>${esc(m.title)}</div>
               <span class="badge ${esc(m.badge_type)}">${esc(m.badge)}</span>
             </div>
             <div style="margin-top:5px;display:flex;gap:5px;flex-wrap:wrap;align-items:center">
