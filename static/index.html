@@ -91,14 +91,24 @@
     .lan-pill:hover { border-color: var(--mint); }
 
     /* Nav por pestañas */
-    .navtabs { display: flex; gap: 4px; flex-wrap: nowrap; overflow-x: auto; }
+    .navtabs { display: flex; gap: 4px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+    .navtabs::-webkit-scrollbar { display: none; }
     .navtab {
-      padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 11px; border-radius: 8px; font-size: 12px; font-weight: 600;
       background: transparent; border: 1px solid transparent; color: var(--muted);
-      white-space: nowrap;
+      white-space: nowrap; transition: 0.15s ease;
     }
-    .navtab:hover { color: var(--text); border-color: var(--border); background: rgba(255,255,255,0.02); }
-    .navtab.active { background: var(--cobalt); border-color: #4f91ff; color: #fff; box-shadow: 0 0 14px rgba(59,130,246,0.28); }
+    .navtab svg { width: 14px; height: 14px; flex-shrink: 0; opacity: 0.82; }
+    .navtab:hover { color: var(--text); border-color: var(--border); background: rgba(255,255,255,0.03); }
+    .navtab:hover svg { opacity: 1; }
+    .navtab.active {
+      background: rgba(59, 130, 246, 0.16);
+      border-color: rgba(59, 130, 246, 0.45);
+      color: #fff;
+      box-shadow: inset 0 -2px 0 #3b82f6, 0 0 14px rgba(59,130,246,0.20);
+    }
+    .navtab.active svg { color: #60a5fa; opacity: 1; }
 
     /* Mini-telemetría (en barra superior, entre IP y Reescanear) */
     .mini-tel { display: flex; gap: 6px; margin-left: 8px; margin-right: auto; align-items: center; flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; }
@@ -523,6 +533,147 @@
     .field { display: grid; gap: 4px; min-width: 0; }
     .field label { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
 
+    /* ===== Tab Historial ===== */
+    #page-history.active { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: hidden; }
+    .hist-toolbar {
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px;
+      flex: 0 0 auto;
+    }
+    .hist-range-pills { display: inline-flex; gap: 3px; background: #090d14; border: 1px solid var(--border); border-radius: 8px; padding: 2px; }
+    .hist-pill {
+      padding: 4px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 600; font-family: var(--mono);
+      background: transparent; border: 1px solid transparent; color: var(--muted);
+    }
+    .hist-pill:hover { color: var(--text); background: rgba(255,255,255,0.03); border-color: transparent; }
+    .hist-pill.active { background: var(--cobalt); color: #fff; border-color: #4f91ff; box-shadow: 0 0 12px rgba(59,130,246,0.3); }
+    .hist-search { flex: 1 1 200px; min-width: 160px; }
+    .hist-kpis {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; flex: 0 0 auto;
+    }
+    .hist-kpi {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+      display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; min-width: 0;
+    }
+    .hist-kpi-label { font-size: 11px; color: var(--muted); font-weight: 600; margin-bottom: 4px; }
+    .hist-kpi-val { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 22px; font-weight: 700; line-height: 1.1; color: var(--text); }
+    .hist-kpi-unit { font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 3px; }
+    .hist-kpi-sub { font-size: 10.5px; color: var(--muted); margin-top: 5px; font-family: var(--mono); }
+    .hist-kpi-delta { display: inline-block; padding: 1px 6px; border-radius: 5px; background: var(--mint-dim); color: var(--mint); font-weight: 600; }
+    .hist-kpi-spark { width: 92px; height: 34px; flex-shrink: 0; }
+    .hist-split {
+      display: grid; grid-template-columns: minmax(0, 65fr) minmax(0, 35fr); gap: 12px;
+      flex: 1 1 auto; min-height: 0;
+    }
+    .hist-left { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+    .hist-chart-card { flex: 0 0 auto; }
+    .hist-chart-wrap { position: relative; width: 100%; height: 185px; }
+    .hist-chart-tooltip {
+      position: absolute; pointer-events: none; display: none; z-index: 15;
+      background: rgba(11, 16, 25, 0.96); border: 1px solid var(--border-hi); border-radius: 8px;
+      padding: 6px 9px; font-family: var(--mono); font-size: 10.5px; color: var(--text);
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5); white-space: nowrap;
+    }
+    .hist-table-card { flex: 1 1 auto; min-height: 180px; display: flex; flex-direction: column; }
+    .hist-table-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
+    .hist-table-scroll table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+    .hist-table-scroll th {
+      position: sticky; top: 0; background: var(--card); z-index: 2;
+      text-align: left; padding: 6px 8px; color: var(--muted); font-size: 10.5px;
+      font-weight: 600; border-bottom: 1px solid var(--border); white-space: nowrap;
+    }
+    .hist-table-scroll td { padding: 6px 8px; border-bottom: 1px solid rgba(30,40,59,0.55); white-space: nowrap; }
+    .hist-table-scroll tbody tr { cursor: pointer; transition: background 0.12s ease; }
+    .hist-table-scroll tbody tr:hover { background: rgba(255,255,255,0.03); }
+    .hist-table-scroll tbody tr.selected { background: rgba(59, 130, 246, 0.14); }
+    .hist-table-foot {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding-top: 8px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted); font-family: var(--mono);
+    }
+    .hist-right { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; }
+    .hist-phase-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .hist-phase-chip {
+      padding: 4px 9px; border-radius: 99px; font-family: var(--mono); font-size: 11px; font-weight: 600;
+      border: 1px solid var(--border-hi); background: var(--card-inner); color: var(--text);
+    }
+    .hist-phase-chip.prefill { background: var(--mint-dim); border-color: rgba(60,229,180,0.4); color: var(--mint); }
+    .hist-phase-chip.decode { background: var(--cobalt-dim); border-color: rgba(59,130,246,0.45); color: #93c5fd; }
+    .hist-term {
+      background: #070a0f; border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px;
+      font-family: var(--mono); font-size: 11px; line-height: 1.5; color: #cbd5e1;
+      max-height: 170px; overflow-y: auto; white-space: pre-wrap; word-break: break-word;
+    }
+    .hist-res-row { display: grid; gap: 4px; }
+    .hist-res-head { display: flex; justify-content: space-between; font-size: 11px; font-family: var(--mono); }
+    .hist-agent-badge {
+      display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 5px;
+      font-family: var(--mono); font-size: 10.5px; font-weight: 600;
+      background: var(--cobalt-dim); border: 1px solid rgba(59,130,246,0.35); color: #93c5fd;
+    }
+    .hist-agent-badge.hermes { background: var(--violet-dim); border-color: rgba(168,85,247,0.35); color: #d8b4fe; }
+    .hist-agent-badge.pi { background: rgba(14,165,233,0.14); border-color: rgba(14,165,233,0.35); color: #7dd3fc; }
+    .hist-agent-badge.bench { background: var(--amber-dim); border-color: rgba(245,185,81,0.35); color: var(--amber); }
+
+    /* ===== Tab Swarm Hexagonal ===== */
+    #page-swarm.active { display: grid; grid-template-columns: minmax(0, 70fr) minmax(0, 30fr); gap: 12px; min-height: 0; overflow: hidden; }
+    .swarm-canvas-card {
+      display: flex; flex-direction: column; min-height: 0; padding: 12px 14px;
+      background: radial-gradient(circle at 50% 45%, rgba(59, 130, 246, 0.08), var(--card) 70%);
+    }
+    .swarm-hud {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      margin-bottom: 8px; flex: 0 0 auto;
+    }
+    .swarm-hud-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .swarm-toggle {
+      padding: 4px 9px; border-radius: 7px; font-size: 11px; font-weight: 600;
+      background: var(--card-inner); border: 1px solid var(--border); color: var(--muted);
+    }
+    .swarm-toggle.active { border-color: rgba(59,130,246,0.5); background: var(--cobalt-dim); color: #93c5fd; }
+    .swarm-svg-wrap {
+      position: relative; flex: 1 1 auto; min-height: 320px; border: 1px solid var(--border);
+      border-radius: 10px; background: #070a10; overflow: hidden;
+    }
+    .swarm-svg-wrap svg { width: 100%; height: 100%; display: block; user-select: none; }
+    .swarm-foot-strip {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      padding-top: 8px; margin-top: 8px; border-top: 1px solid var(--border);
+      font-family: var(--mono); font-size: 11px; color: var(--muted); flex: 0 0 auto;
+    }
+    .swarm-inspector { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; }
+    .swarm-metrics-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .swarm-metric-box {
+      background: var(--card-inner); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px;
+      display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11px;
+    }
+    .swarm-rule-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 0; border-bottom: 1px solid rgba(30,40,59,0.55); font-size: 12px;
+    }
+    .swarm-rule-row:last-child { border-bottom: none; }
+    .swarm-switch { position: relative; display: inline-block; width: 34px; height: 19px; flex-shrink: 0; }
+    .swarm-switch input { opacity: 0; width: 0; height: 0; }
+    .swarm-slider {
+      position: absolute; cursor: pointer; inset: 0; background: #1e293b; border: 1px solid var(--border-hi);
+      border-radius: 99px; transition: 0.2s;
+    }
+    .swarm-slider:before {
+      position: absolute; content: ""; height: 13px; width: 13px; left: 2px; bottom: 2px;
+      background: #cbd5e1; border-radius: 50%; transition: 0.2s;
+    }
+    .swarm-switch input:checked + .swarm-slider { background: rgba(60,229,180,0.28); border-color: var(--mint); }
+    .swarm-switch input:checked + .swarm-slider:before { transform: translateX(15px); background: var(--mint); }
+    .swarm-feed {
+      background: #070a0f; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+      font-family: var(--mono); font-size: 10.5px; line-height: 1.55; max-height: 155px; overflow-y: auto;
+    }
+    @keyframes swarmFlow {
+      to { stroke-dashoffset: -24; }
+    }
+    .swarm-link-active { stroke-dasharray: 6 6; animation: swarmFlow 1.1s linear infinite; }
+    .swarm-hex-node { cursor: pointer; transition: opacity 0.15s ease; }
+    .swarm-hex-node:hover .hex-poly { filter: brightness(1.18); }
+
     /* ===== Móvil / WiFi < 1180px: scroll vertical normal ===== */
     @media (max-width: 1179px) {
       body { overflow: auto; height: auto; }
@@ -533,9 +684,14 @@
       .header-nav { flex-wrap: wrap; }
       .mini-tel { margin-left: 0; flex-wrap: wrap; }
       #page-panel.active .col-right { min-height: 420px; }
+      #page-history.active, #page-swarm.active { display: flex; flex-direction: column; overflow: visible; }
+      .hist-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .hist-split { grid-template-columns: 1fr; }
+      .swarm-svg-wrap { min-height: 360px; }
     }
     @media (max-width: 700px) {
       .cores { grid-template-columns: repeat(8, minmax(0,1fr)); }
+      .hist-kpis { grid-template-columns: 1fr; }
       header { gap: 8px; }
     }
   </style>
@@ -573,15 +729,16 @@
 
     <div class="header-nav">
       <nav class="navtabs" id="tabNav">
-        <button class="navtab active" data-tab="start">🚀 Primeros pasos</button>
-        <button class="navtab" data-tab="panel">⚡ Panel de Control</button>
-        <button class="navtab" data-tab="engines">🧩 Motores</button>
-        <button class="navtab" data-tab="models">📦 Modelos (<span id="navModelsCount">0</span>)</button>
-        <button class="navtab" data-tab="bench">🧪 Benchmark &amp; Agentes</button>
-        <button class="navtab" data-tab="frontends">🌐 Frontales</button>
-        <button class="navtab" data-tab="settings">⚙ Ajustes</button>
-        <button class="navtab" data-tab="gpu">🎮 GPU</button>
-        <button class="navtab" data-tab="swarm">🐝 Swarm</button>
+        <button class="navtab active" data-tab="start"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>Primeros pasos</button>
+        <button class="navtab" data-tab="panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>Panel de Control</button>
+        <button class="navtab" data-tab="engines"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>Motores</button>
+        <button class="navtab" data-tab="models"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>Modelos (<span id="navModelsCount">0</span>)</button>
+        <button class="navtab" data-tab="swarm"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 19 6 19 14 12 18 5 14 5 6"/><circle cx="12" cy="10" r="2.2"/><path d="M12 18v4M5 14l-3 2M19 14l3 2"/></svg>Swarm</button>
+        <button class="navtab" data-tab="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>Historial</button>
+        <button class="navtab" data-tab="bench"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>Benchmark &amp; Agentes</button>
+        <button class="navtab" data-tab="frontends"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>Frontales</button>
+        <button class="navtab" data-tab="gpu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="8" cy="12" r="2.5"/><circle cx="16" cy="12" r="2.5"/><path d="M6 18v2M10 18v2M14 18v2M18 18v2"/></svg>GPU</button>
+        <button class="navtab" data-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Ajustes</button>
       </nav>
     </div>
   </header>
@@ -1500,6 +1657,150 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       </div>
     </section>
 
+    <!-- ================= TAB HISTORIAL ================= -->
+    <section class="page" id="page-history">
+      <div class="hist-toolbar">
+        <div class="hist-range-pills" id="histRangePills">
+          <button class="hist-pill" type="button" data-hrange="1h">1H</button>
+          <button class="hist-pill" type="button" data-hrange="6h">6H</button>
+          <button class="hist-pill active" type="button" data-hrange="24h">24H</button>
+          <button class="hist-pill" type="button" data-hrange="7d">7D</button>
+          <button class="hist-pill" type="button" data-hrange="all">Todo</button>
+        </div>
+        <select id="histEngineFilter" aria-label="Filtrar por motor">
+          <option value="">Todos los motores</option>
+        </select>
+        <select id="histModelFilter" aria-label="Filtrar por modelo">
+          <option value="">Todos los modelos</option>
+        </select>
+        <input id="histSearch" class="hist-search" type="search" placeholder="Buscar prompt, agente o modelo..." />
+        <button class="sm" id="btnHistExportCsv" type="button">↓ Exportar CSV</button>
+        <span class="muted mono" id="histUpdatedText" style="font-size:10.5px;margin-left:auto">--</span>
+      </div>
+
+      <div class="hist-kpis">
+        <div class="hist-kpi">
+          <div>
+            <div class="hist-kpi-label">Peticiones Totales</div>
+            <div class="hist-kpi-val" id="histKpiTotal">--</div>
+            <div class="hist-kpi-sub"><span class="hist-kpi-delta" id="histKpiTotalSub">Sin datos</span></div>
+          </div>
+          <svg class="hist-kpi-spark" id="histSparkTotal" viewBox="0 0 92 34" preserveAspectRatio="none"></svg>
+        </div>
+        <div class="hist-kpi">
+          <div>
+            <div class="hist-kpi-label">Velocidad Media</div>
+            <div class="hist-kpi-val"><span id="histKpiSpeed">--</span><span class="hist-kpi-unit">tok/s</span></div>
+            <div class="hist-kpi-sub" id="histKpiSpeedSub">Promedio periodo</div>
+          </div>
+          <svg class="hist-kpi-spark" id="histSparkSpeed" viewBox="0 0 92 34" preserveAspectRatio="none"></svg>
+        </div>
+        <div class="hist-kpi">
+          <div>
+            <div class="hist-kpi-label">TTFT Mediano</div>
+            <div class="hist-kpi-val"><span id="histKpiTtft">--</span><span class="hist-kpi-unit">ms</span></div>
+            <div class="hist-kpi-sub">Time to First Token</div>
+          </div>
+          <svg class="hist-kpi-spark" id="histSparkTtft" viewBox="0 0 92 34" preserveAspectRatio="none"></svg>
+        </div>
+        <div class="hist-kpi">
+          <div>
+            <div class="hist-kpi-label">Eficiencia GPU</div>
+            <div class="hist-kpi-val"><span id="histKpiEff">--</span><span class="hist-kpi-unit">tok/s·W</span></div>
+            <div class="hist-kpi-sub">Rendimiento / Vatio</div>
+          </div>
+          <svg class="hist-kpi-spark" id="histSparkEff" viewBox="0 0 92 34" preserveAspectRatio="none"></svg>
+        </div>
+      </div>
+
+      <div class="hist-split">
+        <div class="hist-left">
+          <div class="card hist-chart-card">
+            <div class="card-title">
+              <span>Rendimiento &amp; Carga en el Tiempo</span>
+              <span class="t-right mono" style="display:flex;gap:12px;font-size:10.5px;flex-wrap:wrap">
+                <span style="color:var(--mint)">● Velocidad (tok/s)</span>
+                <span style="color:var(--cobalt)">● VRAM (GB)</span>
+                <span style="color:var(--amber)">┈ Potencia (W)</span>
+              </span>
+            </div>
+            <div class="hist-chart-wrap" id="histChartWrap">
+              <svg id="histMultiChart" viewBox="0 0 760 185" preserveAspectRatio="none" style="width:100%;height:100%;display:block"></svg>
+              <div class="hist-chart-tooltip" id="histChartTooltip"></div>
+            </div>
+          </div>
+
+          <div class="card hist-table-card">
+            <div class="card-title">
+              <span>Registro de Inferencia &amp; Eventos</span>
+              <span class="t-right mono muted" id="histTableMeta" style="font-size:10.5px">--</span>
+            </div>
+            <div class="hist-table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Hora</th>
+                    <th>Agente / Origen</th>
+                    <th>Motor</th>
+                    <th>Modelo</th>
+                    <th>TTFT</th>
+                    <th>tok/s</th>
+                    <th>Tokens</th>
+                    <th>Estado</th>
+                  </tr>
+                </thead>
+                <tbody id="histTableBody">
+                  <tr><td colspan="8" class="muted">Cargando historial...</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="hist-table-foot">
+              <span id="histPageInfo">Mostrando 0 de 0</span>
+              <div class="row" style="gap:4px">
+                <button class="sm" id="btnHistPrev" type="button">‹</button>
+                <button class="sm" id="btnHistNext" type="button">›</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card hist-right" id="histDetailCard">
+          <div class="card-title">
+            <span>Detalle de Sesión / Traza</span>
+            <span class="t-right badge ok" id="histDetStatusBadge">--</span>
+          </div>
+          <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <div style="font-weight:700;font-size:14px" id="histDetTitle">Selecciona una fila</div>
+            <span class="mono muted" style="font-size:11px" id="histDetEngine">--</span>
+          </div>
+          <div style="text-align:center;font-family:var(--mono);font-size:12px;color:var(--text)" id="histDetTotalMs">--</div>
+          <div class="hist-phase-bar" id="histDetPhases"></div>
+          <div class="hist-term" id="histDetTerminal">Haz clic en cualquier petición o evento de la tabla para inspeccionar la traza, métricas y snapshot de recursos.</div>
+          <div style="display:grid;gap:8px;margin-top:2px" id="histDetResources">
+            <div class="hist-res-row">
+              <div class="hist-res-head"><span class="muted">VRAM Pico</span><span id="histResVramVal">--</span></div>
+              <div class="bar-track"><i class="seg-used" id="histResVramBar" style="width:0%"></i></div>
+            </div>
+            <div class="hist-res-row">
+              <div class="hist-res-head"><span class="muted">RAM de Sistema</span><span id="histResRamVal">--</span></div>
+              <div class="bar-track"><i class="seg-used" id="histResRamBar" style="width:0%;background:var(--cobalt)"></i></div>
+            </div>
+            <div class="hist-res-row">
+              <div class="hist-res-head"><span class="muted">Temperatura GPU</span><span id="histResTempVal">--</span></div>
+              <div class="bar-track"><i class="seg-used" id="histResTempBar" style="width:0%;background:var(--amber)"></i></div>
+            </div>
+            <div class="hist-res-row">
+              <div class="hist-res-head"><span class="muted">Eficiencia</span><span id="histResEffVal">--</span></div>
+            </div>
+          </div>
+          <div class="row" style="margin-top:auto;padding-top:6px">
+            <button class="sm" id="btnHistRerun" type="button" style="flex:1">↻ Re-ejecutar en Benchmark</button>
+            <button class="sm primary" id="btnHistCopyJson" type="button" style="flex:1">Copiar JSON</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="page" id="page-swarm">
       <div class="col">
         <div class="card" id="swarmPinCard" style="display:none">
@@ -1693,7 +1994,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
     }
 
     /* ===== Navegación por pestañas (localStorage + Alt+1..8) ===== */
-    const TAB_ORDER = ['start', 'panel', 'engines', 'models', 'bench', 'frontends', 'settings', 'gpu', 'swarm'];
+    const TAB_ORDER = ['start', 'panel', 'engines', 'models', 'swarm', 'history', 'bench', 'frontends', 'gpu', 'settings'];
     let activeTab = 'panel';
     function switchTab(name) {
       if (!TAB_ORDER.includes(name)) name = 'start';
@@ -1711,8 +2012,9 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       if (b) switchTab(b.dataset.tab);
     });
     document.addEventListener('keydown', e => {
-      if (e.altKey && e.key >= '1' && e.key <= '9') {
-        switchTab(TAB_ORDER[parseInt(e.key, 10) - 1]);
+      if (e.altKey && ((e.key >= '1' && e.key <= '9') || e.key === '0')) {
+        const idx = e.key === '0' ? 9 : parseInt(e.key, 10) - 1;
+        if (TAB_ORDER[idx]) switchTab(TAB_ORDER[idx]);
         e.preventDefault();
       }
     });
@@ -3354,10 +3656,10 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
           <span>Total: <b>${doneData ? (doneData.total_ms / 1000).toFixed(1) + ' s' : '--'}</b></span>
           <span>Pico VRAM: <b style="color:var(--amber)">${_benchPeakGb.toFixed(1)} GB</b></span>
         `);
-        benchHistory.push({ formula: ep.formula, model, ttft_ms: ttftMs, tok_s: tokS, tokens: finalTokens, peak_gb: _benchPeakGb, ok: finalTokens > 0, error: null });
+        benchHistory.push({ ts: Date.now() / 1000, formula: ep.formula, model, prompt: prompt.slice(0, 300), response: text.slice(0, 300), ttft_ms: ttftMs, tok_s: tokS, tokens: finalTokens, peak_gb: _benchPeakGb, ok: finalTokens > 0, error: null });
       } catch (e) {
         out.innerHTML += `<div class="lc-err">Error: ${esc(e.message)}</div>`;
-        benchHistory.push({ formula: ep.formula, model, ttft_ms: null, tok_s: null, tokens: 0, peak_gb: _benchPeakGb, ok: false, error: e.message });
+        benchHistory.push({ ts: Date.now() / 1000, formula: ep.formula, model, prompt: prompt.slice(0, 300), response: '', ttft_ms: null, tok_s: null, tokens: 0, peak_gb: _benchPeakGb, ok: false, error: e.message });
       } finally {
         saveBenchHistory();
         renderBenchHistory();
@@ -4295,6 +4597,332 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         tb.innerHTML = logs.length ? logs.map(l => `<tr><td class="mono">${new Date(l.ts * 1000).toLocaleString()}</td><td><span class="badge ${l.level === 'warn' ? 'standby' : l.level === 'error' ? 'off' : 'ok'}">${esc(l.level)}</span></td><td class="mono">${esc(l.event)}</td><td>${esc(l.details)}</td></tr>`).join('') : '<tr><td colspan="4" class="muted">Sin registros</td></tr>';
       } catch (e) { console.error(e); }
     }
+    /* ===== Tab Historial ===== */
+    let _histRange = '24h';
+    let _histRows = [];
+    let _histPage = 1;
+    const _histPageSize = 10;
+    let _histSelectedIdx = 0;
+    let _histLastLoadedTs = 0;
+
+    function _histAgentBadgeClass(agent) {
+      const a = String(agent || '').toLowerCase();
+      if (a.includes('hermes')) return 'hermes';
+      if (a.includes('pi')) return 'pi';
+      if (a.includes('bench')) return 'bench';
+      return '';
+    }
+    function _histStatusClass(st) {
+      const s = String(st || 'OK').toUpperCase();
+      if (s === 'OK') return 'ok';
+      if (s === 'FALLBACK' || s === 'LOOP_CUT') return 'standby';
+      return 'off';
+    }
+    function _renderHistSpark(id, vals, color) {
+      const svg = $(id); if (!svg) return;
+      if (!vals || vals.length < 2) {
+        svg.innerHTML = `<line x1="0" y1="26" x2="92" y2="26" stroke="${color}" stroke-opacity="0.35" stroke-width="1.5"/>`;
+        return;
+      }
+      const w = 92, h = 34, pad = 3;
+      const min = Math.min(...vals), max = Math.max(...vals);
+      const span = Math.max(0.001, max - min);
+      const pts = vals.map((v, i) => {
+        const x = (i / (vals.length - 1)) * w;
+        const y = h - pad - ((v - min) / span) * (h - pad * 2);
+        return [x.toFixed(1), y.toFixed(1)];
+      });
+      const line = pts.map(p => p.join(',')).join(' ');
+      const area = `0,${h} ${line} ${w},${h}`;
+      svg.innerHTML = `<polygon points="${area}" fill="${color}" fill-opacity="0.16"/><polyline points="${line}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+    }
+
+    function _renderHistMultiChart(gpuPts, logs) {
+      const svg = $('histMultiChart'); if (!svg) return;
+      const W = 760, H = 185, padL = 42, padR = 44, padT = 18, padB = 24;
+      const cw = W - padL - padR, ch = H - padT - padB;
+      if (!gpuPts || gpuPts.length < 2) {
+        svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="#64748b" font-family="var(--mono)" font-size="11">Sin datos suficientes en este rango</text>`;
+        return;
+      }
+      const tMin = gpuPts[0].ts, tMax = Math.max(tMin + 1, gpuPts[gpuPts.length - 1].ts);
+      const xAt = t => padL + ((t - tMin) / (tMax - tMin)) * cw;
+
+      const tokVals = gpuPts.map(p => Number(p.tokens_per_s || 0));
+      const vramVals = gpuPts.map(p => Number(p.vram_used_mb || 0) / 1024);
+      const powVals = gpuPts.map(p => Number(p.draw_w || 0));
+
+      const maxTok = Math.max(10, ...tokVals) * 1.15;
+      const maxVram = Math.max(4, ...(gpuPts.map(p => Number(p.vram_total_mb || 0) / 1024)), ...vramVals);
+      const maxPow = Math.max(50, ...powVals) * 1.15;
+
+      const mkPts = (vals, maxV) => vals.map((v, i) => {
+        const x = xAt(gpuPts[i].ts).toFixed(1);
+        const y = (padT + ch - Math.min(1, Math.max(0, v / maxV)) * ch).toFixed(1);
+        return `${x},${y}`;
+      }).join(' ');
+
+      const tokLine = mkPts(tokVals, maxTok);
+      const tokArea = `${padL},${padT + ch} ${tokLine} ${xAt(tMax).toFixed(1)},${padT + ch}`;
+      const vramLine = mkPts(vramVals, maxVram);
+      const powLine = mkPts(powVals, maxPow);
+
+      // Horizontal grid lines & labels
+      let grid = '';
+      for (let i = 0; i <= 2; i++) {
+        const y = padT + (ch * i) / 2;
+        const tokLbl = Math.round(maxTok * (1 - i / 2));
+        const powLbl = Math.round(maxPow * (1 - i / 2));
+        grid += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#1e283b" stroke-width="1"/>`;
+        grid += `<text x="${padL - 6}" y="${y + 3}" text-anchor="end" fill="#64748b" font-family="var(--mono)" font-size="9">${tokLbl}</text>`;
+        grid += `<text x="${W - padR + 6}" y="${y + 3}" text-anchor="start" fill="#64748b" font-family="var(--mono)" font-size="9">${powLbl}W</text>`;
+      }
+      // Time axis ticks
+      for (let i = 0; i <= 4; i++) {
+        const ts = tMin + ((tMax - tMin) * i) / 4;
+        const x = xAt(ts);
+        const lbl = new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        grid += `<text x="${x}" y="${H - 6}" text-anchor="middle" fill="#64748b" font-family="var(--mono)" font-size="9">${lbl}</text>`;
+      }
+      // Event markers (model load/start/stop)
+      let markers = '';
+      (logs || []).filter(l => /load|start|stop|model|engine/i.test(l.event || '') && l.ts >= tMin && l.ts <= tMax).slice(0, 6).forEach(l => {
+        const x = xAt(l.ts).toFixed(1);
+        const tag = esc((l.details || l.event || '').slice(0, 22));
+        markers += `<line x1="${x}" y1="${padT}" x2="${x}" y2="${padT + ch}" stroke="#475569" stroke-dasharray="3 3" stroke-width="1"/>`;
+        markers += `<rect x="${Number(x) - 42}" y="2" width="84" height="14" rx="4" fill="#131c2e" stroke="#2a3954" stroke-width="0.8"/>`;
+        markers += `<text x="${x}" y="12" text-anchor="middle" fill="#94a3b8" font-family="var(--mono)" font-size="8.5">${tag}</text>`;
+      });
+
+      svg.innerHTML = `
+        <defs>
+          <linearGradient id="histTokGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#3ce5b4" stop-opacity="0.28"/>
+            <stop offset="100%" stop-color="#3ce5b4" stop-opacity="0.01"/>
+          </linearGradient>
+        </defs>
+        ${grid}
+        ${markers}
+        <polygon points="${tokArea}" fill="url(#histTokGrad)"/>
+        <polyline points="${vramLine}" fill="none" stroke="#3b82f6" stroke-width="1.8" stroke-linejoin="round"/>
+        <polyline points="${powLine}" fill="none" stroke="#f5b951" stroke-width="1.4" stroke-dasharray="4 3" stroke-linejoin="round"/>
+        <polyline points="${tokLine}" fill="none" stroke="#3ce5b4" stroke-width="2" stroke-linejoin="round"/>
+        <line id="histHoverLine" x1="0" y1="${padT}" x2="0" y2="${padT + ch}" stroke="#60a5fa" stroke-width="1" stroke-opacity="0"/>
+      `;
+
+      svg.onmousemove = ev => {
+        const rect = svg.getBoundingClientRect();
+        const relX = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * W;
+        const frac = Math.min(1, Math.max(0, (relX - padL) / cw));
+        const idx = Math.min(gpuPts.length - 1, Math.max(0, Math.round(frac * (gpuPts.length - 1))));
+        const pt = gpuPts[idx];
+        const hl = $('histHoverLine');
+        if (hl) { hl.setAttribute('x1', xAt(pt.ts)); hl.setAttribute('x2', xAt(pt.ts)); hl.setAttribute('stroke-opacity', '0.7'); }
+        const tt = $('histChartTooltip');
+        if (tt) {
+          tt.style.display = 'block';
+          tt.style.left = `${Math.min(rect.width - 170, Math.max(8, ev.clientX - rect.left + 12))}px`;
+          tt.style.top = '10px';
+          tt.innerHTML = `<div style="color:#94a3b8">${new Date(pt.ts * 1000).toLocaleTimeString()}</div>
+            <div style="color:var(--mint)">Vel: ${(pt.tokens_per_s || 0).toFixed(1)} tok/s</div>
+            <div style="color:#93c5fd">VRAM: ${((pt.vram_used_mb || 0) / 1024).toFixed(1)} GB</div>
+            <div style="color:var(--amber)">Pot: ${(pt.draw_w || 0).toFixed(0)} W</div>`;
+        }
+      };
+      svg.onmouseleave = () => {
+        const hl = $('histHoverLine'); if (hl) hl.setAttribute('stroke-opacity', '0');
+        const tt = $('histChartTooltip'); if (tt) tt.style.display = 'none';
+      };
+    }
+
+    function _renderHistDetail(row) {
+      if (!row) {
+        setText('histDetTitle', 'Sin peticiones registradas');
+        setText('histDetEngine', '--');
+        setText('histDetStatusBadge', '--');
+        setText('histDetTotalMs', '--');
+        setHtml('histDetPhases', '');
+        setText('histDetTerminal', 'Ejecuta un benchmark o envía una petición /v1/chat/completions para ver la traza aquí.');
+        return;
+      }
+      setText('histDetTitle', row.model || 'Desconocido');
+      setText('histDetEngine', row.engine || 'local');
+      const stBadge = $('histDetStatusBadge');
+      if (stBadge) {
+        const st = String(row.status || 'OK').toUpperCase();
+        stBadge.textContent = `${row.status_code || (st === 'OK' ? 200 : 500)} ${st}`;
+        stBadge.className = `t-right badge ${_histStatusClass(st)}`;
+      }
+      const totalMs = row.duration_ms != null ? Math.round(row.duration_ms) : null;
+      const ttftMs = row.ttft_ms != null ? Math.round(row.ttft_ms) : null;
+      const queueMs = row.queue_ms != null ? Math.round(row.queue_ms) : null;
+      const decodeMs = (totalMs != null && ttftMs != null) ? Math.max(0, totalMs - ttftMs - (queueMs || 0)) : null;
+      setText('histDetTotalMs', totalMs != null ? `${totalMs.toLocaleString()} ms` : '--');
+      const phases = [];
+      if (queueMs != null && queueMs > 0) phases.push(`<span class="hist-phase-chip">Cola: ${queueMs} ms</span><span>→</span>`);
+      if (ttftMs != null) phases.push(`<span class="hist-phase-chip prefill">Prefill / TTFT: ${ttftMs} ms</span>`);
+      if (decodeMs != null) phases.push(`<span>→</span><span class="hist-phase-chip decode">Decode: ${decodeMs.toLocaleString()} ms</span>`);
+      setHtml('histDetPhases', phases.join('') || '<span class="muted" style="font-size:11px">Sin desglose de latencia</span>');
+
+      const promptTxt = row.prompt_preview ? `PROMPT / ENTRADA\n>>> ${row.prompt_preview}\n\n` : '';
+      const respTxt = row.response_preview ? `RESPUESTA / SALIDA\n${row.response_preview}` : '';
+      const metaTxt = (!promptTxt && !respTxt)
+        ? `EVENTO · ${new Date((row.ts || 0) * 1000).toLocaleString()}\nAgente: ${row.agent || '--'}\nMotor: ${row.engine || '--'}\nModelo: ${row.model || '--'}\nTokens: ${row.prompt_tokens || 0} prompt · ${row.completion_tokens || 0} completion\nVelocidad: ${row.tok_s != null ? Number(row.tok_s).toFixed(1) + ' tok/s' : '--'}`
+        : `${promptTxt}${respTxt}`;
+      setText('histDetTerminal', metaTxt);
+
+      const vUsed = row.vram_used_mb != null ? row.vram_used_mb / 1024 : null;
+      const vTot = row.vram_total_mb != null ? row.vram_total_mb / 1024 : 12;
+      setText('histResVramVal', vUsed != null ? `${vUsed.toFixed(1)} / ${vTot.toFixed(1)} GB` : '--');
+      if ($('histResVramBar')) $('histResVramBar').style.width = vUsed != null ? `${Math.min(100, (vUsed / Math.max(1, vTot)) * 100)}%` : '0%';
+
+      const ramGb = row.ram_used_gb;
+      setText('histResRamVal', ramGb != null ? `${Number(ramGb).toFixed(1)} GB` : '--');
+      if ($('histResRamBar')) $('histResRamBar').style.width = ramGb != null ? `${Math.min(100, (ramGb / 64) * 100)}%` : '0%';
+
+      const tempC = row.temp_c;
+      setText('histResTempVal', tempC != null ? `${Math.round(tempC)}°C` : '--');
+      if ($('histResTempBar')) $('histResTempBar').style.width = tempC != null ? `${Math.min(100, tempC)}%` : '0%';
+
+      setText('histResEffVal', row.tok_per_w != null ? `${Number(row.tok_per_w).toFixed(2)} tok/s·W` : '--');
+    }
+
+    function _renderHistTable() {
+      const total = _histRows.length;
+      const pages = Math.max(1, Math.ceil(total / _histPageSize));
+      _histPage = Math.min(pages, Math.max(1, _histPage));
+      const start = (_histPage - 1) * _histPageSize;
+      const slice = _histRows.slice(start, start + _histPageSize);
+      const tb = $('histTableBody');
+      if (tb) {
+        tb.innerHTML = slice.length ? slice.map((r, i) => {
+          const gIdx = start + i;
+          const timeStr = r.ts ? new Date(r.ts * 1000).toLocaleTimeString() : '--';
+          const agCls = _histAgentBadgeClass(r.agent);
+          const stCls = _histStatusClass(r.status);
+          return `<tr class="${gIdx === _histSelectedIdx ? 'selected' : ''}" onclick="selectHistRow(${gIdx})">
+            <td class="mono">${esc(timeStr)}</td>
+            <td><span class="hist-agent-badge ${agCls}">${esc(r.agent || 'API')}</span></td>
+            <td class="mono">${esc(r.engine || '--')}</td>
+            <td class="mono">${esc(r.model || '--')}</td>
+            <td class="mono">${r.ttft_ms != null ? Math.round(r.ttft_ms) + ' ms' : '--'}</td>
+            <td class="mono" style="color:var(--mint)">${r.tok_s != null ? Number(r.tok_s).toFixed(1) + ' tok/s' : '--'}</td>
+            <td class="mono">${r.completion_tokens != null ? r.completion_tokens + ' t' : '--'}</td>
+            <td><span class="badge ${stCls}">${esc(r.status || 'OK')}</span></td>
+          </tr>`;
+        }).join('') : '<tr><td colspan="8" class="muted">Sin registros para los filtros seleccionados.</td></tr>';
+      }
+      setText('histPageInfo', total ? `Mostrando ${start + 1}–${Math.min(total, start + slice.length)} de ${total} · Página ${_histPage} de ${pages}` : 'Mostrando 0 de 0');
+      setText('histTableMeta', `${total} eventos`);
+      _renderHistDetail(_histRows[_histSelectedIdx] || null);
+    }
+
+    function selectHistRow(idx) {
+      _histSelectedIdx = idx;
+      _renderHistTable();
+    }
+
+    async function pollHistoryTab() {
+      try {
+        const eng = ($('histEngineFilter')?.value || '');
+        const mod = ($('histModelFilter')?.value || '');
+        const q = ($('histSearch')?.value || '').trim();
+        const [reqRes, gpuRes, logRes] = await Promise.all([
+          fetch(`/api/history/requests?range=${encodeURIComponent(_histRange)}&engine=${encodeURIComponent(eng)}&model=${encodeURIComponent(mod)}&q=${encodeURIComponent(q)}`),
+          fetch(`/api/gpu/history?range=${encodeURIComponent(_histRange)}`),
+          fetch('/api/gpu/logs?limit=80'),
+        ]);
+        const reqData = reqRes.ok ? await reqRes.json() : { requests: [], engines: [], models: [], summary: {} };
+        const gpuData = gpuRes.ok ? await gpuRes.json() : { points: [] };
+        const logData = logRes.ok ? await logRes.json() : { logs: [] };
+
+        // Populate dropdowns preserving selection
+        const engSel = $('histEngineFilter');
+        if (engSel && Array.isArray(reqData.engines)) {
+          const cur = engSel.value;
+          engSel.innerHTML = '<option value="">Todos los motores</option>' + reqData.engines.map(e => `<option value="${esc(e)}">${esc(e)}</option>`).join('');
+          engSel.value = cur;
+        }
+        const modSel = $('histModelFilter');
+        if (modSel && Array.isArray(reqData.models)) {
+          const cur = modSel.value;
+          modSel.innerHTML = '<option value="">Todos los modelos</option>' + reqData.models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+          modSel.value = cur;
+        }
+
+        _histRows = Array.isArray(reqData.requests) ? reqData.requests : [];
+        if (_histSelectedIdx >= _histRows.length) _histSelectedIdx = 0;
+
+        const sum = reqData.summary || {};
+        setText('histKpiTotal', sum.total_requests != null ? sum.total_requests.toLocaleString() : '0');
+        setText('histKpiTotalSub', _histRows.length ? `${_histRows.filter(r => r.status === 'OK').length} OK` : 'Sin datos');
+        setText('histKpiSpeed', sum.avg_tok_s != null ? sum.avg_tok_s.toFixed(1) : '--');
+        setText('histKpiTtft', sum.median_ttft_ms != null ? Math.round(sum.median_ttft_ms) : '--');
+        setText('histKpiEff', sum.avg_eff_tpw != null ? sum.avg_eff_tpw.toFixed(2) : '--');
+
+        const rev = _histRows.slice(0, 24).reverse();
+        _renderHistSpark('histSparkTotal', rev.map((_, i) => i + 1), '#3b82f6');
+        _renderHistSpark('histSparkSpeed', rev.map(r => Number(r.tok_s || 0)), '#3ce5b4');
+        _renderHistSpark('histSparkTtft', rev.map(r => Number(r.ttft_ms || 0)).filter(v => v > 0), '#3b82f6');
+        _renderHistSpark('histSparkEff', rev.map(r => Number(r.tok_per_w || 0)).filter(v => v > 0), '#f5b951');
+
+        _renderHistMultiChart(gpuData.points || [], logData.logs || []);
+        _renderHistTable();
+        _histLastLoadedTs = Date.now();
+        setText('histUpdatedText', 'Actualizado ahora');
+      } catch (e) { console.error(e); }
+    }
+
+    setInterval(() => {
+      if (activeTab === 'history' && _histLastLoadedTs) {
+        const s = Math.max(0, Math.round((Date.now() - _histLastLoadedTs) / 1000));
+        setText('histUpdatedText', `Actualizado hace ${s}s`);
+      }
+    }, 1000);
+
+    if ($('histRangePills')) $('histRangePills').addEventListener('click', e => {
+      const b = e.target.closest('[data-hrange]'); if (!b) return;
+      _histRange = b.dataset.hrange;
+      document.querySelectorAll('#histRangePills .hist-pill').forEach(x => x.classList.toggle('active', x === b));
+      _histPage = 1;
+      pollHistoryTab();
+    });
+    if ($('histEngineFilter')) $('histEngineFilter').addEventListener('change', () => { _histPage = 1; pollHistoryTab(); });
+    if ($('histModelFilter')) $('histModelFilter').addEventListener('change', () => { _histPage = 1; pollHistoryTab(); });
+    if ($('histSearch')) $('histSearch').addEventListener('input', () => { _histPage = 1; pollHistoryTab(); });
+    if ($('btnHistPrev')) $('btnHistPrev').addEventListener('click', () => { if (_histPage > 1) { _histPage--; _renderHistTable(); } });
+    if ($('btnHistNext')) $('btnHistNext').addEventListener('click', () => { _histPage++; _renderHistTable(); });
+    if ($('btnHistExportCsv')) $('btnHistExportCsv').addEventListener('click', () => {
+      if (!_histRows.length) { showInfoToast('No hay filas para exportar', true); return; }
+      const hdr = ['timestamp', 'agent', 'engine', 'model', 'ttft_ms', 'duration_ms', 'tok_s', 'completion_tokens', 'status'];
+      const lines = [hdr.join(',')].concat(_histRows.map(r => [
+        new Date((r.ts || 0) * 1000).toISOString(),
+        JSON.stringify(r.agent || ''), JSON.stringify(r.engine || ''), JSON.stringify(r.model || ''),
+        r.ttft_ms ?? '', r.duration_ms ?? '', r.tok_s ?? '', r.completion_tokens ?? '', JSON.stringify(r.status || '')
+      ].join(',')));
+      const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `local-ai-hub-history-${_histRange}.csv`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+    if ($('btnHistCopyJson')) $('btnHistCopyJson').addEventListener('click', e => {
+      const row = _histRows[_histSelectedIdx];
+      if (!row) return;
+      copyText(JSON.stringify(row, null, 2), e.target);
+    });
+    if ($('btnHistRerun')) $('btnHistRerun').addEventListener('click', () => {
+      const row = _histRows[_histSelectedIdx];
+      if (!row) return;
+      if (row.prompt_preview && $('testPrompt')) $('testPrompt').value = row.prompt_preview;
+      if (row.model && $('testModel')) {
+        const opt = Array.from($('testModel').options).find(o => o.value === row.model || o.value.includes(row.model));
+        if (opt) $('testModel').value = opt.value;
+      }
+      switchTab('bench');
+    });
+
     /* ===== Swarm LAN (swar_design.md) ===== */
     const _swarmIsLocal = ['127.0.0.1', 'localhost', '::1'].includes(location.hostname);
     let _swarmTimer = null, _swarmTick = 0, _swarmDiscovered = [], _swarmPaired = [], _swarmPairTarget = null;
@@ -4445,6 +5073,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       safePoll(pollTelemetry, 5000, null, true);
       safePoll(pollDownloads, 2500, ['models', 'panel'], true);
       safePoll(pollBasaltLive, 5000, ['panel', 'engines']);
+      safePoll(pollSelectedEngineLogs, 5000, ['engines']);
       safePoll(refreshModels, 20000, ['panel', 'models', 'bench']);
       safePoll(pollEngineMgr, 8000, ['engines', 'panel']);
       safePoll(pollBasaltConfig, 30000, ['engines']);
@@ -4657,12 +5286,12 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       ['Reiniciar el servidor de click-click-chat', 'Restart click-click-chat server'],
       ['Apagar o reiniciar el PC', 'Shut down or restart PC'],
       ['Copiar URL /v1 de LAN', 'Copy LAN /v1 URL'],
-      ['⚡ Panel de Control', '⚡ Dashboard'],
-      ['🧩 Motores & Basalt', '🧩 Engines'],
-      ['🧩 Motores', '🧩 Engines'],
-      ['🧪 Benchmark & Agentes', '🧪 Benchmark & Agents'],
-      ['🌐 Frontales', '🌐 Frontends'],
-      ['🚀 Primeros pasos', '🚀 First Steps'],
+      ['Panel de Control', 'Dashboard'],
+      ['Motores & Basalt', 'Engines'],
+      ['Benchmark & Agentes', 'Benchmark & Agents'],
+      ['Frontales', 'Frontends'],
+      ['Primeros pasos', 'First Steps'],
+      ['Historial', 'History'],
       ['Comprobando tu entorno de IA local…', 'Checking your local AI setup…'],
       ['Sigue estos pasos en orden para tener un modelo local respondiendo por chat o agentes.', 'Follow these steps in order to get a local model ready for chat or agents.'],
       ['Todo listo · ya puedes chatear en local', 'All set · ready to chat locally'],
@@ -4839,6 +5468,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       ['abre la webapp de Hermes (', 'open the Hermes webapp ('],
       ['con el que estás abriendo este Hub (', 'you use to open this Hub ('],
       ['⚙ Ajustes', '⚙ Settings'],
+      ['Ajustes', 'Settings'],
       // Common actions & statuses
       ['Actualizar estado', 'Refresh status'],
       ['↻ Actualizar estado', '↻ Refresh status'],
@@ -4944,6 +5574,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       // Panel / Models / Bench (common phrases)
       ['Modelos', 'Models'],
       ['📦 Modelos (', '📦 Models ('],
+      ['Modelos (', 'Models ('],
       ['Disco', 'Disk'],
       ['Memoria', 'Memory'],
       ['Procesos', 'Processes'],
