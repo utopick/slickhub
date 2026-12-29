@@ -42,13 +42,25 @@ sh.Run "cmd /c cd /d ""$basaltDir"" && .\bin\basalt.exe serve --config basalt_co
 # 3) Reglas de Firewall (solo red Privada)
 $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if ($isAdmin) {
-    if (-not (Get-NetFirewallRule -DisplayName "Local AI Hub LAN" -ErrorAction SilentlyContinue)) {
-        New-NetFirewallRule -DisplayName "Local AI Hub LAN" -Direction Inbound -Protocol TCP -LocalPort 8765 -Action Allow -Profile Private | Out-Null
+    $lanPorts = @(
+        @{ Name = "click-click-chat LAN"; Port = 8765 },
+        @{ Name = "Basalt-Ada LAN";       Port = 8080 },
+        @{ Name = "llama-server LAN";     Port = 8081 },
+        @{ Name = "MLX LM LAN";           Port = 8082 },
+        @{ Name = "Basalt-Ampere LAN";    Port = 8083 },
+        @{ Name = "MLX VLM LAN";          Port = 8084 },
+        @{ Name = "Strata LAN";           Port = 8085 },
+        @{ Name = "Wizza Engine LAN";     Port = 8090 },
+        @{ Name = "QEngine LAN";          Port = 8004 },
+        @{ Name = "Unsloth LAN";          Port = 8888 },
+        @{ Name = "Ollama LAN";           Port = 11434 }
+    )
+    foreach ($rule in $lanPorts) {
+        if (-not (Get-NetFirewallRule -DisplayName $rule.Name -ErrorAction SilentlyContinue)) {
+            New-NetFirewallRule -DisplayName $rule.Name -Direction Inbound -Protocol TCP -LocalPort $rule.Port -Action Allow -Profile Private | Out-Null
+        }
     }
-    if (-not (Get-NetFirewallRule -DisplayName "Basalt-Ada LAN" -ErrorAction SilentlyContinue)) {
-        New-NetFirewallRule -DisplayName "Basalt-Ada LAN" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow -Profile Private | Out-Null
-    }
-    Write-Host "[OK] Firewall abierto para TCP 8765 y 8080 en red Privada." -ForegroundColor Green
+    Write-Host "[OK] Firewall abierto para todos los motores en red Privada." -ForegroundColor Green
 
     # 4) Tarea programada elevada SOLO para fijar el Power Limit de la GPU al iniciar sesión
     if ($GpuPowerLimitW -gt 0) {
