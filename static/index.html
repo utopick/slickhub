@@ -1204,6 +1204,32 @@
           </div>
           <div class="muted mono" id="hermesStatusDetail" style="font-size:10.5px;margin-top:5px;word-break:break-all">~/.hermes/config.yaml</div>
         </div>
+        <div class="card" style="background:var(--card-inner);padding:10px 12px;margin-bottom:10px">
+          <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap">
+              <span style="font-size:11.5px;font-weight:700" data-i18n="agents.plugins_title">Hermes Plugins · Hindsight</span>
+              <span class="badge standby" id="hindsightPluginBadge" data-i18n="start.checking">Comprobando…</span>
+              <span class="badge standby" id="hindsightActiveBadge">--</span>
+              <span class="badge standby" id="hindsightServiceBadge">--</span>
+            </div>
+            <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap">
+              <button class="sm mint-btn" id="btnDeployHindsight" type="button" data-i18n="agents.hindsight_deploy">⚡ Autoconfigurar</button>
+              <button class="sm" id="btnDeployHindsightDocker" type="button" style="display:none" data-i18n="agents.hindsight_docker">🐳 Desplegar Docker</button>
+              <button class="sm" id="btnDisableHindsight" type="button" style="display:none" data-i18n="agents.hindsight_disable">Desactivar</button>
+            </div>
+          </div>
+          <div class="row" style="gap:6px;margin-top:7px;flex-wrap:wrap;align-items:center">
+            <select id="hindsightMode" style="font-size:11px;padding:3px 6px">
+              <option value="local_embedded">Local Embedded (uvx / pg0)</option>
+              <option value="local_external">Local External (Docker / :8888)</option>
+              <option value="cloud">Hindsight Cloud</option>
+            </select>
+            <input id="hindsightBankId" value="hermes" placeholder="bank_id" title="Hindsight bank_id" style="width:88px;font-size:11px;padding:3px 6px" />
+            <input id="hindsightApiUrl" value="http://127.0.0.1:8888" placeholder="http://127.0.0.1:8888" style="flex:1;min-width:140px;font-size:11px;padding:3px 6px;display:none" />
+            <input id="hindsightApiKey" type="password" placeholder="HINDSIGHT_API_KEY" style="flex:1;min-width:120px;font-size:11px;padding:3px 6px;display:none" />
+          </div>
+          <div class="muted mono" id="hindsightStatusDetail" style="font-size:10.5px;margin-top:5px;word-break:break-all">~/.hermes/hindsight/config.json</div>
+        </div>
         <span class="subtabs" id="agentTabs">
           <button class="atab active" data-atab="hermes">Hermes Agent</button>
           <button class="atab" data-atab="pi">Pi Coding Agent</button>
@@ -5000,6 +5026,123 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
     }
     if ($('btnSyncHermes')) $('btnSyncHermes').addEventListener('click', syncHermesModels);
 
+    /* ===== Hermes Plugins (Hindsight) ===== */
+    function _syncHindsightModeInputs() {
+      const mode = $('hindsightMode')?.value || 'local_embedded';
+      if ($('hindsightApiUrl')) {
+        $('hindsightApiUrl').style.display = (mode === 'local_external' || mode === 'cloud') ? '' : 'none';
+        if (mode === 'cloud' && $('hindsightApiUrl').value === 'http://127.0.0.1:8888') {
+          $('hindsightApiUrl').value = 'https://api.hindsight.vectorize.io';
+        } else if (mode === 'local_external' && $('hindsightApiUrl').value === 'https://api.hindsight.vectorize.io') {
+          $('hindsightApiUrl').value = 'http://127.0.0.1:8888';
+        }
+      }
+      if ($('hindsightApiKey')) $('hindsightApiKey').style.display = mode === 'cloud' ? '' : 'none';
+      if ($('btnDeployHindsightDocker')) $('btnDeployHindsightDocker').style.display = mode === 'local_external' ? '' : 'none';
+    }
+    if ($('hindsightMode')) $('hindsightMode').addEventListener('change', _syncHindsightModeInputs);
+
+    let _hindsightHydrated = false;
+    async function pollHermesPluginsStatus() {
+      try {
+        const res = await fetch('/api/hermes/plugins/status');
+        if (!res.ok) return;
+        const d = await res.json();
+        const hs = (d.plugins || []).find(p => p.id === 'hindsight');
+        if (!hs) return;
+
+        const pBadge = $('hindsightPluginBadge');
+        if (pBadge) {
+          pBadge.className = 'badge ' + (hs.plugin_installed ? 'ok' : 'standby');
+          pBadge.textContent = hs.plugin_installed ? t('agents.hindsight_plugin_ok') : t('agents.hindsight_plugin_missing');
+        }
+        const aBadge = $('hindsightActiveBadge');
+        if (aBadge) {
+          aBadge.className = 'badge ' + (hs.active ? 'ok' : 'off');
+          aBadge.textContent = hs.active ? t('agents.hindsight_active') : t('agents.hindsight_inactive');
+        }
+        const sBadge = $('hindsightServiceBadge');
+        if (sBadge) {
+          const ready = hs.mode === 'cloud' ? hs.has_api_key : hs.service_online;
+          sBadge.className = 'badge ' + (ready ? 'ok' : 'standby');
+          if (hs.mode === 'local_external') {
+            sBadge.textContent = hs.container_running ? 'docker up' : (hs.service_online ? 'api up' : (hs.docker_available ? 'docker ready' : 'api off'));
+          } else if (hs.mode === 'cloud') {
+            sBadge.textContent = hs.has_api_key ? 'cloud key ok' : 'cloud no key';
+          } else {
+            sBadge.textContent = hs.service_online ? 'daemon up' : (hs.uvx_available ? 'uvx ready' : 'uvx?');
+          }
+        }
+        if ($('btnDisableHindsight')) $('btnDisableHindsight').style.display = hs.active ? '' : 'none';
+
+        if (!_hindsightHydrated && hs.config_exists) {
+          _hindsightHydrated = true;
+          if ($('hindsightMode') && hs.mode) $('hindsightMode').value = hs.mode;
+          if ($('hindsightBankId') && hs.bank_id) $('hindsightBankId').value = hs.bank_id;
+          if ($('hindsightApiUrl') && hs.api_url) $('hindsightApiUrl').value = hs.api_url;
+          _syncHindsightModeInputs();
+        }
+
+        const parts = [`mode=${hs.mode}`, `bank=${hs.bank_id}`];
+        if (hs.llm_model) parts.push(`llm=${hs.llm_model}`);
+        if (hs.mode !== 'local_embedded' && hs.api_url) parts.push(hs.api_url);
+        if (hs.config_path) parts.push(hs.config_path);
+        setText('hindsightStatusDetail', parts.join(' · '));
+      } catch (e) { console.error(e); }
+    }
+
+    async function deployHindsightPlugin(deployContainer = false) {
+      const btn = deployContainer ? $('btnDeployHindsightDocker') : $('btnDeployHindsight');
+      const prevTxt = btn?.textContent || '';
+      if (btn) { btn.disabled = true; btn.textContent = t('agents.hindsight_deploying'); }
+      try {
+        const mode = $('hindsightMode')?.value || 'local_embedded';
+        const res = await fetch('/api/hermes/plugins/hindsight/deploy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode,
+            bank_id: ($('hindsightBankId')?.value || 'hermes').trim() || 'hermes',
+            api_url: ($('hindsightApiUrl')?.value || '').trim() || null,
+            api_key: ($('hindsightApiKey')?.value || '').trim() || null,
+            install_plugin: true,
+            deploy_container: !!deployContainer,
+            llm_model: ($('connModel')?.value || '').trim() || null,
+          }),
+        });
+        const data = await res.json();
+        const msg = res.ok
+          ? (data.warnings?.length ? `${data.message} (${data.warnings[0]})` : (data.message || t('agents.hindsight_configured')))
+          : (t('common.error') + (data.detail || res.status));
+        showInfoToast(msg, !res.ok);
+        await pollHermesPluginsStatus();
+      } catch (e) {
+        showErrorToast(t('common.error') + e.message);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = prevTxt; }
+      }
+    }
+
+    async function disableHindsightPlugin() {
+      try {
+        const res = await fetch('/api/hermes/plugins/hindsight/disable', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ stop_container: false }),
+        });
+        const data = await res.json();
+        showInfoToast(res.ok ? (data.message || 'Hindsight desactivado') : (t('common.error') + (data.detail || res.status)), !res.ok);
+        await pollHermesPluginsStatus();
+      } catch (e) {
+        showErrorToast(t('common.error') + e.message);
+      }
+    }
+
+    if ($('btnDeployHindsight')) $('btnDeployHindsight').addEventListener('click', () => deployHindsightPlugin(false));
+    if ($('btnDeployHindsightDocker')) $('btnDeployHindsightDocker').addEventListener('click', () => deployHindsightPlugin(true));
+    if ($('btnDisableHindsight')) $('btnDisableHindsight').addEventListener('click', disableHindsightPlugin);
+    _syncHindsightModeInputs();
+
     /* ===== Tab GPU: telemetría, gráficos y logs ===== */
     let _gpuRange = '1h', _gpuLogLevel = 'all', _gpuTabPlDirty = false, _gpuFormMode = 'auto', _gpuAutoForm = 'pcie';
     function _splitGpuBrandModel(fullName) {
@@ -6165,6 +6308,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       safePoll(pollGpuPower, 8000, ['panel', 'gpu']);
       safePoll(pollPiStatus, 20000, ['bench']);
       safePoll(pollHermesStatus, 20000, ['bench']);
+      safePoll(pollHermesPluginsStatus, 20000, ['bench']);
       safePoll(pollGpuTab, 6000, ['gpu']);
       safePoll(pollHistoryTab, 12000, ['history']);
       // Refresh the newly active tab immediately when switching tabs
@@ -6176,7 +6320,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
           if (t === 'panel') { pollBasaltLive(); pollGpuPower(); }
           else if (t === 'engines') { pollEngineMgr(true); pollBasaltLive(); pollBasaltConfig(); }
           else if (t === 'models') { pollDownloads(); loadCatalog(); refreshModels(); }
-          else if (t === 'bench') { pollPiStatus(); pollHermesStatus(); refreshModels(); pollEfficiencyBoard(); }
+          else if (t === 'bench') { pollPiStatus(); pollHermesStatus(); pollHermesPluginsStatus(); refreshModels(); pollEfficiencyBoard(); }
           else if (t === 'history') { pollHistoryTab(); }
           else if (t === 'gpu') { pollGpuTab(); pollGpuPower(); }
           else if (t === 'settings') { loadConfig(); pollNetwork(); pollStorageInfo(); }

@@ -20,7 +20,18 @@
     "updating": "↻ Updating…",
     "uses": "Usa",
     "via_proxy_close": ") for telemetry, history and anti-loop",
-    "via_proxy_open": "Route through the Hub proxy ("
+    "via_proxy_open": "Route through the Hub proxy (",
+    "plugins_title": "Hermes Plugins · Hindsight",
+    "hindsight_deploy": "⚡ Auto-configure",
+    "hindsight_deploying": "⏳ Configuring…",
+    "hindsight_docker": "🐳 Deploy Docker",
+    "hindsight_disable": "Disable",
+    "hindsight_plugin_ok": "plugin ok",
+    "hindsight_plugin_missing": "no plugin",
+    "hindsight_active": "active",
+    "hindsight_inactive": "inactive",
+    "hindsight_ready": "ready",
+    "hindsight_configured": "Hindsight auto-configured"
   },
   "bench": {
     "basalt_path_hint": "Enter the path of the .basalt file",

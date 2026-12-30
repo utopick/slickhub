@@ -18,6 +18,7 @@ from typing import Any
 import httpx
 import psutil
 import anti_loop
+import hermes_plugins
 import swarm
 from core.adapters.os import get_os_adapter
 from core.domain import hardware as hw_domain
@@ -4857,6 +4858,81 @@ async def sync_hermes_models(req: PiSyncRequest) -> dict[str, Any]:
         "models": synced_ids,
         "message": f"Hermes actualizado ({len(synced_ids)} modelo/s en {len(hermes_providers)} proveedor/es).",
     }
+
+
+class HermesHindsightDeployRequest(BaseModel):
+    mode: str = "local_embedded"
+    bank_id: str = "hermes"
+    api_url: str | None = None
+    api_key: str | None = None
+    install_plugin: bool = True
+    deploy_container: bool = False
+    llm_model: str | None = None
+    llm_provider: str | None = None
+    llm_base_url: str | None = None
+    restart: bool = True
+    memory_enabled: bool = True
+    user_profile_enabled: bool = True
+
+
+class HermesPluginDisableRequest(BaseModel):
+    stop_container: bool = False
+
+
+@app.get("/api/hermes/plugins/status")
+async def get_hermes_plugins_status() -> dict[str, Any]:
+    """Return installation and auto-config status for supported Hermes plugins."""
+    exe = _find_engine_path("hermes")
+    return await asyncio.to_thread(
+        hermes_plugins.get_all_plugins_status,
+        hermes_home=HERMES_CONFIG_PATH.parent,
+        hermes_exe=exe,
+    )
+
+
+@app.post("/api/hermes/plugins/{plugin_id}/deploy")
+async def deploy_hermes_plugin(plugin_id: str, req: HermesHindsightDeployRequest) -> dict[str, Any]:
+    """Install, optionally deploy backend container, and auto-configure a Hermes plugin."""
+    if plugin_id != "hindsight":
+        raise HTTPException(status_code=404, detail=f"Plugin de Hermes no soportado: {plugin_id}")
+    exe = _find_engine_path("hermes")
+    try:
+        return await asyncio.to_thread(
+            hermes_plugins.deploy_hindsight,
+            hermes_home=HERMES_CONFIG_PATH.parent,
+            hermes_exe=exe,
+            mode=req.mode,
+            bank_id=req.bank_id,
+            api_url=req.api_url,
+            api_key=req.api_key,
+            install_plugin=req.install_plugin,
+            deploy_container=req.deploy_container,
+                        llm_model=req.llm_model,
+                        llm_provider=req.llm_provider,
+                        llm_base_url=req.llm_base_url,
+                        restart=req.restart,
+                        hub_port=swarm.HUB_PORT,
+            memory_enabled=req.memory_enabled,
+            user_profile_enabled=req.user_profile_enabled,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/hermes/plugins/{plugin_id}/disable")
+async def disable_hermes_plugin(plugin_id: str, req: HermesPluginDisableRequest) -> dict[str, Any]:
+    """Disable an active Hermes plugin in config.yaml (and optionally stop its container)."""
+    if plugin_id != "hindsight":
+        raise HTTPException(status_code=404, detail=f"Plugin de Hermes no soportado: {plugin_id}")
+    exe = _find_engine_path("hermes")
+    return await asyncio.to_thread(
+        hermes_plugins.disable_hindsight,
+        hermes_home=HERMES_CONFIG_PATH.parent,
+        hermes_exe=exe,
+        stop_container=req.stop_container,
+    )
 
 
 @app.post("/api/hub/restart")
