@@ -1,1 +1,1 @@
-"""Hexagonal architecture core package for click-click-chat."""
+"""Hexagonal architecture core package for SlickHub."""

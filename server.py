@@ -37,7 +37,7 @@ CONFIG_PATH = CONFIG_DIR / "config.json"
 DOWNLOADS_PATH = CONFIG_DIR / "downloads.json"
 STATIC_DIR = BASE_DIR / "static"
 
-app = FastAPI(title="click-click-chat", version="0.2.0")
+app = FastAPI(title="SlickHub", version="0.2.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 # State for delta-based IOPS and throughput metrics
@@ -1009,7 +1009,7 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
             "$fallback='https://github.com/bpx03/QEngine/releases/download/v2.7.2/QEngine-2.7.2-win-x64.zip'; "
             "$u=$fallback; $name='QEngine-2.7.2-win-x64.zip'; "
             "try { "
-            "  $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/bpx03/QEngine/releases/latest' -Headers @{'User-Agent'='local-ai-hub'} -TimeoutSec 20; "
+            "  $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/bpx03/QEngine/releases/latest' -Headers @{'User-Agent'='slickhub'} -TimeoutSec 20; "
             "  $asset = $rel.assets | Where-Object { $_.name -match 'win-x64\\.zip$' } | Select-Object -First 1; "
             "  if ($asset -and $asset.browser_download_url) { $u = $asset.browser_download_url; $name = $asset.name } "
             "} catch { Write-Host 'No se pudo consultar latest release; usando v2.7.2...' }; "
@@ -2401,7 +2401,7 @@ def _tcp_open(port: int, host: str = "127.0.0.1", timeout: float = 0.15) -> bool
 @app.get("/api/frontends")
 async def list_frontends() -> dict[str, Any]:
     catalog = [
-        {"id": "hub", "name": "click-click-chat", "category": "Panel", "desc": "Este panel de control local.", "port": 8765, "path": "/", "api_path": None, "engine_id": None},
+        {"id": "hub", "name": "SlickHub", "category": "Panel", "desc": "Este panel de control local.", "port": 8765, "path": "/", "api_path": None, "engine_id": None},
         {"id": "hermes-web", "name": "Hermes Agent Webapp", "category": "Agente AI", "desc": "Interfaz web del gateway de Hermes Agent (además de Telegram).", "port": 9120, "path": "/", "api_path": None, "engine_id": "hermes"},
         {"id": "hermes-dash", "name": "Hermes Dashboard (legacy)", "category": "Agente AI", "desc": "Dashboard web clásico de Hermes Agent.", "port": 9119, "path": "/", "api_path": None, "engine_id": "hermes"},
         {"id": "basalt-ada", "name": "Basalt-Ada / Strata", "category": "LLM / Visión", "desc": "Motor principal para modelos .basalt (API OpenAI).", "port": 8080, "path": "/", "api_path": "/v1", "engine_id": "basalt-ada"},
@@ -2533,7 +2533,7 @@ async def set_gpu_power(req: GpuPowerRequest) -> dict[str, Any]:
         if "Insufficient Permissions" in msg or "permission" in msg.lower() or not info["is_admin"]:
             raise HTTPException(
                 status_code=403,
-                detail=f"Permisos insuficientes: ejecuta click-click-chat como Administrador o lanza 'nvidia-smi -pl {target}' en una terminal Admin.",
+                detail=f"Permisos insuficientes: ejecuta SlickHub como Administrador o lanza 'nvidia-smi -pl {target}' en una terminal Admin.",
             )
         raise HTTPException(status_code=500, detail=msg or f"nvidia-smi salió con código {res.returncode}")
 
@@ -3283,7 +3283,7 @@ async def v1_chat(req: Request):
                                             if reason:
                                                 req_status = "LOOP_CUT"
                                                 _log_gpu("warn", "anti_loop", f"Cortado '{real_model}' por {reason} ({monitor.reasoning_chars} chars thinking)")
-                                                note = f"\n\n[click-click-chat: generación cortada — {reason}]\n"
+                                                note = f"\n\n[SlickHub: generación cortada — {reason}]\n"
                                                 yield f"data: {json.dumps({'id': evt.get('id', 'hub-antiloop'), 'object': 'chat.completion.chunk', 'model': real_model, 'choices': [{'index': 0, 'delta': {'content': note}, 'finish_reason': 'stop'}]})}\n\n"
                                                 yield "data: [DONE]\n\n"
                                                 return
@@ -3934,7 +3934,7 @@ def _merge_hermes_config(existing_text: str, new_providers: dict[str, Any], prox
             out_sections.append(lines)
 
     if not has_header:
-        out_sections.insert(0, ["# ~/.hermes/config.yaml — Hermes Agent (sincronizado por click-click-chat)"])
+        out_sections.insert(0, ["# ~/.hermes/config.yaml — Hermes Agent (sincronizado por SlickHub)"])
 
     if not has_providers:
         prov_lines = ["providers:"]
@@ -4101,7 +4101,7 @@ async def sync_hermes_models(req: PiSyncRequest) -> dict[str, Any]:
 
 @app.post("/api/hub/restart")
 async def hub_restart() -> dict[str, Any]:
-    """Restart the click-click-chat uvicorn server cleanly in the background."""
+    """Restart the SlickHub uvicorn server cleanly in the background."""
     try:
         port = int(os.environ.get("HUB_PORT") or "8765")
         return _os.restart_hub(os.getpid(), port, BASE_DIR, sys.executable)

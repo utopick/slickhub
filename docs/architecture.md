@@ -1,11 +1,11 @@
-# Architecture — click-click-chat
+# Architecture — SlickHub
 
 This project follows a **pragmatic hexagonal architecture** so pure business rules stay testable and decoupled from FastAPI, OS processes, and external inference engines.
 
 ## Repository Layout
 
 ```text
-click-click-chat/
+slickhub/
 ├── core/
 │   ├── domain/          # Pure rules (no FastAPI / HTTP / OS side effects)
 │   │   └── hardware.py  # GPU arch detection, engine compat, model fit scoring

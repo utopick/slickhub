@@ -36,18 +36,18 @@ Start-HubServer
 
 $tray = New-Object System.Windows.Forms.NotifyIcon
 $tray.Icon = [System.Drawing.SystemIcons]::Application
-$tray.Text = "click-click-chat (:8765)"
+$tray.Text = "SlickHub (:8765)"
 $tray.Visible = $true
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 
-$miOpen = $menu.Items.Add("Open click-click-chat")
+$miOpen = $menu.Items.Add("Open SlickHub")
 $miOpen.add_Click({ Start-Process $Url })
 
 $miRestart = $menu.Items.Add("Restart Server")
 $miRestart.add_Click({
     Start-HubServer
-    $tray.ShowBalloonTip(2000, "click-click-chat", "Server restarted on :8765", [System.Windows.Forms.ToolTipIcon]::Info)
+    $tray.ShowBalloonTip(2000, "SlickHub", "Server restarted on :8765", [System.Windows.Forms.ToolTipIcon]::Info)
 })
 
 $miLog = $menu.Items.Add("View Log (hub.log)")
@@ -68,5 +68,5 @@ $miQuit.add_Click({
 $tray.ContextMenuStrip = $menu
 $tray.add_DoubleClick({ Start-Process $Url })
 
-$tray.ShowBalloonTip(2500, "click-click-chat", "Running on http://127.0.0.1:8765", [System.Windows.Forms.ToolTipIcon]::Info)
+$tray.ShowBalloonTip(2500, "SlickHub", "Running on http://127.0.0.1:8765", [System.Windows.Forms.ToolTipIcon]::Info)
 [System.Windows.Forms.Application]::Run()

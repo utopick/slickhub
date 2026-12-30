@@ -1,5 +1,5 @@
 [project]
-name = "click-click-chat"
+name = "slickhub"
 version = "0.1.0"
 description = "Lightweight local LLM dashboard for hardware telemetry, IOPS, model inventory, engine formulas, and live testing."
 requires-python = ">=3.11"

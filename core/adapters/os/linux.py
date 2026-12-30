@@ -39,12 +39,12 @@ class LinuxAdapter:
 
     def shutdown(self, delay_s: int = 10) -> dict[str, Any]:
         mins = max(1, (int(delay_s) + 59) // 60)
-        subprocess.Popen(["shutdown", "-h", f"+{mins}", "Apagado solicitado desde click-click-chat"])
+        subprocess.Popen(["shutdown", "-h", f"+{mins}", "Apagado solicitado desde SlickHub"])
         return {"ok": True, "action": "shutdown", "delay_s": mins * 60}
 
     def reboot(self, delay_s: int = 10) -> dict[str, Any]:
         mins = max(1, (int(delay_s) + 59) // 60)
-        subprocess.Popen(["shutdown", "-r", f"+{mins}", "Reinicio solicitado desde click-click-chat"])
+        subprocess.Popen(["shutdown", "-r", f"+{mins}", "Reinicio solicitado desde SlickHub"])
         return {"ok": True, "action": "restart", "delay_s": mins * 60}
 
     def cancel_power(self) -> dict[str, Any]:

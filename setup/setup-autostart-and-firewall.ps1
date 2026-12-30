@@ -22,7 +22,7 @@ Set sh = CreateObject("WScript.Shell")
 sh.Run "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""$trayScript""", 0, False
 "@
 Set-Content -Path $vbsTarget -Value $hubVbsContent -Encoding ASCII
-Write-Host "[OK] click-click-chat (systray) añadido al inicio de Windows: $vbsTarget" -ForegroundColor Green
+Write-Host "[OK] SlickHub (systray) añadido al inicio de Windows: $vbsTarget" -ForegroundColor Green
 
 # 2) Opcional: añadir Basalt-Ada en modo lazy si está instalado y tiene un modelo .basalt descargado
 $basaltDir = Join-Path $aiRoot "basalt-ada\basalt-v0.11.0-ada.3-windows-x64"
@@ -43,7 +43,7 @@ sh.Run "cmd /c cd /d ""$basaltDir"" && .\bin\basalt.exe serve --config basalt_co
 $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if ($isAdmin) {
     $lanPorts = @(
-        @{ Name = "click-click-chat LAN"; Port = 8765 },
+        @{ Name = "SlickHub LAN"; Port = 8765 },
         @{ Name = "Basalt-Ada LAN";       Port = 8080 },
         @{ Name = "llama-server LAN";     Port = 8081 },
         @{ Name = "MLX LM LAN";           Port = 8082 },

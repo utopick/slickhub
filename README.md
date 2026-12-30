@@ -1,8 +1,26 @@
-# click-click-chat
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/slickhub-dark.png">
+    <img src="docs/assets/slickhub-light.png" width="480" alt="SlickHub">
+  </picture>
+  <br>
+  <strong>Simple, fast local AI control plane.</strong>
+  <br>
+  Manage local LLM engines, download hardware-fitted models, run quick benchmarks, and sync coding agents (<strong>Pi</strong>, <strong>Hermes</strong>) over localhost or LAN.
+</p>
 
-A lightweight, single-pane-of-glass web dashboard to manage local LLM engines, download models, run quick benchmarks, and connect coding agents (**Pi**, **Hermes**) over localhost or your LAN.
+<p align="center">
+  <a href="#quick-start"><img src="https://img.shields.io/badge/Python-3.11%2B-38BDF8?style=for-the-badge&amp;labelColor=0D1117&amp;logo=python&amp;logoColor=38BDF8" alt="Python 3.11+"></a>
+  <a href="#supported-engines--ports"><img src="https://img.shields.io/badge/API-OpenAI%20%2F%20v1-34D399?style=for-the-badge&amp;labelColor=0D1117" alt="OpenAI /v1 API"></a>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-F0F6FC?style=for-the-badge&amp;labelColor=0D1117" alt="Windows | macOS | Linux"></a>
+</p>
 
-*Click, click, chat.*
+<p align="center">
+  <a href="#features">Features</a> &nbsp; · &nbsp;
+  <a href="#quick-start">Quick Start</a> &nbsp; · &nbsp;
+  <a href="#supported-engines--ports">Engines</a> &nbsp; · &nbsp;
+  <a href="#configuration">Configuration</a>
+</p>
 
 ---
 
@@ -13,13 +31,13 @@ A lightweight, single-pane-of-glass web dashboard to manage local LLM engines, d
 - **Model Catalog & Resumable Downloads** — Curated models with hardware-fit tags based on your **VRAM**, **RAM**, and **disk speed** (`NVMe` / `SSD` / `HDD`), plus a `★ Recommended` tab. Hybrid **Pirate Face (BitTorrent) + HuggingFace HTTP** downloads with auto-resume.
 - **OpenAI-Compatible Proxy (`/v1`)** — Built-in proxy with configurable **anti-loop & thinking-budget guard** (`presence_penalty`, `avoid_greedy`, `disable_thinking`, `concise_prompt`, repetition detection).
 - **Agent Sync** — Auto-sync models to **Pi Coding Agent** (`~/.pi/agent/models.json`) and **Hermes Agent** (`~/.hermes/config.yaml`), with a toggle to route through the Hub proxy (`:8765/v1`).
-- **Swarm LAN** — Discover and pair other `click-click-chat` nodes on your LAN via UDP beacon + PIN pairing to share models.
+- **Swarm LAN** — Discover and pair other `SlickHub` nodes on your LAN via UDP beacon + PIN pairing to share models.
 
 ---
 
 ## Screenshot
 
-![click-click-chat — Benchmark & Agents](docs/screenshots/agents.png)
+![SlickHub — Benchmark & Agents](docs/screenshots/agents.png)
 
 ---
 
@@ -31,8 +49,8 @@ A lightweight, single-pane-of-glass web dashboard to manage local LLM engines, d
 
 ### 1. Clone & install
 ```bash
-git clone https://github.com/utopick/click-click-chat.git
-cd click-click-chat
+git clone https://github.com/utopick/slickhub.git
+cd slickhub
 ```
 
 Run the setup script for your OS:

@@ -57,11 +57,11 @@ class WindowsAdapter:
         return {"ok": True, "action": "hub_restart", "pid": pid}
 
     def shutdown(self, delay_s: int = 10) -> dict[str, Any]:
-        subprocess.Popen(["shutdown", "/s", "/t", str(int(delay_s)), "/c", "Apagado solicitado desde click-click-chat"])
+        subprocess.Popen(["shutdown", "/s", "/t", str(int(delay_s)), "/c", "Apagado solicitado desde SlickHub"])
         return {"ok": True, "action": "shutdown", "delay_s": delay_s}
 
     def reboot(self, delay_s: int = 10) -> dict[str, Any]:
-        subprocess.Popen(["shutdown", "/r", "/t", str(int(delay_s)), "/c", "Reinicio solicitado desde click-click-chat"])
+        subprocess.Popen(["shutdown", "/r", "/t", str(int(delay_s)), "/c", "Reinicio solicitado desde SlickHub"])
         return {"ok": True, "action": "restart", "delay_s": delay_s}
 
     def cancel_power(self) -> dict[str, Any]:

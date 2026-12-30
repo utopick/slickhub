@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>click-click-chat — Control & Benchmark</title>
+  <title>SlickHub — Control & Benchmark</title>
   <style>
     :root {
       --bg: #080b10;
@@ -708,7 +708,7 @@
               <path d="M2 17.5l10 5 10-5" stroke="#3ce5b4" stroke-opacity="0.65" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </div>
-          <span>click-click-chat</span>
+          <span>SlickHub</span>
         </div>
         <button class="lan-pill" id="lanPill" title="Copiar URL /v1 de LAN"><span class="live-dot"></span> <span id="lanPillText">LAN · cargando...</span></button>
       </div>
@@ -721,7 +721,7 @@
       </div>
       <div class="header-right">
         <button class="sm" id="btnRescan" title="Reescanear modelos en disco">↻ Reescanear</button>
-        <button class="sm" id="btnRestartHub" title="Reiniciar el servidor de click-click-chat">⟳ Reiniciar Hub</button>
+        <button class="sm" id="btnRestartHub" title="Reiniciar el servidor de SlickHub">⟳ Reiniciar Hub</button>
         <button class="sm" id="btnLang" type="button" title="Switch language (EN / ES)">🌐 EN</button>
         <button class="sm danger" id="btnPower" title="Apagar o reiniciar el PC">⏻</button>
       </div>
@@ -2209,11 +2209,11 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
     });
     $('btnRescan').addEventListener('click', () => { refreshModels(); loadCatalog(); });
     $('btnRestartHub').addEventListener('click', async () => {
-      if (!confirm('¿Reiniciar el servidor de click-click-chat?')) return;
+      if (!confirm('¿Reiniciar el servidor de SlickHub?')) return;
       const btn = $('btnRestartHub');
       btn.disabled = true;
       btn.textContent = '⟳ Reiniciando…';
-      showInfoToast('Reiniciando click-click-chat… la página se recargará automáticamente.');
+      showInfoToast('Reiniciando SlickHub… la página se recargará automáticamente.');
       try {
         const res = await fetch('/api/hub/restart', { method: 'POST' });
         if (!res.ok) {
@@ -3029,7 +3029,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         const shardChip = (m.shard_total && m.shard_total > 1)
           ? `<span class="badge ${m.complete_shards === false ? 'err' : 'formula'}">${m.shard_total} partes</span>`
           : '';
-        const srcChip = isManaged ? `<span class="badge ok">click-click-chat</span>` : '';
+        const srcChip = isManaged ? `<span class="badge ok">SlickHub</span>` : '';
         const delBtn = (ls.state !== 'loaded' && ls.state !== 'loading' && m.path)
           ? `<button class="sm danger" title="Eliminar archivo del disco" onclick='openDeleteModelModal(${JSON.stringify(m.path)}, ${JSON.stringify(m.name)}, ${JSON.stringify(m.size_human || "")})'>🗑</button>`
           : '';
@@ -3064,7 +3064,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
           }
           return renderLocalRawCard(m, true);
         }).join('');
-        parts.push(`<div class="muted" style="grid-column:1/-1;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;margin:0 0 2px;display:flex;justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:4px"><span>Descargados en click-click-chat / Catálogo</span><span class="mono">${managed.length}</span></div>${managedCards}`);
+        parts.push(`<div class="muted" style="grid-column:1/-1;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;margin:0 0 2px;display:flex;justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:4px"><span>Descargados en SlickHub / Catálogo</span><span class="mono">${managed.length}</span></div>${managedCards}`);
       }
       if (scanned.length) {
         const topMargin = managed.length ? '12px' : '0';
@@ -3610,7 +3610,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         if (e.install_log_full && e.install_log_full.length)
           actions.push(`<button class="sm" title="Ver salida detallada del instalador" onclick='showEngineLog(${JSON.stringify(e.name)}, window._engineLogs[${JSON.stringify(e.id)}] || "")'>Ver log</button>`);
         if (e.can_start)
-          actions.push(`<button class="sm ${e.autostart ? 'mint-btn' : ''}" title="${e.autostart ? 'Quitar del arranque automático con click-click-chat' : 'Arrancar automáticamente al iniciar click-click-chat'}" onclick="toggleEngineAutostart('${e.id}', ${!e.autostart})">${e.autostart ? '⚡ Inicio' : 'Inicio'}</button>`);
+          actions.push(`<button class="sm ${e.autostart ? 'mint-btn' : ''}" title="${e.autostart ? 'Quitar del arranque automático con SlickHub' : 'Arrancar automáticamente al iniciar SlickHub'}" onclick="toggleEngineAutostart('${e.id}', ${!e.autostart})">${e.autostart ? '⚡ Inicio' : 'Inicio'}</button>`);
         let status;
         if (e.install_status === 'installing' || e.install_status === 'queued') status = '<span class="badge standby" title="Instalación en curso en segundo plano">INSTALANDO...</span>';
         else if (e.install_status === 'error') status = '<span class="badge off" title="La última instalación falló; abre Ver log para ver el detalle">ERROR</span>';
@@ -4558,7 +4558,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
           ? `<button class="sm danger" type="button" title="Detener ${esc(it.name)}" data-fe-stop="${esc(it.engine_id)}">■ Detener</button>`
           : '';
         const hubRestartBtn = (it.id === 'hub')
-          ? `<button class="sm" type="button" title="Reiniciar el servidor de click-click-chat" onclick="$('btnRestartHub')?.click()">⟳ Reiniciar</button>`
+          ? `<button class="sm" type="button" title="Reiniciar el servidor de SlickHub" onclick="$('btnRestartHub')?.click()">⟳ Reiniciar</button>`
           : '';
         const apiBtn = apiUrl
           ? `<button class="sm" type="button" title="Copiar URL API /v1" data-fe-copy="${esc(apiUrl)}">Copiar /v1</button>`
@@ -5445,7 +5445,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `local-ai-hub-history-${_histRange}.csv`;
+      a.download = `slickhub-history-${_histRange}.csv`;
       a.click();
       URL.revokeObjectURL(a.href);
     });
@@ -6188,7 +6188,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       ['↻ Reescanear', '↻ Rescan'],
       ['⟳ Reiniciar Hub', '⟳ Restart Hub'],
       ['Reescanear modelos en disco', 'Rescan models on disk'],
-      ['Reiniciar el servidor de click-click-chat', 'Restart click-click-chat server'],
+      ['Reiniciar el servidor de SlickHub', 'Restart SlickHub server'],
       ['Apagar o reiniciar el PC', 'Shut down or restart PC'],
       ['Copiar URL /v1 de LAN', 'Copy LAN /v1 URL'],
       ['Panel de Control', 'Dashboard'],
@@ -6449,7 +6449,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       ['Instalados', 'Installed'],
       ['No instalados', 'Not installed'],
       ['No compatibles', 'Incompatible'],
-      ['Descargados en click-click-chat / Catálogo', 'Downloaded in click-click-chat / Catalog'],
+      ['Descargados en SlickHub / Catálogo', 'Downloaded in SlickHub / Catalog'],
       ['Encontrados en disco', 'Found on disk'],
       ['🗑 Eliminar modelo del disco', '🗑 Delete model from disk'],
       ['Desliza hasta el final para confirmar', 'Slide all the way to confirm'],
