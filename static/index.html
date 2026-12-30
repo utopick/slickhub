@@ -2847,7 +2847,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       { kind: 'image',     icon: '🎨', labelKey: 'models.kind.image' },
       { kind: 'video',     icon: '🎬', labelKey: 'models.kind.video' },
       { kind: 'audio',     icon: '🎵', labelKey: 'models.kind.audio' },
-    ].map(s => ({ ...s, label: t(s.labelKey) }));
+    ];
     function renderCatalogPanes() {
       const d = window._catalogCache;
       if (!d) return;
@@ -2873,7 +2873,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
           const items = allRec.filter(m => detectModelKind(m).kind === sec.kind);
           if (!items.length) return '';
           return `<div style="grid-column:1/-1;display:flex;align-items:center;gap:8px;margin:10px 0 2px;padding-bottom:4px;border-bottom:1px solid var(--border);font-size:12px;font-weight:700;color:#d6e2f5;letter-spacing:0.02em">
-            <span>${sec.icon} ${sec.label}</span>
+            <span>${sec.icon} ${esc(t(sec.labelKey))}</span>
             <span class="badge formula">${items.length}</span>
           </div>` + items.map(renderCatalogCard).join('');
         }).join('');
