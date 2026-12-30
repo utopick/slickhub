@@ -3407,11 +3407,11 @@ async def history_requests(
     """Return persistent per-request inference history with fallback to token_events."""
     span = _GPU_RANGES.get(rng, _GPU_RANGES["24h"])
     since = 0.0 if rng == "all" else (time.time() - span)
-    limit = max(1, min(int(limit), 1000))
+    limit = max(1, min(int(limit), 5000))
 
     def _query() -> dict[str, Any]:
         with _telemetry_conn() as conn:
-            fetch_cap = max(limit, 2000)
+            fetch_cap = max(limit, 5000)
             cur = conn.execute(
                 """SELECT id, ts, agent, engine, model, ttft_ms, duration_ms, queue_ms,
                           prompt_tokens, completion_tokens, tok_s, status, status_code,
@@ -3477,9 +3477,32 @@ async def history_requests(
         ttfts = sorted(float(r["ttft_ms"]) for r in filtered if r.get("ttft_ms") is not None and float(r["ttft_ms"]) > 0)
         effs = [float(r["tok_per_w"]) for r in filtered if r.get("tok_per_w") is not None and float(r["tok_per_w"]) > 0]
         median_ttft = round(ttfts[len(ttfts) // 2], 1) if ttfts else None
+        # Build chronological chart_points across the full filtered range (downsampled to <= 240 buckets)
+        chrono = sorted(
+            (r for r in filtered if r.get("tok_s") is not None and float(r["tok_s"]) > 0),
+            key=lambda r: float(r.get("ts") or 0),
+        )
+        chart_points: list[dict[str, Any]] = []
+        if len(chrono) > 240:
+            c_min = float(chrono[0]["ts"])
+            c_span = max(1.0, float(chrono[-1]["ts"]) - c_min)
+            bucket = c_span / 240.0
+            groups: dict[int, list[dict[str, Any]]] = {}
+            for r in chrono:
+                groups.setdefault(int((float(r["ts"]) - c_min) // bucket), []).append(r)
+            for k in sorted(groups):
+                g = groups[k]
+                chart_points.append({
+                    "ts": sum(float(x["ts"]) for x in g) / len(g),
+                    "tok_s": round(sum(float(x["tok_s"]) for x in g) / len(g), 2),
+                })
+        else:
+            chart_points = [{"ts": float(r["ts"]), "tok_s": float(r["tok_s"])} for r in chrono]
+
         return {
             "range": rng,
             "requests": filtered[:limit],
+            "chart_points": chart_points,
             "engines": engines,
             "models": models,
             "summary": {
@@ -5857,7 +5880,7 @@ SPECIALIST_CATALOG: list[dict[str, Any]] = [
         "badge": "IMAGEN · MULTIMODAL",
         "badge_type": "formula",
         "category": "Imagen",
-        "repo": "VectorSpaceLab/OmniGen2",
+        "repo": "OmniGen2/OmniGen2",
         "filename": "",
         "size_human": "Repo multi-archivo",
         "size_bytes": 0,

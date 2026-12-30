@@ -3176,7 +3176,8 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
 
     function _pickRecommendedFiles(files) {
       if (!files || !files.length) return [];
-      const ggufs = files.filter(f => f.name.toLowerCase().endsWith('.gguf') && !/mmproj|imatrix/i.test(f.name));
+      const isAux = f => /mmproj|imatrix|dflash|mtp|lora/i.test(f.name);
+      const ggufs = files.filter(f => f.name.toLowerCase().endsWith('.gguf') && !isAux(f));
       if (ggufs.length) {
         const pref = ['q4_k_m', 'ad-iq4_xs', 'iq4_xs', 'q4_k_s', 'q4_0', 'q5_k_m', 'iq3_s', 'iq3_xs', 'q3_k_m', 'iq2_s', 'iq2_xs', 'q8_0'];
         let chosen = null;
@@ -3187,11 +3188,20 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         if (!chosen) chosen = [...ggufs].sort((a, b) => (a.size_bytes || 0) - (b.size_bytes || 0))[0];
         // If sharded (-00001-of-0000N), grab ALL shards of the exact same prefix/quant
         const sm = chosen.name.match(/^(.*)-\d{5}-of-\d{5}\.gguf$/i);
-        if (sm) {
-          const prefix = sm[1].toLowerCase();
-          return ggufs.filter(f => f.name.toLowerCase().startsWith(prefix + '-'));
-        }
-        return [chosen];
+        let main = sm
+          ? ggufs.filter(f => f.name.toLowerCase().startsWith(sm[1].toLowerCase() + '-'))
+          : [chosen];
+        // Pair with the repo's aux files so vision/speculation work out of the box:
+        // one mmproj (F16 > BF16 > smallest) + one dflash drafter (Q4_0 > smallest).
+        const aux = files.filter(f => f.name.toLowerCase().endsWith('.gguf') && isAux(f));
+        const rank = f => (/f16/i.test(f.name) ? 0 : /bf16/i.test(f.name) ? 1 : 2);
+        const mm = aux.filter(f => /mmproj/i.test(f.name))
+          .sort((a, b) => rank(a) - rank(b) || (a.size_bytes || 0) - (b.size_bytes || 0));
+        const df = aux.filter(f => /dflash/i.test(f.name))
+          .sort((a, b) => (/q4_0/i.test(a.name) ? 0 : 1) - (/q4_0/i.test(b.name) ? 0 : 1) || (a.size_bytes || 0) - (b.size_bytes || 0));
+        if (mm[0]) main.push(mm[0]);
+        if (df[0]) main.push(df[0]);
+        return main;
       }
       const basalts = files.filter(f => f.name.toLowerCase().endsWith('.basalt'));
       if (basalts.length) {
@@ -5319,10 +5329,14 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         const lbl = new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         grid += `<text x="${x}" y="${H - 6}" text-anchor="middle" fill="#64748b" font-family="var(--mono)" font-size="9">${lbl}</text>`;
       }
-      // Event markers (model load/start/stop)
+      // Event markers (model load/start/stop), spaced so labels never overlap
       let markers = '';
-      (logs || []).filter(l => /load|start|stop|model|engine/i.test(l.event || '') && l.ts >= tMin && l.ts <= tMax).slice(0, 6).forEach(l => {
-        const x = xAt(l.ts).toFixed(1);
+      const placedX = [];
+      (logs || []).filter(l => /load|start|stop|model|engine/i.test(l.event || '') && l.ts >= tMin && l.ts <= tMax).slice(0, 12).forEach(l => {
+        const xNum = xAt(l.ts);
+        if (placedX.some(px => Math.abs(px - xNum) < 88)) return;
+        placedX.push(xNum);
+        const x = xNum.toFixed(1);
         const tag = esc((l.details || l.event || '').slice(0, 22));
         markers += `<line x1="${x}" y1="${padT}" x2="${x}" y2="${padT + ch}" stroke="#475569" stroke-dasharray="3 3" stroke-width="1"/>`;
         markers += `<rect x="${Number(x) - 42}" y="2" width="84" height="14" rx="4" fill="#131c2e" stroke="#2a3954" stroke-width="0.8"/>`;
@@ -5479,7 +5493,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         const mod = ($('histModelFilter')?.value || '');
         const q = ($('histSearch')?.value || '').trim();
         const [reqRes, gpuRes, logRes] = await Promise.all([
-          fetch(`/api/history/requests?range=${encodeURIComponent(_histRange)}&engine=${encodeURIComponent(eng)}&model=${encodeURIComponent(mod)}&q=${encodeURIComponent(q)}`),
+          fetch(`/api/history/requests?range=${encodeURIComponent(_histRange)}&engine=${encodeURIComponent(eng)}&model=${encodeURIComponent(mod)}&q=${encodeURIComponent(q)}&limit=500`),
           fetch(`/api/gpu/history?range=${encodeURIComponent(_histRange)}`),
           fetch('/api/gpu/logs?limit=80'),
         ]);
@@ -5517,7 +5531,8 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         _renderHistSpark('histSparkTtft', rev.map(r => Number(r.ttft_ms || 0)).filter(v => v > 0), '#3b82f6');
         _renderHistSpark('histSparkEff', rev.map(r => Number(r.tok_per_w || 0)).filter(v => v > 0), '#f5b951');
 
-        _renderHistMultiChart(gpuData.points || [], logData.logs || [], rev);
+        const chartReqPts = Array.isArray(reqData.chart_points) && reqData.chart_points.length ? reqData.chart_points : _histRows;
+        _renderHistMultiChart(gpuData.points || [], logData.logs || [], chartReqPts);
         _renderHistTable();
         _histLastLoadedTs = Date.now();
         setText('histUpdatedText', t('hist.updated_now'));
