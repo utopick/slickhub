@@ -1326,6 +1326,17 @@
             <button class="mint-btn" id="btnSettingsCancel">✕ Cancelar apagado</button>
           </div>
         </div>
+        <div class="card">
+          <div class="card-title"><span>📦 Repo / Mirror local de motores</span><span class="t-right muted" style="font-size:10.5px;text-transform:none">Win · Linux · macOS</span></div>
+          <div class="muted" style="font-size:11.5px;line-height:1.4;margin-bottom:8px">
+            Descarga los binarios y bundles Git de <strong>todos</strong> los motores (Windows, Linux y macOS) en una carpeta local y los sirve en <code class="mono">/api/mirror/engines</code> para otras instancias de SlickHub.
+          </div>
+          <div class="row" style="gap:8px;align-items:center">
+            <button class="primary" id="btnBackupAllEngines" type="button">📦 Descargar todos los motores (Mirror)</button>
+            <a class="sm" href="/api/mirror/engines" target="_blank" style="text-decoration:none">Ver índice JSON ↗</a>
+          </div>
+          <div class="muted mono" id="backupEnginesStatus" style="font-size:11px;margin-top:6px"></div>
+        </div>
         <div class="card storage-card">
           <div class="card-title">
             <span>💽 Almacenamiento de modelos</span>
@@ -4414,6 +4425,46 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
     $('btnSettingsShutdown').addEventListener('click', () => triggerPower('shutdown'));
     $('btnSettingsCancel').addEventListener('click', cancelPower);
 
+    let _backupPollTimer = null;
+    async function pollBackupEnginesStatus() {
+      try {
+        const res = await fetch('/api/engines/backup-status');
+        const st = await res.json();
+        const el = $('backupEnginesStatus');
+        const btn = $('btnBackupAllEngines');
+        if (el) {
+          if (st.message) el.textContent = st.message;
+          else if (st.files_count > 0) el.textContent = `Mirror listo: ${st.files_count} archivo(s) (${st.total_gb} GB) en ${st.mirror_dir}`;
+        }
+        if (btn) btn.disabled = !!st.running;
+        if (st.running) {
+          if (!_backupPollTimer) _backupPollTimer = setInterval(pollBackupEnginesStatus, 2000);
+        } else if (_backupPollTimer) {
+          clearInterval(_backupPollTimer);
+          _backupPollTimer = null;
+          if (typeof refreshEngines === 'function') refreshEngines();
+        }
+      } catch (e) {}
+    }
+    if ($('btnBackupAllEngines')) {
+      $('btnBackupAllEngines').addEventListener('click', async () => {
+        const btn = $('btnBackupAllEngines');
+        const el = $('backupEnginesStatus');
+        btn.disabled = true;
+        if (el) el.textContent = 'Iniciando descarga secuencial de motores...';
+        try {
+          const res = await fetch('/api/engines/install-all', { method: 'POST' });
+          const data = await res.json();
+          if (el && data.message) el.textContent = data.message;
+          if (data.running || data.started) pollBackupEnginesStatus();
+          else btn.disabled = false;
+        } catch (e) {
+          if (el) el.textContent = 'Error: ' + e.message;
+          btn.disabled = false;
+        }
+      });
+    }
+
     /* ===== Cargar / descargar modelos ===== */
     async function loadModel(formula, model, modelPath) {
       try {
@@ -6779,6 +6830,143 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       ['max_thinking_chars (0 = sin límite)', 'max_thinking_chars (0 = unlimited)'],
       ['⏳ Cargando catálogo…', '⏳ Loading catalog…'],
       ['✓ Sin descargas activas. Descarga desde el catálogo con reanudación HF/PF.', '✓ No active downloads. Download from the catalog with HF/PF resume.'],
+      // Deep audit: remaining UI labels, statuses, placeholders, badges, and dynamic JS strings
+      ['Filtrar modelo o formato (.basalt, .gguf)...', 'Filter model or format (.basalt, .gguf)...'],
+      ['Buscar prompt, agente o modelo...', 'Search prompt, agent, or model...'],
+      ['Filtrar por modelo', 'Filter by model'],
+      ['Filtrar por motor', 'Filter by engine'],
+      ['Todos los motores', 'All engines'],
+      ['PF: solo HF', 'PF: HF only'],
+      ['Espacio libre en disco', 'Free disk space'],
+      ['+ EMPAREJAR NODO', '+ PAIR NODE'],
+      ['+ Emparejar nuevo equipo (PIN)', '+ Pair new device (PIN)'],
+      ['0 nodos emparejados', '0 paired nodes'],
+      ['(sin modelos activos)', '(no active models)'],
+      ['Abrir la lista completa de archivos en HuggingFace', 'Open full file list on HuggingFace'],
+      ['Actualizado ahora', 'Updated just now'],
+      ['Actualizado hace ', 'Updated '],
+      ['Al límite · ', 'Near limit · '],
+      [' GB libres', ' GB free'],
+      ['Anti-bucle actualizado', 'Anti-loop updated'],
+      ['Archivo auxiliar o incompleto', 'Auxiliary or incomplete file'],
+      ['Aún no hay motores LLM instalados. Instala Basalt-Ada, Wizza, QEngine u Ollama.', 'No LLM engines installed yet. Install Basalt-Ada, Wizza, QEngine, or Ollama.'],
+      ['Basalt requiere GPU NVIDIA CUDA (no funciona en Apple Silicon / MLX)', 'Basalt requires an NVIDIA CUDA GPU (does not run on Apple Silicon / MLX)'],
+      ['Basalt-Ada no responde (', 'Basalt-Ada is not responding ('],
+      ['). Inícalo en la pestaña Motores & Basalt.', '). Start it in the Engines tab.'],
+      ['Binarios o carpeta detectados en disco', 'Binaries or folder detected on disk'],
+      ['CPU & Red', 'CPU & Network'],
+      ['Cargando eventos...', 'Loading events...'],
+      ['Cargando gestor de motores...', 'Loading engine manager...'],
+      ['Cargando historial...', 'Loading history...'],
+      ['Carpeta destino (ej. E:\\\\AI\\\\models)', 'Target folder (e.g. E:\\\\AI\\\\models)'],
+      ['Cola: ', 'Queue: '],
+      ['Configuración ·', 'Configuration ·'],
+      ['Descarga acelerada por BitTorrent via Pirate Face', 'BitTorrent-accelerated download via Pirate Face'],
+      ['Descarga de VRAM enviada', 'VRAM unload sent'],
+      ['Detalles de descarga', 'Download details'],
+      ['Disponible en Pirate Face · ', 'Available on Pirate Face · '],
+      ['Ejecuta un benchmark o envía una petición /v1/chat/completions para ver la traza aquí.', 'Run a benchmark or send a /v1/chat/completions request to view the trace here.'],
+      ['Elegir carpeta de descargas', 'Choose downloads folder'],
+      ['Elegir carpeta destino de modelos', 'Choose target models folder'],
+      ['Eliminar archivo del disco', 'Delete file from disk'],
+      ['En Mac usa llama-server, Ollama o LM Studio para modelos .gguf', 'On Mac use llama-server, Ollama, or LM Studio for .gguf models'],
+      ['Error al elegir carpeta:', 'Error choosing folder:'],
+      ['Error al reiniciar el Hub:', 'Error restarting Hub:'],
+      ['Especificaciones detectadas para recomendar modelos', 'Detected specs for model recommendations'],
+      ['GPU: sin detectar', 'GPU: not detected'],
+      ['Indica la ruta del archivo .basalt', 'Enter the .basalt file path'],
+      ['Indica una carpeta de destino.', 'Enter a target folder.'],
+      ['Iniciando descarga Pirate Face para ', 'Starting Pirate Face download for '],
+      ['Iniciando descarga secuencial de motores...', 'Starting sequential engine downloads...'],
+      ['Iniciar ahora sin esperar cola', 'Start now without waiting in queue'],
+      ['Inicio automático actualizado', 'Autostart updated'],
+      ['JSON de endpoints inválido:', 'Invalid endpoints JSON:'],
+      ['Listo para probar cualquier motor activo (basalt-ada, wizza, llama-server, unsloth, ollama, strata, lmstudio).', 'Ready to test any active engine (basalt-ada, wizza, llama-server, unsloth, ollama, strata, lmstudio).'],
+      ['Logs · Motor :8080', 'Logs · Engine :8080'],
+      ['Migración iniciada', 'Migration started'],
+      ['Modelo eliminado.', 'Model deleted.'],
+      ['Mostrando ', 'Showing '],
+      ['Página ', 'Page '],
+      ['Mostrando vista previa para', 'Showing preview for'],
+      ['Motor / Modelo', 'Engine / Model'],
+      ['Motores activos: ', 'Active engines: '],
+      ['Nada coincide con "', 'Nothing matches "'],
+      ['No disponible nativamente en tu sistema operativo actual', 'Not natively available on your current OS'],
+      ['No hay filas para exportar', 'No rows to export'],
+      ['No hay modelos recomendados que coincidan con "', 'No recommended models match "'],
+      ['No instalado', 'Not installed'],
+      ['No se detectó nvidia-smi. Puedes usar inferencia por CPU (llama-server / Ollama).', 'nvidia-smi not detected. You can use CPU inference (llama-server / Ollama).'],
+      ['No se encontraron archivos .basalt / .gguf. Descarga uno desde el catálogo.', 'No .basalt / .gguf files found. Download one from the catalog.'],
+      ['No se encontraron archivos de modelo (.gguf, .basalt, .safetensors) en ese repo.', 'No model files (.gguf, .basalt, .safetensors) found in that repo.'],
+      ['No se encontraron archivos de modelo recomendados en ', 'No recommended model files found in '],
+      ['No se pudo abrir el selector de carpetas.', 'Could not open folder picker.'],
+      ['No se pudo eliminar el modelo.', 'Could not delete model.'],
+      ['No soportado en este modelo (solo Qwen4)', 'Not supported on this model (Qwen4 only)'],
+      ['Nodos emparejados:', 'Paired nodes:'],
+      ['PIN 4 dígitos', '4-digit PIN'],
+      ['Paso 02: configura una carpeta con espacio libre en Ajustes', 'Step 02: configure a folder with free space in Settings'],
+      ['Paso 03: instala un motor en Motores', 'Step 03: install an engine in Engines'],
+      ['Paso 04: descarga un modelo en Modelos', 'Step 04: download a model in Models'],
+      ['Paso 05: arranca un motor en Motores', 'Step 05: start an engine in Engines'],
+      ['Paso 06: prueba el chat o sincroniza Hermes / Pi', 'Step 06: test chat or sync Hermes / Pi'],
+      ['Proceso activo detectado en el sistema', 'Active process detected on system'],
+      ['Prueba un prompt en Benchmark & Agentes.', 'Test a prompt in Benchmark & Agents.'],
+      ['RESPUESTA / SALIDA', 'RESPONSE / OUTPUT'],
+      ['Reanudar descarga', 'Resume download'],
+      ['Recomendado para tu GPU', 'Recommended for your GPU'],
+      ['Rendimiento & Carga en el Tiempo', 'Performance & Load Over Time'],
+      ['SIN CONEXIÓN AL BACKEND', 'BACKEND OFFLINE'],
+      ['SWARM-DISCO', 'SWARM-DISK'],
+      ['Seleccionar carpeta', 'Select folder'],
+      ['Sin datos suficientes en este rango', 'Not enough data in this range'],
+      ['Sin datos', 'No data'],
+      ['Sin líneas de log ', 'No log lines '],
+      ['Sin modelos (>50 MB) todavía. Usa el catálogo para descargar a ', 'No models (>50 MB) yet. Use the catalog to download to '],
+      ['Sin motor activo', 'No active engine'],
+      ['Sin peticiones registradas', 'No requests recorded'],
+      ['Sin procesos activos', 'No active processes'],
+      ['Solo NVIDIA', 'NVIDIA Only'],
+      ['Solo Pirate Face BitTorrent (', 'Pirate Face BitTorrent only ('],
+      ['Solo Pirate Face BitTorrent (swarm)', 'Pirate Face BitTorrent only (swarm)'],
+      ['Solo aplica a clientes que pasen por', 'Applies only to clients routed through'],
+      ['Utilización GPU / Memoria (%)', 'GPU / Memory Utilization (%)'],
+      ['archivo en disco', 'file on disk'],
+      ['archivo(s) recomendados añadidos a la cola (', 'recommended file(s) added to queue ('],
+      ['config.yaml de Hermes actualizado', 'Hermes config.yaml updated'],
+      ['models.json de Pi actualizado', 'Pi models.json updated'],
+      ['de ese tipo', 'of that type'],
+      ['en local (sin token)', 'locally (no token)'],
+      ['nodos emparejados (', 'paired nodes ('],
+      ['sin ruta', 'no path'],
+      ['ruta…', 'path…'],
+      ['modelo(s)', 'model(s)'],
+      ['nuevo código en ', 'new code in '],
+      ['⇄ Flujo de Tokens', '⇄ Token Flow'],
+      ['⏱ Rango de telemetría', '⏱ Telemetry range'],
+      ['⏳ Cargando descargas…', '⏳ Loading downloads…'],
+      ['⏳ Cargando modelos recomendados…', '⏳ Loading recommended models…'],
+      ['▶ Abrir', '▶ Open'],
+      ['○ Legacy inactivo', '○ Legacy inactive'],
+      ['◐ CARGANDO EN MEMORIA…', '◐ LOADING IN MEMORY…'],
+      ['◐ CARGANDO…', '◐ LOADING…'],
+      ['★ Recomendado', '★ Recommended'],
+      ['✓ Guardado en basalt_config.json + basalt_config_lan.json', '✓ Saved to basalt_config.json + basalt_config_lan.json'],
+      ['✓ Guardado', '✓ Saved'],
+      ['📦 Backup local de motores', '📦 Local engine backup'],
+      ['📦 Descargar todos los motores', '📦 Download all engines'],
+      [': instalación en cola...', ': installation queued...'],
+      ['ACTIVO', 'ACTIVE'],
+      ['INACTIVO', 'INACTIVE'],
+      ['ALMACÉN', 'STORAGE'],
+      ['COPIAR', 'COPY'],
+      ['MOTOR', 'ENGINE'],
+      ['Motores', 'Engines'],
+      ['Motor', 'Engine'],
+      ['Modelo', 'Model'],
+      ['Estado', 'Status'],
+      ['Activo', 'Active'],
+      ['Libre', 'Free'],
+      ['Nodo:', 'Node:'],
     ].sort((a, b) => b[0].length - a[0].length);
 
     let _hubLang = localStorage.getItem('hub_lang') || 'en';
