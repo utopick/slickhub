@@ -2228,7 +2228,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
     $('btnRescan').addEventListener('click', () => { refreshModels(); loadCatalog(); });
     $('btnRestartHub').addEventListener('click', async () => {
       if (!confirm('¿Reiniciar el servidor de SlickHub?')) return;
-      const btn = $('btnRestartHub');
+      const btn = $('btnLang');
       btn.disabled = true;
       btn.textContent = '⟳ Reiniciando…';
       showInfoToast('Reiniciando SlickHub… la página se recargará automáticamente.');
@@ -2701,6 +2701,11 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
           : ls && ls.state === 'error'
             ? `<span class="badge err" title="${esc(ls.error || 'Error al cargar')}">✕ ERROR</span>`
             : '';
+      const swarmSources = Array.isArray(m.swarm_sources) ? m.swarm_sources : [];
+      const swarmPeersLabel = swarmSources.map(s => `${s.peer_name} (${s.name}${s.size_human ? ', ' + s.size_human : ''})`).join(' · ');
+      const swarmBtn = swarmSources.length
+        ? `<button class="sm mint-btn" style="white-space:nowrap" title="Descargar directo desde Swarm: ${esc(swarmPeersLabel)}" onclick='startSwarmModelDownload(${JSON.stringify(swarmSources)}, ${JSON.stringify(m.repo || "")}, this)'>⬡ Swarm (${swarmSources.length})</button>`
+        : '';
       let actionBtn = '';
       if (dl && (dl.status === 'downloading' || dl.status === 'queued')) {
         actionBtn = `<button class="sm" title="Pausar descarga" onclick="dlAction('${dl.id}','pause')">${dl.status === 'queued' ? '⏳ En cola' : `⏸ ${dl.pct}%`}</button>`;
@@ -2772,17 +2777,22 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
           actionBtn = `<span class="badge ok">✓ DESCARGADO</span>`;
         }
       } else if (!m.filename) {
-        actionBtn = `<div style="display:flex;gap:6px;width:100%;align-items:center">
+        actionBtn = `<div style="display:flex;gap:6px;width:100%;align-items:center;flex-wrap:wrap">
+          ${swarmBtn}
           <button class="sm mint-btn" style="white-space:nowrap;flex:0 0 auto" title="Abrir la lista completa de archivos en HuggingFace" onclick="browseHfRepo('${esc(m.repo)}')">Ver archivos</button>
           <button class="sm primary" style="white-space:nowrap;flex:1 1 auto;text-align:center" title="Detecta y descarga automáticamente el/los archivo(s) recomendados de este repo (evita mezclar quants)" onclick='downloadRecommended(${JSON.stringify(m.repo)}, ${JSON.stringify(m.title)}, this)'>⚡ Descargar recomendados</button>
         </div>`;
       } else if (pfOnlyHf) {
-        actionBtn = `<button class="sm" title="No listado en Pirate Face todavía: se descargará desde HuggingFace" onclick='startHfDownload(${JSON.stringify(m.url)}, ${JSON.stringify(m.filename)}, ${JSON.stringify(m.repo)}, ${m.size_bytes})'>↓ Descargar (HF)</button>`;
+        actionBtn = `<div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">
+          ${swarmBtn}
+          <button class="sm" title="No listado en Pirate Face todavía: se descargará desde HuggingFace" onclick='startHfDownload(${JSON.stringify(m.url)}, ${JSON.stringify(m.filename)}, ${JSON.stringify(m.repo)}, ${m.size_bytes})'>↓ Descargar (HF)</button>
+        </div>`;
       } else {
         const pfTip = hasPfSeeds
           ? `Solo Pirate Face BitTorrent (${pf.seeders} seeds)`
           : 'Solo Pirate Face BitTorrent (swarm)';
         actionBtn = `<div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">
+          ${swarmBtn}
           <button class="sm" title="Solo HuggingFace HTTP directo" onclick='startHfDownload(${JSON.stringify(m.url)}, ${JSON.stringify(m.filename)}, ${JSON.stringify(m.repo)}, ${m.size_bytes})'>↓ HF</button>
           <button class="sm mint-btn" title="${esc(pfTip)}" onclick='startPirateFaceDownload(${JSON.stringify(m.repo)}, ${JSON.stringify(m.filename)}, ${JSON.stringify(m.filename)}, ${JSON.stringify(m.url)}, ${m.size_bytes})'>⚡ PF</button>
           <button class="sm primary" title="Híbrido: Pirate Face + HuggingFace (web seed / respaldo)" onclick='startAutoDownload(${JSON.stringify(m.url)}, ${JSON.stringify(m.filename)}, ${JSON.stringify(m.filename)}, ${JSON.stringify(m.repo)}, ${m.size_bytes})'>⚡ PF+HF</button>
@@ -3099,7 +3109,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       setText('delModelSize', sizeHuman || 'archivo en disco');
       setText('delModelPath', path || '--');
       const sl = $('delModelSlider');
-      const btn = $('btnConfirmDeleteModel');
+      const btn = $('btnLang');
       if (sl) sl.value = '0';
       if (btn) btn.disabled = true;
       setText('delModelSliderPct', '0%');
@@ -3114,7 +3124,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
     }
     if ($('delModelSlider')) {
       const sl = $('delModelSlider');
-      const btn = $('btnConfirmDeleteModel');
+      const btn = $('btnLang');
       const syncSlider = () => {
         const v = Number(sl.value || 0);
         setText('delModelSliderPct', `${v}%`);
@@ -3132,7 +3142,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
     }
     async function confirmDeleteModel() {
       if (!_pendingDeletePath) return;
-      const btn = $('btnConfirmDeleteModel');
+      const btn = $('btnLang');
       if (btn) btn.disabled = true;
       try {
         const res = await fetch('/api/models/delete', {
@@ -3263,6 +3273,35 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ url: url || '', filename: filename || '', hf_path: hf_path || filename || '', repo: repo || '', expected_size: expected_size || 0, mode: 'auto' }),
       });
+      await Promise.allSettled([refreshDownloads(), refreshCatalog()]);
+    }
+
+    async function startSwarmModelDownload(sources, repo, btn) {
+      if (!Array.isArray(sources) || !sources.length) return;
+      const src = sources[0];
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch('/api/swarm/models/download', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            peer_id: src.peer_id,
+            path: src.path,
+            filename: src.name,
+            repo: repo || '',
+            expected_size: src.size_bytes || 0,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
+        showInfoToast(`Descargando ${src.name} desde Swarm (${src.peer_name})...`);
+        await Promise.allSettled([refreshDownloads(), refreshCatalog()]);
+      } catch (e) {
+        showErrorToast('Error Swarm: ' + e.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
       await pollDownloads();
     }
     async function startHfDownload(url, filename, repo, expected_size) {
@@ -4055,7 +4094,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
     });
 
     async function runTest() {
-      const btn = $('btnRunTest');
+      const btn = $('btnLang');
       const out = $('testOutput');
       const epIdx = parseInt($('testEndpoint').value || '0', 10);
       const ep = cachedEndpoints[epIdx];
@@ -4431,7 +4470,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         const res = await fetch('/api/engines/backup-status');
         const st = await res.json();
         const el = $('backupEnginesStatus');
-        const btn = $('btnBackupAllEngines');
+        const btn = $('btnLang');
         if (el) {
           if (st.message) el.textContent = st.message;
           else if (st.files_count > 0) el.textContent = `Mirror listo: ${st.files_count} archivo(s) (${st.total_gb} GB) en ${st.mirror_dir}`;
@@ -4448,7 +4487,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
     }
     if ($('btnBackupAllEngines')) {
       $('btnBackupAllEngines').addEventListener('click', async () => {
-        const btn = $('btnBackupAllEngines');
+        const btn = $('btnLang');
         const el = $('backupEnginesStatus');
         btn.disabled = true;
         if (el) el.textContent = 'Iniciando descarga secuencial de motores...';
@@ -4760,7 +4799,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       } catch (e) { console.error(e); }
     }
     async function applyGpuPower(limitW) {
-      const btn = $('btnGpuPlApply');
+      const btn = $('btnLang');
       if (btn) { btn.disabled = true; btn.textContent = '…'; }
       try {
         const res = await fetch('/api/gpu/power', {
@@ -4859,7 +4898,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       } catch (e) { console.error(e); }
     }
     async function syncPiModels() {
-      const btn = $('btnSyncPi');
+      const btn = $('btnLang');
       if (btn) { btn.disabled = true; btn.textContent = '↻ Actualizando…'; }
       try {
         const res = await fetch('/api/pi/sync-models', {
@@ -4920,7 +4959,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       } catch (e) { console.error(e); }
     }
     async function syncHermesModels() {
-      const btn = $('btnSyncHermes');
+      const btn = $('btnLang');
       if (btn) { btn.disabled = true; btn.textContent = '↻ Añadiendo…'; }
       try {
         const res = await fetch('/api/hermes/sync-models', {
@@ -5922,7 +5961,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
     }
     function closeSwarmPairModal() { const m = $('swarmPairModal'); if (m) m.classList.remove('open'); }
     async function _swarmInitiate(url, code, btnId) {
-      const btn = $(btnId); if (btn) btn.disabled = true;
+      const btn = $('btnLang'); if (btn) btn.disabled = true;
       try {
         const r = await fetch('/api/swarm/pair/initiate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target_url: url, code }) });
         const d = await r.json().catch(() => ({}));
@@ -6247,737 +6286,32 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
     init();
 
     /* ===== Idioma (EN por defecto / ES) ===== */
-    const I18N_ES_EN = [
-      // Topbar & nav
-      ['↻ Reescanear', '↻ Rescan'],
-      ['⟳ Reiniciar Hub', '⟳ Restart Hub'],
-      ['Reescanear modelos en disco', 'Rescan models on disk'],
-      ['Reiniciar el servidor de SlickHub', 'Restart SlickHub server'],
-      ['Apagar o reiniciar el PC', 'Shut down or restart PC'],
-      ['Copiar URL /v1 de LAN', 'Copy LAN /v1 URL'],
-      ['Panel de Control', 'Dashboard'],
-      ['Motores & Basalt', 'Engines'],
-      ['Benchmark & Agentes', 'Benchmark & Agents'],
-      ['Frontales', 'Frontends'],
-      ['Primeros pasos', 'First Steps'],
-      ['Historial', 'History'],
-      ['Comprobando tu entorno de IA local…', 'Checking your local AI setup…'],
-      ['Sigue estos pasos en orden para tener un modelo local respondiendo por chat o agentes.', 'Follow these steps in order to get a local model ready for chat or agents.'],
-      ['Todo listo · ya puedes chatear en local', 'All set · ready to chat locally'],
-      ['Tu GPU, almacenamiento, motor, modelo y endpoint /v1 están operativos.', 'Your GPU, storage, engine, model and /v1 endpoint are up and running.'],
-      ['Completa los pasos pendientes', 'Complete the remaining steps'],
-      ['de 6 comprobaciones superadas. Haz clic en el botón de cada tarjeta para resolverlo.', 'of 6 checks passed. Click each card button to jump straight to it.'],
-      ['Progreso', 'Progress'],
-      ['listos', 'ready'],
-      ['↻ Revisar todo', '↻ Re-check all'],
-      ['Ir al Panel →', 'Go to Dashboard →'],
-      ['02 Disco', '02 Disk'],
-      ['03 Motor', '03 Engine'],
-      ['04 Modelo', '04 Model'],
-      ['05 Servidor', '05 Server'],
-      ['06 Chat / Agentes', '06 Chat / Agents'],
-      ['Hardware y GPU', 'Hardware & GPU'],
-      ['Comprueba que el Hub detecta tu tarjeta NVIDIA y cuánta VRAM/RAM tienes disponible.', 'Verify the Hub detects your NVIDIA card and available VRAM/RAM.'],
-      ['Comprobando nvidia-smi…', 'Checking nvidia-smi…'],
-      ['Ver GPU →', 'View GPU →'],
-      ['Almacenamiento', 'Storage'],
-      ['Asegúrate de tener espacio libre suficiente en un disco rápido (idealmente NVMe) para tus modelos.', 'Make sure you have enough free space on a fast drive (ideally NVMe) for your models.'],
-      ['Comprobando discos…', 'Checking drives…'],
-      ['Abrir Ajustes →', 'Open Settings →'],
-      ['Instalar un motor', 'Install an engine'],
-      ['Instala al menos un motor de inferencia: Basalt-Ada, Wizza, QEngine (Blackwell), MLX (Mac), Ollama o Unsloth.', 'Install at least one inference engine: Basalt-Ada, Wizza, QEngine (Blackwell), MLX (Mac), Ollama or Unsloth.'],
-      ['Comprobando motores…', 'Checking engines…'],
-      ['Ir a Motores →', 'Go to Engines →'],
-      ['Descargar un modelo', 'Download a model'],
-      ['Descarga un modelo `.basalt` o `.gguf` desde el catálogo (o apunta a tu carpeta existente).', 'Download a .basalt or .gguf model from the catalog (or point to an existing folder).'],
-      ['Comprobando modelos locales…', 'Checking local models…'],
-      ['Explorar Modelos →', 'Browse Models →'],
-      ['Arrancar servidor /v1', 'Start /v1 server'],
-      ['Levanta un motor con API compatible con OpenAI (`:8080`, `:8090`, `:8004`, `:11434`, etc.).', 'Start an engine with an OpenAI-compatible API (:8080, :8090, :8004, :11434, etc.).'],
-      ['Comprobando endpoints…', 'Checking endpoints…'],
-      ['Arrancar motor →', 'Start engine →'],
-      ['Probar chat y agentes', 'Test chat & agents'],
-      ['Envía un prompt de prueba o sincroniza tus modelos con Hermes Agent / Pi en un clic.', 'Send a test prompt or sync your models to Hermes Agent / Pi in one click.'],
-      ['Comprobando agentes…', 'Checking agents…'],
-      ['Probar / Conectar →', 'Test / Connect →'],
-      ['Listo para probar', 'Ready to test'],
-      ['Espacio OK', 'Space OK'],
-      ['Revisar espacio', 'Check space'],
-      ['Sin carpeta', 'No folder'],
-      ['Falta motor', 'Missing engine'],
-      ['Sin modelos', 'No models'],
-      ['Apagado', 'Offline'],
-      ['Opcional', 'Optional'],
-      ['Falta servidor', 'No server'],
-      ['Sin GPU NVIDIA', 'No NVIDIA GPU'],
-      ['Listo', 'Ready'],
-      ['usados', 'used'],
-      ['Libre en', 'Free on'],
-      ['sin sincronizar', 'not synced'],
-      ['sincronizado', 'synced'],
-      ['no instalado', 'not installed'],
-      ['archivos', 'files'],
-      ['Sugerido:', 'Suggested:'],
-      ['Escuchando:', 'Listening:'],
-      ['Detectados:', 'Detected:'],
-      ['Locales:', 'Local:'],
-      ['instalados', 'installed'],
-      ['modelos', 'models'],
-      ['activo/s', 'online'],
-      ['Óptimo ·', 'Optimal ·'],
-      ['Compatible ·', 'Compatible ·'],
-      ['Revisar ·', 'Check ·'],
-      ['Parcial ·', 'Partial ·'],
-      ['Requiere NVIDIA', 'Requires NVIDIA'],
-      ['Voz / Audio', 'Voice / Audio'],
-      ['3D / Edición', '3D / Editing'],
-      ['Juegos', 'Games'],
-      // Dashboard & dynamic badges (exact + case variants)
-      ['Modelo Activo en VRAM', 'Active Model in VRAM'],
-      ['MODELO ACTIVO EN VRAM', 'ACTIVE MODEL IN VRAM'],
-      ['EN REPOSO · LAZY', 'IDLE · LAZY'],
-      ['ONLINE · REPOSO', 'ONLINE · IDLE'],
-      ['en reposo', 'idle'],
-      ['↓ Descargar VRAM', '↓ Unload VRAM'],
-      ['Rack de Motores Locales', 'Local Engines Rack'],
-      ['RACK DE MOTORES LOCALES', 'LOCAL ENGINES RACK'],
-      ['CORRIENDO', 'RUNNING'],
-      ['corriendo', 'running'],
-      ['INSTALADO', 'INSTALLED'],
-      ['NO INSTALADO', 'NOT INSTALLED'],
-      ['INSTALANDO...', 'INSTALLING...'],
-      ['▶ Iniciar', '▶ Start'],
-      ['▶ Probar', '▶ Test'],
-      ['▶ Reanudar', '▶ Resume'],
-      ['▶ Ejecutar Benchmark', '▶ Run Benchmark'],
-      ['■ Detener', '■ Stop'],
-      ['↓ Instalar', '↓ Install'],
-      ['⚡ Inicio', '⚡ Autostart'],
-      ['Inicio', 'Autostart'],
-      ['Ver log', 'View log'],
-      ['Ver archivos', 'View files'],
-      ['⚡ Descargar recomendados', '⚡ Download recommended'],
-      ['⏳ Buscando…', '⏳ Searching…'],
-      ['⏳ Cargando modelo…', '⏳ Loading model…'],
-      ['✓ DESCARGADO', '✓ DOWNLOADED'],
-      ['⏳ En cola', '⏳ Queued'],
-      ['CPU & Red', 'CPU & Network'],
-      ['CPU & RED', 'CPU & NETWORK'],
-      ['Hilos', 'Threads'],
-      ['Discos NVMe & IOPS', 'NVMe Disks & IOPS'],
-      ['DISCOS NVME & IOPS', 'NVME DISKS & IOPS'],
-      ['IOPS totales', 'total IOPS'],
-      ['discos NVMe', 'NVMe drives'],
-      ['libres', 'free'],
-      ['Abrir UI', 'Open UI'],
-      ['líneas API', 'API lines'],
-      ['Esperando lectura de Basalt-Ada...', 'Waiting for Basalt-Ada telemetry...'],
-      ['Sin líneas de log todavía.', 'No log lines yet.'],
-      ['Cola Rápida · Descargas HF', 'Quick Queue · HF Downloads'],
-      ['COLA RÁPIDA · DESCARGAS HF', 'QUICK QUEUE · HF DOWNLOADS'],
-      ['COLA RÁPIDA · DOWNLOADS HF', 'QUICK QUEUE · HF DOWNLOADS'],
-      ['Sin descargas', 'No downloads'],
-      ['PF + HF (híbrido)', 'PF + HF (hybrid)'],
-      ['Gestor de Descargas Reanudables', 'Resumable Downloads Manager'],
-      ['✓ Completadas recientemente', '✓ Recently completed'],
-      ['Simultáneas:', 'Concurrent:'],
-      ['1 (en cola)', '1 (queued)'],
-      ['Visión:', 'Vision:'],
-      ['Torre Visión', 'Vision Tower'],
-      ['Motores Gestionados', 'Managed Engines'],
-      ['Configurador Basalt-Ada & Simulador VRAM', 'Basalt-Ada Configurator & VRAM Simulator'],
-      ['Memoria · GPU + System RAM', 'Memory · GPU + System RAM'],
-      ['Presupuesto Estimado de VRAM', 'Estimated VRAM Budget'],
-      ['Modelo (.basalt)', 'Model (.basalt)'],
-      ['Precisión de caché de claves/valores', 'Key/value cache precision'],
-      ['Ubicación de la tabla n-gram (~10.7 GiB)', 'n-gram table location (~10.7 GiB)'],
-      ['Tabla PLE n-gram', 'PLE n-gram table'],
-      ['Especulación: varios tokens por pasada', 'Speculation: multiple tokens per pass'],
-      ['Tamaño de ventana · Hermes pide mín. 64K', 'Window size · Hermes requires min. 64K'],
-      ['0 VRAM en reposo hasta petición', '0 VRAM while idle until request'],
-      ['dynamic: en System RAM (0 VRAM en reposo)', 'dynamic: in System RAM (0 VRAM while idle)'],
-      ['💾 Guardar y Aplicar', '💾 Save & Apply'],
-      ['⚙ Rutas globales y config.json ›', '⚙ Global paths & config.json ›'],
-      ['Óptimo ✓', 'Optimal ✓'],
-      ['★ Catálogo', '★ Featured Catalog'],
-      ['🎨 Especialistas', '🎨 Specialists'],
-      ['💾 En Disco (', '💾 On Disk ('],
-      ['🔎 Explorador HuggingFace', '🔎 HuggingFace Explorer'],
-      ['Listar archivos', 'List files'],
-      ['URL directa', 'Direct URL'],
-      ['Destino:', 'Target:'],
-      ['Pico:', 'Peak:'],
-      ['Pico VRAM', 'Peak VRAM'],
-      ['Conectar Agentes en LAN · Copia y Pega', 'Connect LAN Agents · Copy & Paste'],
-      ['Historial de la Sesión', 'Session History'],
-      ['Sin ejecución reciente.', 'No recent run.'],
-      ['Endpoint activo', 'Active endpoint'],
-      ['Estatus', 'Status'],
-      ['Velocidad', 'Speed'],
-      ['Proceso', 'Process'],
-      ['Puerto', 'Port'],
-      ['Copiar todo', 'Copy all'],
-      ['Cerrar', 'Close'],
-      ['Limpiar', 'Clear'],
-      ['Log de instalación', 'Install log'],
-      ['Apagando en 10s...', 'Shutting down in 10s...'],
-      ['🤖 Hermes Agent · Telegram + VPN', '🤖 Hermes Agent · Telegram + VPN'],
-      ['Por VPN:', 'Over VPN:'],
-      ['Por Telegram:', 'Over Telegram:'],
-      ['Imagen / 3D (FLUX, TRELLIS.2)', 'Image / 3D (FLUX, TRELLIS.2)'],
-      ['Música (< 4 GB VRAM)', 'Music (< 4 GB VRAM)'],
-      ['Música + Letra', 'Music + Lyrics'],
-      ['Agente AI (Telegram / Webapp)', 'AI Agent (Telegram / Webapp)'],
-      ['LLM (GGUF fácil)', 'LLM (easy GGUF)'],
-      ['LLM / Visión (.basalt)', 'LLM / Vision (.basalt)'],
-      ['LLM / Visión (GGUF Auto Pack)', 'LLM / Vision (GGUF Auto Pack)'],
-      ['LLM / Visión', 'LLM / Vision'],
-      ['Se aplica con un margen de', 'Applies with a grace window of'],
-      ['10 segundos', '10 seconds'],
-      ['para que puedas cancelar si te equivocas.', 'so you can cancel if needed.'],
-      ['abre la webapp de Hermes (', 'open the Hermes webapp ('],
-      ['con el que estás abriendo este Hub (', 'you use to open this Hub ('],
-      ['⚙ Ajustes', '⚙ Settings'],
-      ['Ajustes', 'Settings'],
-      // Common actions & statuses
-      ['Actualizar estado', 'Refresh status'],
-      ['↻ Actualizar estado', '↻ Refresh status'],
-      ['↻ Actualizar', '↻ Refresh'],
-      ['Aplicar', 'Apply'],
-      ['Cancelar', 'Cancel'],
-      ['Copiar', 'Copy'],
-      ['✓ Copiado', '✓ Copied'],
-      ['Comprobando…', 'Checking…'],
-      ['Comprobando...', 'Checking...'],
-      ['Instalado', 'Installed'],
-      ['No detectado', 'Not detected'],
-      ['Sin registros', 'No logs'],
-      ['Sin datos en este rango', 'No data in this range'],
-      ['Sin eventos de inferencia en este rango', 'No inference events in this range'],
-      ['Requiere Admin', 'Requires Admin'],
-      ['Cargando frontales…', 'Loading frontends…'],
-      ['cargando...', 'loading...'],
-      ['Todos', 'All'],
-      ['Portátil', 'Laptop'],
-      ['Memoria Unificada', 'Unified Memory'],
-      ['Unificada', 'Unified'],
-      ['Rango:', 'Range:'],
-      // Pi & Hermes sync cards
-      ['↻ Auto-actualizar modelos', '↻ Auto-update models'],
-      ['↻ Actualizando…', '↻ Updating…'],
-      ['↻ Añadir todo a Hermes', '↻ Add all to Hermes'],
-      ['↻ Añadiendo…', '↻ Adding…'],
-      ['Sin models.json', 'No models.json'],
-      ['Sin config.yaml', 'No config.yaml'],
-      ['Sincronizado', 'Synced'],
-      ['Desactualizado', 'Out of date'],
-      ['Disponibles →', 'Available →'],
-      // GPU tab
-      ['Consumo (W)', 'Power Draw (W)'],
-      ['Consumo W', 'Power W'],
-      ['Límite W', 'Limit W'],
-      ['Eficiencia (tok/s por W)', 'Efficiency (tok/s per W)'],
-      ['tok/s por W', 'tok/s per W'],
-      ['Temperatura (°C) · Utilización (%)', 'Temperature (°C) · Utilization (%)'],
-      ['Logs detallados', 'Detailed Logs'],
-      ['Hora', 'Time'],
-      ['Nivel', 'Level'],
-      ['Evento', 'Event'],
-      ['Detalle', 'Detail'],
-      ['Energía del PC', 'PC Power'],
-      ['↻ Reiniciar (10s)', '↻ Restart (10s)'],
-      ['⏻ Apagar PC (10s)', '⏻ Shut down PC (10s)'],
-      // Swarm LAN
-      ['🐝 Swarm', '🐝 Swarm'],
-      ['🔐 Tu código de emparejamiento', '🔐 Your pairing code'],
-      ['↻ Nuevo código', '↻ New code'],
-      ['El código rota cada 10 s. Máximo 5 intentos fallidos por código.', 'The code rotates every 10 s. Max 5 failed attempts per code.'],
-      ['📡 Equipos detectados en LAN', '📡 Devices detected on LAN'],
-      ['Emparejar', 'Pair'],
-      ['Emparejar por IP', 'Pair by IP'],
-      ['🤝 Nodos emparejados', '🤝 Paired nodes'],
-      ['Desvincular', 'Unpair'],
-      ['Nadie detectado todavía (beacons UDP cada 5 s).', 'Nobody detected yet (UDP beacons every 5 s).'],
-      ['Ningún nodo emparejado todavía. Comparte tu código o empareja por IP.', 'No paired nodes yet. Share your code or pair by IP.'],
-      ['Emparejando…', 'Pairing…'],
-      ['✓ Emparejado', '✓ Paired'],
-      ['El código debe tener 4 dígitos.', 'The code must be 4 digits.'],
-      ['URL inválida (ej. http://192.168.1.50:8765)', 'Invalid URL (e.g. http://192.168.1.50:8765)'],
-      ['Bloqueado hasta el próximo código', 'Locked until the next code'],
-      ['Emparejar nodo', 'Pair node'],
-      // Settings & Frontends
-      ['config.json — Configuración global', 'config.json — Global Configuration'],
-      ['Carpeta de descargas HuggingFace', 'HuggingFace download folder'],
-      ['📁 Elegir…', '📁 Browse…'],
-      ['Compatibles', 'Compatible'],
-      ['Instalados', 'Installed'],
-      ['No instalados', 'Not installed'],
-      ['No compatibles', 'Incompatible'],
-      ['Descargados en SlickHub / Catálogo', 'Downloaded in SlickHub / Catalog'],
-      ['Encontrados en disco', 'Found on disk'],
-      ['🗑 Eliminar modelo del disco', '🗑 Delete model from disk'],
-      ['Desliza hasta el final para confirmar', 'Slide all the way to confirm'],
-      ['Confirmado · ya puedes eliminar', 'Confirmed · ready to delete'],
-      ['🗑 Eliminar definitivamente', '🗑 Delete permanently'],
-      ['HF Token (opcional, repos privados/gated)', 'HF Token (optional, private/gated repos)'],
-      ['Pirate Face (BitTorrent acelerado)', 'Pirate Face (accelerated BitTorrent)'],
-      ['Activar torrent', 'Enable torrent'],
-      ['HF primero (swarm de respaldo)', 'HF first (swarm fallback)'],
-      ['Sin subida (--no-upload)', 'No upload (--no-upload)'],
-      ['Límite subida MB/s (0 = sin límite)', 'Upload limit MB/s (0 = unlimited)'],
-      ['Límite bajada MB/s (0 = sin límite)', 'Download limit MB/s (0 = unlimited)'],
-      ['Rutas escaneadas (una por línea)', 'Scanned paths (one per line)'],
-      ['💾 Guardar configuración', '💾 Save configuration'],
-      ['Red LAN', 'LAN Network'],
-      ['IP LAN del hub', 'Hub LAN IP'],
-      ['Puerto del hub (esta UI)', 'Hub port (this UI)'],
-      ['Puerto Basalt-Ada (API /v1)', 'Basalt-Ada port (API /v1)'],
-      ['Energía del sistema', 'System Power'],
-      ['margen de 10s cancelable', '10s cancellable window'],
-      ['↻ Reiniciar', '↻ Restart'],
-      ['⏻ Apagar PC', '⏻ Shut down PC'],
-      ['✕ Cancelar apagado', '✕ Cancel shutdown'],
-      ['🌐 Frontales y Accesos Rápidos', '🌐 Frontends & Quick Links'],
-      ['Usar actual', 'Use current'],
-      ['Ir a Motores', 'Go to Engines'],
-      ['Auto (del navegador)', 'Auto (from browser)'],
-      // Storage migration
-      ['💽 Almacenamiento de modelos', '💽 Model Storage'],
-      ['Carpeta actual:', 'Current folder:'],
-      ['Discos detectados (clic para elegir destino)', 'Detected drives (click to select target)'],
-      ['Carpeta destino (ej. E:\\AI\\models)', 'Target folder (e.g. E:\\AI\\models)'],
-      ['Modo de migración', 'Migration mode'],
-      ['Copiar (seguro, mantiene el original)', 'Copy (safe, keeps original)'],
-      ['Mover (copia verificada + borra original)', 'Move (verified copy + delete original)'],
-      ['Mover + Junction NTFS (transparente para motores)', 'Move + NTFS Junction (transparent to engines)'],
-      ['Actualizar rutas en basalt_config.json', 'Update paths in basalt_config.json'],
-      ['⇄ Migrar almacenamiento', '⇄ Migrate storage'],
-      ['GB libres', 'GB free'],
-      ['archivos', 'files'],
-      // Panel / Models / Bench (common phrases)
-      ['Modelos', 'Models'],
-      ['📦 Modelos (', '📦 Models ('],
-      ['Modelos (', 'Models ('],
-      ['Disco', 'Disk'],
-      ['Memoria', 'Memory'],
-      ['Procesos', 'Processes'],
-      ['Descargas', 'Downloads'],
-      ['Catálogo', 'Catalog'],
-      ['Agentes', 'Agents'],
-      ['Listo en red local', 'Ready on LAN'],
-      ['contexto', 'context'],
-      ['Último', 'Last'],
-      ['Arrancar', 'Start'],
-      ['▶ Arrancar', '▶ Start'],
-      ['Arrancando…', 'Starting…'],
-      ['Deteniendo…', 'Stopping…'],
-      ['Copiar URL', 'Copy URL'],
-      ['Copiar /v1', 'Copy /v1'],
-      ['⟳ Reiniciar', '⟳ Restart'],
-      ['Detener', 'Stop'],
-      ['Instalar', 'Install'],
-      ['Guardar', 'Save'],
-      ['Eliminar', 'Delete'],
-      ['Probar', 'Test'],
-      // Model catalog & engine descriptions, badges, categories, fit, and remaining UI strings
-      ['Elegir quant', 'Choose quant'],
-      ['Elegir pack .basalt', 'Choose .basalt pack'],
-      ['16 GB VRAM (contexto moderado)', '16 GB VRAM (moderate context)'],
-      ['8+ GB VRAM (con SDXL)', '8+ GB VRAM (with SDXL)'],
-      ['Apple Silicon ≥ 16 GB', 'Apple Silicon ≥ 16 GB'],
-      ['Apple Silicon ≥ 24 GB', 'Apple Silicon ≥ 24 GB'],
-      ['Apple Silicon ≥ 32 GB', 'Apple Silicon ≥ 32 GB'],
-      ['Apple Silicon ≥ 64 GB', 'Apple Silicon ≥ 64 GB'],
-      ['Mac ≥ 16–24 GB (Air/Mini con ctx moderado)', 'Mac ≥ 16–24 GB (Air/Mini with moderate ctx)'],
-      ['Mac ≥ 16–24 GB (justo en 16 GB)', 'Mac ≥ 16–24 GB (tight on 16 GB)'],
-      ['16 GB · VISIÓN', '16 GB · VISION'],
-      ['3D · INSTANTÁNEO', '3D · INSTANT'],
-      ['ALL-IN VISIÓN', 'ALL-IN VISION'],
-      ['CLASIFICACIÓN · 8K', 'CLASSIFICATION · 8K'],
-      ['CLASIFICACIÓN', 'CLASSIFICATION'],
-      ['CÓDIGO · LIGERO', 'CODE · LIGHTWEIGHT'],
-      ['CÓDIGO · RÁPIDO', 'CODE · FAST'],
-      ['EDICIÓN · RECORTE', 'EDIT · CUTOUT'],
-      ['EMBEDDINGS · RÁPIDO', 'EMBEDDINGS · FAST'],
-      ['GEMMA 4 · NUEVO', 'GEMMA 4 · NEW'],
-      ['IMAGEN · 4 PASOS', 'IMAGE · 4 STEPS'],
-      ['IMAGEN · EDICIÓN', 'IMAGE · EDIT'],
-      ['IMAGEN · MULTIMODAL', 'IMAGE · MULTIMODAL'],
-      ['IMAGEN · NUEVA CUÑA', 'IMAGE · NEW'],
-      ['IMAGEN · VERSÁTIL', 'IMAGE · VERSATILE'],
-      ['IMAGEN', 'IMAGE'],
-      ['JUEGOS · MULTIMODAL', 'GAMES · MULTIMODAL'],
-      ['MLX VISIÓN', 'MLX VISION'],
-      ['MÁX. CALIDAD', 'MAX QUALITY'],
-      ['MÚSICA + LETRA', 'MUSIC + LYRICS'],
-      ['MÚSICA · LOOPS', 'MUSIC · LOOPS'],
-      ['MÚSICA', 'MUSIC'],
-      ['QWEN3.8 · NUEVO', 'QWEN3.8 · NEW'],
-      ['RECOMENDADO', 'RECOMMENDED'],
-      ['VIDEO · EDICIÓN', 'VIDEO · EDIT'],
-      ['VIDEO · LIGERO', 'VIDEO · LIGHTWEIGHT'],
-      ['VIDEO · RÁPIDO', 'VIDEO · FAST'],
-      ['VISIÓN · SEGMENTACIÓN', 'VISION · SEGMENTATION'],
-      ['VOZ · CLONACIÓN', 'VOICE · CLONING'],
-      ['VOZ · DIÁLOGO', 'VOICE · DIALOGUE'],
-      ['VOZ · EXPRESIVA', 'VOICE · EXPRESSIVE'],
-      ['VOZ · STT NVIDIA', 'VOICE · STT NVIDIA'],
-      ['VOZ · STT', 'VOICE · STT'],
-      ['VOZ · TTS RÁPIDO', 'VOICE · FAST TTS'],
-      ['VOZ · ULTRA LIGERO', 'VOICE · ULTRA LIGHT'],
-      ['ACE-Step 1.5 (Música)', 'ACE-Step 1.5 (Music)'],
-      ['Gemma 3 4B IT (Visión/NPC)', 'Gemma 3 4B IT (Vision/NPC)'],
-      ['HeartMuLa-oss-3B (Música)', 'HeartMuLa-oss-3B (Music)'],
-      ['Qwen3-4B (NPC / Diálogo)', 'Qwen3-4B (NPC / Dialogue)'],
-      ['Qwen3-8B (NPC / Agentes)', 'Qwen3-8B (NPC / Agents)'],
-      ['TRELLIS.2 · 4B (Imagen → 3D)', 'TRELLIS.2 · 4B (Image → 3D)'],
-      ['Agente AI', 'AI Agent'],
-      ['Clasificación / NLP', 'Classification / NLP'],
-      ['Código / Agentes', 'Code / Agents'],
-      ['Imagen / 3D', 'Image / 3D'],
-      ['Imagen', 'Image'],
-      ['Indexación / RAG', 'Indexing / RAG'],
-      ['LLM / Agentes (Apple Silicon · Metal)', 'LLM / Agents (Apple Silicon · Metal)'],
-      ['LLM / Agentes (Metal)', 'LLM / Agents (Metal)'],
-      ['LLM / Visión (.basalt · Ampere sm_86/sm_80)', 'LLM / Vision (.basalt · Ampere sm_86/sm_80)'],
-      ['LLM / Visión (.basalt · RDNA 2/3/4)', 'LLM / Vision (.basalt · RDNA 2/3/4)'],
-      ['LLM / Visión (Ampere)', 'LLM / Vision (Ampere)'],
-      ['LLM / Visión (Apple Silicon · MLX)', 'LLM / Vision (Apple Silicon · MLX)'],
-      ['LLM / Visión (MLX)', 'LLM / Vision (MLX)'],
-      ['Música', 'Music'],
-      ['Panel', 'Dashboard'],
-      ['14B denso que cabe entero en 16 GB VRAM con KV cache Q4 y FlashAttention en llama-server Vulkan.', '14B dense model that fits entirely in 16 GB VRAM with Q4 KV cache and FlashAttention on llama-server Vulkan.'],
-      ['24B multimodal (texto + visión) Apache 2.0; Q4_K_M entra en 16 GB VRAM con llama-server Vulkan.', '24B multimodal (text + vision) Apache 2.0; Q4_K_M fits in 16 GB VRAM with llama-server Vulkan.'],
-      ['95B total / ~7B activos en MXFP4. Con visión y MTP; exprime tus 64 GB RAM.', '95B total / ~7B active in MXFP4. With vision and MTP; makes full use of 64 GB RAM.'],
-      ['API local de modelos GGUF (Ollama).', 'Local GGUF model API (Ollama).'],
-      ['Agente autónomo con gateway de Telegram y webapp integrada en :9120 (mismo proceso). Conéctalo a tu proxy :8765/v1.', 'Autonomous agent with Telegram gateway and built-in webapp on :9120 (same process). Connect it to your :8765/v1 proxy.'],
-      ['Anima cualquier imagen con excelente física y coherencia. Usa quant FP8/Q4 con offload para 12 GB.', 'Animates any image with great physics and coherence. Use FP8/Q4 quant with offload for 12 GB.'],
-      ['App de escritorio con chat, API en :8888 y fine-tuning local.', 'Desktop app with chat, API on :8888, and local fine-tuning.'],
-      ['Assets 3D con UV unwrapping, iluminación desenmarañada y materiales listos para motor de juegos en < 1 s.', '3D assets with UV unwrapping, delighting, and game-engine-ready materials in < 1 s.'],
-      ['Bandas sonoras instrumentales, chiptune, synthwave y ambientes para prototipos de videojuegos.', 'Instrumental soundtracks, chiptune, synthwave, and ambiences for game prototypes.'],
-      ['Cabe entero con DFlash 2 + Visión + 128K KV en GPUs de 12 GB VRAM.', 'Fits completely with DFlash 2 + Vision + 128K KV on 12 GB VRAM GPUs.'],
-      ['Canciones completas y covers con alineación de letra. Compatible con heartmula-lab.', 'Full songs and covers with lyric alignment. Compatible with heartmula-lab.'],
-      ['Clasificación zero-shot, enrutamiento de intents, sentimiento y etiquetado automático sin reentrenar.', 'Zero-shot classification, intent routing, sentiment analysis, and auto-tagging without retraining.'],
-      ['Clips de 5–10 s en mayor resolución a partir de un fotograma inicial con soporte en ComfyUI.', 'Higher-resolution 5–10 s clips from an initial frame with ComfyUI support.'],
-      ['Compacto, multimodal y rápido para asistentes in-game, lectura de capturas y diálogo ligero.', 'Compact, multimodal, and fast for in-game assistants, screenshot reading, and light dialogue.'],
-      ['Control fino de tono, velocidad y género con apenas VRAM. Muy útil para portátiles.', 'Fine control over pitch, speed, and gender with minimal VRAM. Great for laptops.'],
-      ['Convierte imágenes en assets 3D con malla limpia, texturas PBR y exportación GLB listos para Blender o Godot.', 'Converts images into 3D assets with clean mesh, PBR textures, and GLB export ready for Blender or Godot.'],
-      ['Convierte imágenes en mallas 3D con materiales PBR (color, metallic, roughness).', 'Converts images into 3D meshes with PBR materials (color, metallic, roughness).'],
-      ['Cross-encoder multilingüe para reordenar resultados de búsqueda/RAG y disparar la precisión de agentes.', 'Multilingual cross-encoder to rerank search/RAG results and boost agent accuracy.'],
-      ['Cuantización mixta OptiQ para Apple Silicon: excelente velocidad y calidad sin presión de RAM.', 'OptiQ mixed quantization for Apple Silicon: great speed and quality without RAM pressure.'],
-      ['Dashboard web clásico de Hermes Agent.', 'Classic Hermes Agent web dashboard.'],
-      ['Detector ligero de prompt injection para filtrar entradas de agentes, RAG y bots de Telegram.', 'Lightweight prompt injection detector to filter agent, RAG, and Telegram bot inputs.'],
-      ['Diálogos y barks ultrarrápidos para NPCs locales en tiempo real sin robar VRAM al render del juego.', 'Ultra-fast dialogue and barks for local real-time NPCs without stealing VRAM from game rendering.'],
-      ['Edición de vídeo all-in-one (inpainting, extensión, control de pose/profundidad y referencias) muy ligera.', 'Lightweight all-in-one video editing (inpainting, outpainting, pose/depth control, and references).'],
-      ['Edición guiada por instrucciones conservando personajes, estilo y composición. Top en consistencia visual.', 'Instruction-guided editing preserving characters, style, and composition. Top visual consistency.'],
-      ['Edición unificada con referencias múltiples, inpainting y composición en un único modelo.', 'Unified editing with multiple references, inpainting, and composition in a single model.'],
-      ['Eliminación de fondos de altísima precisión (cabello, transparencias, sprites y productos).', 'High-precision background removal (hair, transparencies, sprites, and products).'],
-      ['Embeddings MoE multilingües ligeros para indexación de documentos, wikis y memoria persistente.', 'Lightweight multilingual MoE embeddings for indexing documents, wikis, and persistent memory.'],
-      ['Embeddings densos y léxicos multilingües de referencia para memoria de agentes, lore de juegos y RAG.', 'Reference multilingual dense and lexical embeddings for agent memory, game lore, and RAG.'],
-      ['Encoder moderno con contexto de 8K para clasificación, extracción de entidades y fine-tuning rápido.', 'Modern 8K-context encoder for classification, entity extraction, and fast fine-tuning.'],
-      ['Entra entero en los 16 GB VRAM de una RX 9070 XT con margen para KV cache y speculative decoding en Tempest.', 'Fits completely in 16 GB VRAM on an RX 9070 XT with headroom for KV cache and speculative decoding in Tempest.'],
-      ['Este panel de control local.', 'This local control dashboard.'],
-      ['Estima mapas de normales PBR para texturizado, relighting y assets de videojuegos desde fotos.', 'Estimates PBR normal maps for texturing, relighting, and game assets from photos.'],
-      ['Excelente equilibrio entre tipografía, anatomía y velocidad en GPUs de 8–12 GB.', 'Great balance of typography, anatomy, and speed on 8–12 GB GPUs.'],
-      ['Excelente relación calidad/velocidad para NPCs complejos, narrativa ramificada y herramientas en el portátil.', 'Great quality/speed ratio for complex NPCs, branching narrative, and tools on a laptop.'],
-      ['Favorito para M4 Air / Mini 16 GB: gran equilibrio entre razonamiento, código y margen de memoria.', 'Favorite for M4 Air / Mini 16 GB: great balance between reasoning, code, and memory headroom.'],
-      ['Fork de Basalt afinado para GPUs NVIDIA Ampere (RTX 30xx, A100, A6000/A4000) con kernels int8 NVFP4/MoE en :8083.', 'Basalt fork tuned for NVIDIA Ampere GPUs (RTX 30xx, A100, A6000/A4000) with int8 NVFP4/MoE kernels on :8083.'],
-      ['GGUFs dinámicos de Unsloth para Qwen3.8 Flash Next; ideal para Ocak (Vulkan) y llama-server.', 'Unsloth dynamic GGUFs for Qwen3.8 Flash Next; ideal for Ocak (Vulkan) and llama-server.'],
-      ['GGUFs dinámicos oficiales de Unsloth (MTP y offloading). Sirve en Unsloth Desktop, Ollama o llama-server.', 'Official Unsloth dynamic GGUFs (MTP & offloading). Works in Unsloth Desktop, Ollama, or llama-server.'],
-      ['Gemma 4 MoE (26B total / 4B activos): entra en 16 GB VRAM en Q4 y vuela en Ocak / llama-server Vulkan.', 'Gemma 4 MoE (26B total / 4B active): fits in 16 GB VRAM at Q4 and flies on Ocak / llama-server Vulkan.'],
-      ['Gemma 4 empaquetado en .basalt para Tempest (AMD) y Basalt (NVIDIA).', 'Gemma 4 packaged in .basalt for Tempest (AMD) and Basalt (NVIDIA).'],
-      ['Genera conversaciones multi-hablante con entonación natural, pausas y risas a partir de un guion.', 'Generates multi-speaker conversations with natural intonation, pauses, and laughter from a script.'],
-      ['Genera efectos de sonido, foley y atmósferas a partir de descripciones de texto cortas.', 'Generates sound effects, foley, and atmospheres from short text prompts.'],
-      ['Genera efectos de sonido, impactos, pasos, ambientes y loops cortos estéreo para videojuegos y vídeo.', 'Generates sound effects, impacts, footsteps, ambiences, and short stereo loops for games and video.'],
-      ['Genera mallas 3D de alta geometría desde una sola imagen para prototipado rápido en Blender/Unreal/Godot.', 'Generates high-geometry 3D meshes from a single image for fast prototyping in Blender/Unreal/Godot.'],
-      ['Generación de canciones y covers detectada en tu workspace TP.', 'Song and cover generation detected in your TP workspace.'],
-      ['Generación de vídeo texto→vídeo muy bien valorada y optimizada para GPUs de consumo (8–12 GB VRAM).', 'Highly rated text-to-video generation optimized for consumer GPUs (8–12 GB VRAM).'],
-      ['Generación en solo 4 pasos con licencia Apache 2.0. Ideal para iterar concepts y texturas rápido.', '4-step generation under Apache 2.0 license. Ideal for fast concept and texture iteration.'],
-      ['Generación musical rápida local detectada en tu workspace TP.', 'Fast local music generation detected in your TP workspace.'],
-      ['Generación musical ultrarrápida local. Encaja con tu carpeta ACE-Step-1.5.', 'Ultra-fast local music generation. Matches your ACE-Step-1.5 folder.'],
-      ['Generación rápida texto/imagen→vídeo con soporte nativo en ComfyUI para clips y prototipos visuales.', 'Fast text/image-to-video generation with native ComfyUI support for clips and visual prototypes.'],
-      ['Generación ultrarrápida en 4 pasos para bocetos e iteración instantánea.', 'Ultra-fast 4-step generation for sketches and instant iteration.'],
-      ['Generación y edición de mallas 3D de alta resolución con texturizado PBR muy valorado por artistas indie.', 'High-res 3D mesh generation and editing with PBR texturing favored by indie artists.'],
-      ['Gran calidad de instrucciones y razonamiento en 14B. En 16 GB va justo; óptimo en 24 GB+.', 'Strong instruction-following and reasoning at 14B. Tight on 16 GB; optimal on 24 GB+.'],
-      ['Indexación semántica ultrarrápida para bases de conocimiento, código y búsquedas híbridas.', 'Ultra-fast semantic indexing for knowledge bases, code, and hybrid search.'],
-      ['Interfaz por nodos ideal para FLUX.1 y TRELLIS.2.', 'Node-based UI ideal for FLUX.1 and TRELLIS.2.'],
-      ['Interfaz web del gateway de Hermes Agent (además de Telegram).', 'Hermes Agent gateway web UI (in addition to Telegram).'],
-      ['Interfaz web por nodos (FLUX, TRELLIS.2).', 'Node-based web UI (FLUX, TRELLIS.2).'],
-      ['LLM compacto y muy ágil para diálogo de NPCs, misiones dinámicas y JSON estructurado en tiempo real dentro de juegos.', 'Compact, agile LLM for NPC dialogue, dynamic quests, and real-time structured JSON in games.'],
-      ['Ligero, muy rápido y cero swap en Macs de 16 GB con navegador + IDE abiertos. Ideal para Air sin ventilador.', 'Lightweight, very fast, and zero swap on 16 GB Macs with browser + IDE open. Ideal for fanless Air.'],
-      ['LoRA para sprites, tilesets e iconos en pixel-art limpio para Godot, Unity o RPG Maker.', 'LoRA for clean pixel-art sprites, tilesets, and icons for Godot, Unity, or RPG Maker.'],
-      ['Mapas de profundidad de altísima nitidez para parallax, ControlNet, compositing y pipelines 3D.', 'Ultra-sharp depth maps for parallax, ControlNet, compositing, and 3D pipelines.'],
-      ['Mistral 5 Nano / NemoChonk 95B (~7B activos) en GGUF oficial de Unsloth para Ocak / llama-server / Strata.', 'Mistral 5 Nano / NemoChonk 95B (~7B active) in official Unsloth GGUF for Ocak / llama-server / Strata.'],
-      ['Mistral 5 Nano / NemoChonk 95B-A7B en MXFP4 (.basalt) con visión y MTP.', 'Mistral 5 Nano / NemoChonk 95B-A7B in MXFP4 (.basalt) with vision and MTP.'],
-      ['MoE 30B (3B activos) en formato MLX 4-bit. Muy rápido en M2/M3/M4 Pro/Max para Swarm.', 'MoE 30B (3B active) in MLX 4-bit format. Very fast on M2/M3/M4 Pro/Max for Swarm.'],
-      ['MoE 30B (~3.3B activos) ideal para Ocak Vulkan: rápido con offload ligero a 32 GB DDR5.', 'MoE 30B (~3.3B active) ideal for Ocak Vulkan: fast with light offload to 32 GB DDR5.'],
-      ['MoE 35B (3B activos). El punto dulce para Pi y Hermes con 131K de contexto.', 'MoE 35B (3B active). The sweet spot for Pi and Hermes with 131K context.'],
-      ['MoE rápido (4B activos) para Macs de 24–32 GB. Excede la memoria útil de un Air/Mini de 16 GB.', 'Fast MoE (4B active) for 24–32 GB Macs. Exceeds usable memory on a 16 GB Air/Mini.'],
-      ['Modelo 70B en 4-bit para Mac Studio / Max con 64 GB+ de memoria unificada.', '70B 4-bit model for Mac Studio / Max with 64 GB+ unified memory.'],
-      ['Modelo denso de referencia para código y razonamiento en Mac con memoria unificada.', 'Reference dense model for code and reasoning on Apple Silicon unified memory.'],
-      ['Modelo estrella en benchmarks de Tempest para RX 9070 XT (~185–250 tok/s, picos >660 tok/s con speculative decoding).', 'Flagship Tempest benchmark model for RX 9070 XT (~185–250 tok/s, >660 tok/s peaks with speculative decoding).'],
-      ['Modelo moderno open-source con gran adherencia al prompt y generación rápida de alta calidad.', 'Modern open-source model with strong prompt adherence and fast high-quality generation.'],
-      ['Modelo multimodal de visión compacto para servir con mlx-vlm en Mac.', 'Compact multimodal vision model to serve with mlx-vlm on Mac.'],
-      ['Motor .basalt optimizado para NVIDIA Ampere (RTX 30xx / A100 / A6000).', '.basalt engine optimized for NVIDIA Ampere (RTX 30xx / A100 / A6000).'],
-      ['Motor C++20/HIP standalone (StillDeadcode/radiance) con kernels libr4d para RDNA4 (FP8/MXFP4) en :8093. Solo Linux nativo (o WSL2 en Windows).', 'Standalone C++20/HIP engine (StillDeadcode/radiance) with libr4d kernels for RDNA4 (FP8/MXFP4) on :8093. Native Linux (or WSL2) only.'],
-      ['Motor C++20/HIP standalone con libr4d para RDNA4 (solo Linux).', 'Standalone C++20/HIP engine with libr4d for RDNA4 (Linux only).'],
-      ['Motor CUDA 12 con Auto Pack y AutoTune en :8090. No soporta arranque sin modelo (modo lazy): al iniciar carga el .gguf de download_dir (o wizza_model en config.json) y luego abre :8090 (log en wizza_hub.log).', 'CUDA 12 engine with Auto Pack and AutoTune on :8090. Does not support lazy start without a model: loads .gguf from download_dir (or wizza_model in config.json) on boot and opens :8090 (log in wizza_hub.log).'],
-      ['Motor GGUF CUDA con Auto Pack y AutoTune.', 'CUDA GGUF engine with Auto Pack and AutoTune.'],
-      ['Motor MIT optimizado para NVIDIA Blackwell (sm_120) y RTX 30/40/50 con API OpenAI y Anthropic en :8004. Instala el paquete portátil oficial win-x64 automáticamente.', 'MIT engine optimized for NVIDIA Blackwell (sm_120) and RTX 30/40/50 with OpenAI & Anthropic API on :8004. Automatically installs the official portable win-x64 package.'],
-      ['Motor MIT para RTX 30/40/50 y Blackwell (API OpenAI + Anthropic).', 'MIT engine for RTX 30/40/50 and Blackwell (OpenAI + Anthropic API).'],
-      ['Motor Metal/Apple Silicon orientado a máximo throughput (tok/s).', 'Metal/Apple Silicon engine geared for maximum throughput (tok/s).'],
-      ['Motor Rust con kernels Vulkan propios y speculative decoding.', 'Rust engine with custom Vulkan kernels and speculative decoding.'],
-      ['Motor Rust estilo Wizza con kernels Vulkan 1.3 propios, MoE y speculative decoding en :8091 (ideal para AMD Radeon RDNA 3/4).', 'Wizza-style Rust engine with custom Vulkan 1.3 kernels, MoE, and speculative decoding on :8091 (ideal for AMD Radeon RDNA 3/4).'],
-      ['Motor multiplataforma Niko1221/Strata con offloading VRAM/RAM/SSD.', 'Cross-platform Niko1221/Strata engine with VRAM/RAM/SSD offloading.'],
-      ['Motor nativo Metal/Apple Silicon de Inco AI orientado a máximo throughput (tok/s) y API OpenAI/Anthropic en :8005. Requiere macOS Tahoe 26.4+.', 'Native Metal/Apple Silicon engine by Inco AI for maximum throughput (tok/s) and OpenAI/Anthropic API on :8005. Requires macOS Tahoe 26.4+.'],
-      ['Motor principal para modelos .basalt (API OpenAI).', 'Primary engine for .basalt models (OpenAI API).'],
-      ['Motor principal ultrarrápido para GPUs NVIDIA (Qwen4, Muse Glimmer, NemoChonk).', 'Ultra-fast primary engine for NVIDIA GPUs (Qwen4, Muse Glimmer, NemoChonk).'],
-      ['Motor upstream Niko1221/Strata con offloading VRAM/RAM/SSD para MoE grandes (Qwen, NemoChonk, etc.) en :8085.', 'Upstream Niko1221/Strata engine with VRAM/RAM/SSD offloading for large MoEs (Qwen, NemoChonk, etc.) on :8085.'],
-      ['Multi-Token Prediction (MTP) nativo sobre MLX en Apple Silicon.', 'Native Multi-Token Prediction (MTP) on MLX for Apple Silicon.'],
-      ['Muse Glimmer 1.5 30B en .basalt con drafter DFlash 2 incluido para speculative decoding en Tempest / Basalt.', 'Muse Glimmer 1.5 30B in .basalt with included DFlash 2 drafter for speculative decoding on Tempest / Basalt.'],
-      ['Muse Glimmer 1.5 uncensored de AtomicChat para Wizza Engine (quant sugerido: IQ2_S).', 'Uncensored Muse Glimmer 1.5 by AtomicChat for Wizza Engine (suggested quant: IQ2_S).'],
-      ['Muy capaz para redacción y chat general; en 16 GB conviene cerrar apps pesadas y moderar el contexto.', 'Very capable for writing and general chat; on 16 GB close heavy apps and keep context moderate.'],
-      ['NemoChonk 95B A7B uncensored de AtomicChat para Wizza Engine (quant sugerido: IQ2_XXS).', 'Uncensored NemoChonk 95B A7B by AtomicChat for Wizza Engine (suggested quant: IQ2_XXS).'],
-      ['OCR unificado para PDFs, tablas, fórmulas, código y partituras con salida limpia en Markdown/LaTeX.', 'Unified OCR for PDFs, tables, formulas, code, and sheet music with clean Markdown/LaTeX output.'],
-      ['Pack oficial NVFP4 con DFlash 2, MTP y torre de visión integrada.', 'Official NVFP4 pack with DFlash 2, MTP, and integrated vision tower.'],
-      ['Port nativo de Basalt/Caldera a AMD HIP/ROCm (rimuwu1/tempest) afinado para RX 9070 XT en :8092 (NVFP4, speculative decoding, contextos largos).', 'Native AMD HIP/ROCm port of Basalt/Caldera (rimuwu1/tempest) tuned for RX 9070 XT on :8092 (NVFP4, speculative decoding, long contexts).'],
-      ['Qwen3.8 Flash Next MoE en .basalt (NVFP4 / UD / Q8_0) para Tempest (AMD) o Basalt.', 'Qwen3.8 Flash Next MoE in .basalt (NVFP4 / UD / Q8_0) for Tempest (AMD) or Basalt.'],
-      ['Qwen3.8 Flash Next para Wizza Engine.', 'Qwen3.8 Flash Next for Wizza Engine.'],
-      ['Qwen4 35B-A3B abliterated en formato .basalt; compatible con Tempest (AMD HIP) y Basalt (NVIDIA).', 'Qwen4 35B-A3B abliterated in .basalt format; compatible with Tempest (AMD HIP) and Basalt (NVIDIA).'],
-      ['Qwen4 MoE 35B (3B activos) en 3-bit para Macs de 32 GB con caché KV en SSD (oMLX) o Splash (macOS 26.4+).', 'Qwen4 MoE 35B (3B active) in 3-bit for 32 GB Macs with SSD KV cache (oMLX) or Splash (macOS 26.4+).'],
-      ['Qwen4 MoE 35B (3B activos) en 4-bit. Punto dulce para Macs Pro/Max/Studio con 48 GB+.', 'Qwen4 MoE 35B (3B active) in 4-bit. Sweet spot for Mac Pro/Max/Studio with 48 GB+.'],
-      ['Razonamiento rápido, lógica de juego y tool-calling en un tamaño mínimo ideal para portátil.', 'Fast reasoning, game logic, and tool-calling in a minimal footprint ideal for laptops.'],
-      ['Recomendado para Wizza Engine (Auto Pack directo). Descarga las 2 partes de AD-IQ4_XS juntas.', 'Recommended for Wizza Engine (direct Auto Pack). Downloads both parts of AD-IQ4_XS together.'],
-      ['Reconstrucción imagen→3D en menos de 1 segundo; ideal para blocking rápido y props de videojuegos.', 'Image→3D reconstruction in under 1 second; ideal for fast blocking and game props.'],
-      ['Reconstruye mallas 3D coherentes a partir de una sola imagen usando difusión multivista.', 'Reconstructs coherent 3D meshes from a single image using multiview diffusion.'],
-      ['Referencia abierta en calidad y texto en imagen (1024×1024). Usar con T5-XXL Q5.', 'Open benchmark for image quality and text rendering (1024×1024). Use with T5-XXL Q5.'],
-      ['Referente open-source en coherencia de movimiento y realismo (recomendado usar versión FP8/GGUF con offload).', 'Open-source leader in motion coherence and realism (FP8/GGUF with offload recommended).'],
-      ['Repo oficial Unsloth de Muse Glimmer 1.5 (incluye los IQ3_XXS para 12 GB VRAM).', 'Official Unsloth repo for Muse Glimmer 1.5 (includes IQ3_XXS for 12 GB VRAM).'],
-      ['Repo oficial de Meta para Muse Glimmer 1.5 30B en GGUF (compatible con llama-server Vulkan y Ocak).', 'Official Meta repo for Muse Glimmer 1.5 30B GGUF (compatible with llama-server Vulkan and Ocak).'],
-      ['Runtime Apple Silicon con Multi-Token Prediction (MTP) nativo sobre MLX y perfiles térmicos en :8006.', 'Apple Silicon runtime with native Multi-Token Prediction (MTP) on MLX and thermal profiles on :8006.'],
-      ['Segmentación y tracking de objetos en imagen y vídeo con precisión quirúrgica para VFX y máscaras.', 'Surgical object segmentation and tracking in images and video for VFX and masks.'],
-      ['Servidor CLI/API súper sencillo para modelos GGUF en :11434.', 'Super simple CLI/API server for GGUF models on :11434.'],
-      ['Servidor MLX con caché KV en SSD, MTP y continuous batching.', 'MLX server with SSD KV cache, MTP, and continuous batching.'],
-      ['Servidor MLX de alto rendimiento con caché KV paginada en SSD NVMe, continuous batching, MTP y API OpenAI/Anthropic en :8000.', 'High-performance MLX server with NVMe SSD paged KV cache, continuous batching, MTP, and OpenAI/Anthropic API on :8000.'],
-      ['Servidor OpenAI-compatible multimodal (texto + visión) para Apple Silicon (Metal/MLX) en :8084.', 'Multimodal OpenAI-compatible server (text + vision) for Apple Silicon (Metal/MLX) on :8084.'],
-      ['Servidor OpenAI-compatible nativo para Apple Silicon (Metal/MLX) en :8082.', 'Native OpenAI-compatible server for Apple Silicon (Metal/MLX) on :8082.'],
-      ['Servidor OpenAI-compatible para Apple Silicon (Metal/MLX).', 'OpenAI-compatible server for Apple Silicon (Metal/MLX).'],
-      ['Servidor local OpenAI-compatible de LM Studio.', 'LM Studio local OpenAI-compatible server.'],
-      ['Servidor multimodal OpenAI-compatible para Apple Silicon (Metal/MLX).', 'Multimodal OpenAI-compatible server for Apple Silicon (Metal/MLX).'],
-      ['Servidor oficial de llama.cpp compilado con Vulkan en :8081 (-fa on, KV cache Q4). Ideal para AMD Radeon RX 9070 XT y GPUs sin CUDA.', 'Official llama.cpp server built with Vulkan on :8081 (-fa on, Q4 KV cache). Ideal for AMD Radeon RX 9070 XT and non-CUDA GPUs.'],
-      ['Supera al hack IQ3_XXS: texto + 128K KV en 12 GB con trellis rotado.', 'Beats the IQ3_XXS hack: text + 128K KV in 12 GB with rotated trellis.'],
-      ['Síntesis de voz expresiva con control emocional y clonación zero-shot open-source de Resemble AI.', 'Expressive speech synthesis with emotional control and open-source zero-shot cloning by Resemble AI.'],
-      ['TTS basado en LLM con entonación muy humana y etiquetas de emoción para podcasts, vídeos y NPCs.', 'LLM-based TTS with natural intonation and emotion tags for podcasts, videos, and NPCs.'],
-      ['TTS ultrarrápido y natural con excelentes reseñas. Ideal para asistentes de voz locales y diálogos de NPC en tiempo real.', 'Ultra-fast, natural TTS with great reviews. Ideal for local voice assistants and real-time NPC dialogue.'],
-      ['Text encoder cuantizado imprescindible para correr FLUX.1 en 12 GB sin OOM.', 'Essential quantized text encoder to run FLUX.1 on 12 GB without OOM.'],
-      ['Transcripción de voz a texto multilingüe muy rápida y precisa para dictado, subtítulos o entrada de agentes.', 'Very fast and accurate multilingual speech-to-text for dictation, subtitles, or agent input.'],
-      ['Transcripción ultrarrápida de NVIDIA con marcas de tiempo precisas y latencia mínima en GPU RTX.', 'Ultra-fast NVIDIA transcription with accurate timestamps and minimal latency on RTX GPUs.'],
-      ['Trellis 4 bpw para mejor tool-calling y código. Reparte expertos en tus 64 GB RAM.', 'Trellis 4 bpw for better tool-calling and code. Offloads experts across 64 GB RAM.'],
-      ['Ultrarrápido 100% en 12 GB VRAM con margen para KV cache. Genial para Pi.', 'Ultra-fast 100% in 12 GB VRAM with KV cache headroom. Great for Pi.'],
-      ['Ultrarrápido para tareas ágiles y resúmenes con mínimo consumo de memoria unificada.', 'Ultra-fast for quick tasks and summaries with minimal unified memory usage.'],
-      ['Uno de los clonadores de voz zero-shot más valorados: natural, rápido y con gran comunidad.', 'One of the highest-rated zero-shot voice cloners: natural, fast, with a large community.'],
-      ['Uno de los modelos de programación local mejor valorados para autocompletado y scripts en 8 GB VRAM.', 'One of the top-rated local coding models for autocomplete and scripts in 8 GB VRAM.'],
-      ['Variante 1.3B pensada para clips largos y narrativa secuencial sin disparar el uso de VRAM.', '1.3B variant designed for long clips and sequential storytelling without spiking VRAM.'],
-      // Remaining UI strings in index.html
-      ['Quitar del arranque automático con SlickHub', 'Remove from SlickHub autostart'],
-      ['Arrancar automáticamente al iniciar SlickHub', 'Start automatically when SlickHub launches'],
-      ['Instalador automático disponible desde este panel', 'Automatic installer available from this dashboard'],
-      ['Requiere instalación manual', 'Requires manual installation'],
-      [') para telemetría, historial y anti-bucle', ') for telemetry, history, and anti-loop'],
-      [') se ajustan en la pestaña', ') are configured in the tab'],
-      ['Apple Silicon gestiona potencia y temperatura automáticamente (Power Limit no aplica en macOS).', 'Apple Silicon manages power and temperature automatically (Power Limit does not apply on macOS).'],
-      ['Atrás', 'Back'],
-      ['Basalt-Ada no responde. Inícalo desde la pestaña Motores & Basalt.', 'Basalt-Ada is not responding. Start it from the Engines tab.'],
-      ['Branch / revisión', 'Branch / revision'],
-      ['Cambiar a descarga directa HTTP desde HuggingFace (última revisión)', 'Switch to direct HTTP download from HuggingFace (latest revision)'],
-      ['Cambiar a descarga vía Pirate Face (BitTorrent)', 'Switch to download via Pirate Face (BitTorrent)'],
-      ['Categoría', 'Category'],
-      ['Cola limpia. Las descargas HF/PF aparecerán aquí con progreso, MB/s y ETA.', 'Queue is empty. HF/PF downloads will appear here with progress, MB/s, and ETA.'],
-      ['Código PIN local', 'Local PIN code'],
-      ['Descarga híbrida: Pirate Face + HuggingFace', 'Hybrid download: Pirate Face + HuggingFace'],
-      ['Descargar e instalar ', 'Download and install '],
-      [' automáticamente', ' automatically'],
-      ['Descargar la revisión del swarm vía BitTorrent', 'Download swarm revision via BitTorrent'],
-      ['Descargar la última revisión desde HuggingFace vía HTTP', 'Download latest revision from HuggingFace via HTTP'],
-      ['Detalle de Sesión / Traza', 'Session / Trace Detail'],
-      ['Detecta y descarga automáticamente el/los archivo(s) recomendados de este repo (evita mezclar quants)', 'Automatically detects and downloads recommended file(s) from this repo (avoids mixing quants)'],
-      ['El gateway de Hermes usa la webapp moderna en :9120; el dashboard legacy :9119 no está activo.', 'Hermes gateway uses the modern webapp on :9120; legacy dashboard :9119 is not active.'],
-      ['El proceso está activo pero aún cargando el modelo antes de abrir el puerto :', 'Process is running but still loading the model before opening port :'],
-      ['Fórmula', 'Formula'],
-      ['GPU de portátil', 'Laptop GPU'],
-      ['Haz clic en cualquier petición o evento de la tabla para inspeccionar la traza, métricas y snapshot de recursos.', 'Click any request or event in the table to inspect its trace, metrics, and resource snapshot.'],
-      ['Híbrido: Pirate Face + HuggingFace (web seed / respaldo)', 'Hybrid: Pirate Face + HuggingFace (web seed / fallback)'],
-      ['Inspector Táctico', 'Tactical Inspector'],
-      ['Instala ', 'Install '],
-      [' desde la pestaña Motores', ' from the Engines tab'],
-      ['Instalación en curso en segundo plano', 'Installation in progress in background'],
-      ['La última instalación falló; abre Ver log para ver el detalle', 'Last installation failed; open View log for details'],
-      ['Máx tok/s', 'Max tok/s'],
-      ['Máx. thinking (chars)', 'Max thinking (chars)'],
-      ['Ninguno todavía.', 'None yet.'],
-      ['Ningún nodo emparejado todavía.', 'No paired nodes yet.'],
-      ['No listado en Pirate Face todavía: se descargará desde HuggingFace', 'Not listed on Pirate Face yet: will download from HuggingFace'],
-      ['No publicado aún en Pirate Face (descarga por HuggingFace HTTP)', 'Not published on Pirate Face yet (downloads via HuggingFace HTTP)'],
-      ['Protección Anti-Loop', 'Anti-Loop Guard'],
-      ['Selecciona un equipo detectado en LAN o introduce su IP y el PIN de 4 dígitos.', 'Select a detected LAN peer or enter its IP and 4-digit PIN.'],
-      ['Sin datos persistentes todavía — ejecuta un benchmark.', 'No persistent data yet — run a benchmark.'],
-      ['Sin ejecuciones en esta sesión.', 'No runs in this session.'],
-      ['Tamaño', 'Size'],
-      ['Tarjeta gráfica PCIe', 'PCIe Graphics Card'],
-      ['Torre de visión de Basalt-Ada', 'Basalt-Ada vision tower'],
-      ['Tráfico: --', 'Traffic: --'],
-      ['Visualización de topología distribuida, motores locales y enrutamiento LAN', 'Distributed topology, local engines, and LAN routing visualization'],
-      ['max_thinking_chars (0 = sin límite)', 'max_thinking_chars (0 = unlimited)'],
-      ['⏳ Cargando catálogo…', '⏳ Loading catalog…'],
-      ['✓ Sin descargas activas. Descarga desde el catálogo con reanudación HF/PF.', '✓ No active downloads. Download from the catalog with HF/PF resume.'],
-      // Deep audit: remaining UI labels, statuses, placeholders, badges, and dynamic JS strings
-      ['Filtrar modelo o formato (.basalt, .gguf)...', 'Filter model or format (.basalt, .gguf)...'],
-      ['Buscar prompt, agente o modelo...', 'Search prompt, agent, or model...'],
-      ['Filtrar por modelo', 'Filter by model'],
-      ['Filtrar por motor', 'Filter by engine'],
-      ['Todos los motores', 'All engines'],
-      ['PF: solo HF', 'PF: HF only'],
-      ['Espacio libre en disco', 'Free disk space'],
-      ['+ EMPAREJAR NODO', '+ PAIR NODE'],
-      ['+ Emparejar nuevo equipo (PIN)', '+ Pair new device (PIN)'],
-      ['0 nodos emparejados', '0 paired nodes'],
-      ['(sin modelos activos)', '(no active models)'],
-      ['Abrir la lista completa de archivos en HuggingFace', 'Open full file list on HuggingFace'],
-      ['Actualizado ahora', 'Updated just now'],
-      ['Actualizado hace ', 'Updated '],
-      ['Al límite · ', 'Near limit · '],
-      [' GB libres', ' GB free'],
-      ['Anti-bucle actualizado', 'Anti-loop updated'],
-      ['Archivo auxiliar o incompleto', 'Auxiliary or incomplete file'],
-      ['Aún no hay motores LLM instalados. Instala Basalt-Ada, Wizza, QEngine u Ollama.', 'No LLM engines installed yet. Install Basalt-Ada, Wizza, QEngine, or Ollama.'],
-      ['Basalt requiere GPU NVIDIA CUDA (no funciona en Apple Silicon / MLX)', 'Basalt requires an NVIDIA CUDA GPU (does not run on Apple Silicon / MLX)'],
-      ['Basalt-Ada no responde (', 'Basalt-Ada is not responding ('],
-      ['). Inícalo en la pestaña Motores & Basalt.', '). Start it in the Engines tab.'],
-      ['Binarios o carpeta detectados en disco', 'Binaries or folder detected on disk'],
-      ['CPU & Red', 'CPU & Network'],
-      ['Cargando eventos...', 'Loading events...'],
-      ['Cargando gestor de motores...', 'Loading engine manager...'],
-      ['Cargando historial...', 'Loading history...'],
-      ['Carpeta destino (ej. E:\\\\AI\\\\models)', 'Target folder (e.g. E:\\\\AI\\\\models)'],
-      ['Cola: ', 'Queue: '],
-      ['Configuración ·', 'Configuration ·'],
-      ['Descarga acelerada por BitTorrent via Pirate Face', 'BitTorrent-accelerated download via Pirate Face'],
-      ['Descarga de VRAM enviada', 'VRAM unload sent'],
-      ['Detalles de descarga', 'Download details'],
-      ['Disponible en Pirate Face · ', 'Available on Pirate Face · '],
-      ['Ejecuta un benchmark o envía una petición /v1/chat/completions para ver la traza aquí.', 'Run a benchmark or send a /v1/chat/completions request to view the trace here.'],
-      ['Elegir carpeta de descargas', 'Choose downloads folder'],
-      ['Elegir carpeta destino de modelos', 'Choose target models folder'],
-      ['Eliminar archivo del disco', 'Delete file from disk'],
-      ['En Mac usa llama-server, Ollama o LM Studio para modelos .gguf', 'On Mac use llama-server, Ollama, or LM Studio for .gguf models'],
-      ['Error al elegir carpeta:', 'Error choosing folder:'],
-      ['Error al reiniciar el Hub:', 'Error restarting Hub:'],
-      ['Especificaciones detectadas para recomendar modelos', 'Detected specs for model recommendations'],
-      ['GPU: sin detectar', 'GPU: not detected'],
-      ['Indica la ruta del archivo .basalt', 'Enter the .basalt file path'],
-      ['Indica una carpeta de destino.', 'Enter a target folder.'],
-      ['Iniciando descarga Pirate Face para ', 'Starting Pirate Face download for '],
-      ['Iniciando descarga secuencial de motores...', 'Starting sequential engine downloads...'],
-      ['Iniciar ahora sin esperar cola', 'Start now without waiting in queue'],
-      ['Inicio automático actualizado', 'Autostart updated'],
-      ['JSON de endpoints inválido:', 'Invalid endpoints JSON:'],
-      ['Listo para probar cualquier motor activo (basalt-ada, wizza, llama-server, unsloth, ollama, strata, lmstudio).', 'Ready to test any active engine (basalt-ada, wizza, llama-server, unsloth, ollama, strata, lmstudio).'],
-      ['Logs · Motor :8080', 'Logs · Engine :8080'],
-      ['Migración iniciada', 'Migration started'],
-      ['Modelo eliminado.', 'Model deleted.'],
-      ['Mostrando ', 'Showing '],
-      ['Página ', 'Page '],
-      ['Mostrando vista previa para', 'Showing preview for'],
-      ['Motor / Modelo', 'Engine / Model'],
-      ['Motores activos: ', 'Active engines: '],
-      ['Nada coincide con "', 'Nothing matches "'],
-      ['No disponible nativamente en tu sistema operativo actual', 'Not natively available on your current OS'],
-      ['No hay filas para exportar', 'No rows to export'],
-      ['No hay modelos recomendados que coincidan con "', 'No recommended models match "'],
-      ['No instalado', 'Not installed'],
-      ['No se detectó nvidia-smi. Puedes usar inferencia por CPU (llama-server / Ollama).', 'nvidia-smi not detected. You can use CPU inference (llama-server / Ollama).'],
-      ['No se encontraron archivos .basalt / .gguf. Descarga uno desde el catálogo.', 'No .basalt / .gguf files found. Download one from the catalog.'],
-      ['No se encontraron archivos de modelo (.gguf, .basalt, .safetensors) en ese repo.', 'No model files (.gguf, .basalt, .safetensors) found in that repo.'],
-      ['No se encontraron archivos de modelo recomendados en ', 'No recommended model files found in '],
-      ['No se pudo abrir el selector de carpetas.', 'Could not open folder picker.'],
-      ['No se pudo eliminar el modelo.', 'Could not delete model.'],
-      ['No soportado en este modelo (solo Qwen4)', 'Not supported on this model (Qwen4 only)'],
-      ['Nodos emparejados:', 'Paired nodes:'],
-      ['PIN 4 dígitos', '4-digit PIN'],
-      ['Paso 02: configura una carpeta con espacio libre en Ajustes', 'Step 02: configure a folder with free space in Settings'],
-      ['Paso 03: instala un motor en Motores', 'Step 03: install an engine in Engines'],
-      ['Paso 04: descarga un modelo en Modelos', 'Step 04: download a model in Models'],
-      ['Paso 05: arranca un motor en Motores', 'Step 05: start an engine in Engines'],
-      ['Paso 06: prueba el chat o sincroniza Hermes / Pi', 'Step 06: test chat or sync Hermes / Pi'],
-      ['Proceso activo detectado en el sistema', 'Active process detected on system'],
-      ['Prueba un prompt en Benchmark & Agentes.', 'Test a prompt in Benchmark & Agents.'],
-      ['RESPUESTA / SALIDA', 'RESPONSE / OUTPUT'],
-      ['Reanudar descarga', 'Resume download'],
-      ['Recomendado para tu GPU', 'Recommended for your GPU'],
-      ['Rendimiento & Carga en el Tiempo', 'Performance & Load Over Time'],
-      ['SIN CONEXIÓN AL BACKEND', 'BACKEND OFFLINE'],
-      ['SWARM-DISCO', 'SWARM-DISK'],
-      ['Seleccionar carpeta', 'Select folder'],
-      ['Sin datos suficientes en este rango', 'Not enough data in this range'],
-      ['Sin datos', 'No data'],
-      ['Sin líneas de log ', 'No log lines '],
-      ['Sin modelos (>50 MB) todavía. Usa el catálogo para descargar a ', 'No models (>50 MB) yet. Use the catalog to download to '],
-      ['Sin motor activo', 'No active engine'],
-      ['Sin peticiones registradas', 'No requests recorded'],
-      ['Sin procesos activos', 'No active processes'],
-      ['Solo NVIDIA', 'NVIDIA Only'],
-      ['Solo Pirate Face BitTorrent (', 'Pirate Face BitTorrent only ('],
-      ['Solo Pirate Face BitTorrent (swarm)', 'Pirate Face BitTorrent only (swarm)'],
-      ['Solo aplica a clientes que pasen por', 'Applies only to clients routed through'],
-      ['Utilización GPU / Memoria (%)', 'GPU / Memory Utilization (%)'],
-      ['archivo en disco', 'file on disk'],
-      ['archivo(s) recomendados añadidos a la cola (', 'recommended file(s) added to queue ('],
-      ['config.yaml de Hermes actualizado', 'Hermes config.yaml updated'],
-      ['models.json de Pi actualizado', 'Pi models.json updated'],
-      ['de ese tipo', 'of that type'],
-      ['en local (sin token)', 'locally (no token)'],
-      ['nodos emparejados (', 'paired nodes ('],
-      ['sin ruta', 'no path'],
-      ['ruta…', 'path…'],
-      ['modelo(s)', 'model(s)'],
-      ['nuevo código en ', 'new code in '],
-      ['⇄ Flujo de Tokens', '⇄ Token Flow'],
-      ['⏱ Rango de telemetría', '⏱ Telemetry range'],
-      ['⏳ Cargando descargas…', '⏳ Loading downloads…'],
-      ['⏳ Cargando modelos recomendados…', '⏳ Loading recommended models…'],
-      ['▶ Abrir', '▶ Open'],
-      ['○ Legacy inactivo', '○ Legacy inactive'],
-      ['◐ CARGANDO EN MEMORIA…', '◐ LOADING IN MEMORY…'],
-      ['◐ CARGANDO…', '◐ LOADING…'],
-      ['★ Recomendado', '★ Recommended'],
-      ['✓ Guardado en basalt_config.json + basalt_config_lan.json', '✓ Saved to basalt_config.json + basalt_config_lan.json'],
-      ['✓ Guardado', '✓ Saved'],
-      ['📦 Backup local de motores', '📦 Local engine backup'],
-      ['📦 Descargar todos los motores', '📦 Download all engines'],
-      [': instalación en cola...', ': installation queued...'],
-      ['ACTIVO', 'ACTIVE'],
-      ['INACTIVO', 'INACTIVE'],
-      ['ALMACÉN', 'STORAGE'],
-      ['COPIAR', 'COPY'],
-      ['MOTOR', 'ENGINE'],
-      ['Motores', 'Engines'],
-      ['Motor', 'Engine'],
-      ['Modelo', 'Model'],
-      ['Estado', 'Status'],
-      ['Activo', 'Active'],
-      ['Libre', 'Free'],
-      ['Nodo:', 'Node:'],
-    ].sort((a, b) => b[0].length - a[0].length);
-
     let _hubLang = localStorage.getItem('hub_lang') || 'en';
+    let _i18nPairs = [];
+    const _i18nCache = {};
     const _origTextMap = new WeakMap();
     const _origAttrMap = new WeakMap();
     let _i18nBusy = false;
 
+    async function _loadLangPairs(lang) {
+      if (lang === 'es') return [];
+      if (_i18nCache[lang]) return _i18nCache[lang];
+      try {
+        const res = await fetch('/static/i18n/' + encodeURIComponent(lang) + '.json');
+        if (!res.ok) return [];
+        const dict = await res.json();
+        const pairs = Object.entries(dict).sort((a, b) => b[0].length - a[0].length);
+        _i18nCache[lang] = pairs;
+        return pairs;
+      } catch {
+        return [];
+      }
+    }
+
     function _translateEsToEn(str) {
-      if (!str || !str.trim()) return str;
+      if (!str || !str.trim() || !_i18nPairs.length) return str;
       let out = str;
-      for (const [es, en] of I18N_ES_EN) {
+      for (const [es, en] of _i18nPairs) {
         if (out.includes(es)) out = out.split(es).join(en);
       }
       return out;
@@ -6989,7 +6323,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         const parent = node.parentElement;
         if (!parent || parent.tagName === 'SCRIPT' || parent.tagName === 'STYLE' || parent.tagName === 'TEXTAREA') return;
         const cur = node.nodeValue || '';
-        if (lang === 'en') {
+        if (lang !== 'es') {
           if (!_origTextMap.has(node)) _origTextMap.set(node, cur);
           const next = _translateEsToEn(cur);
           if (next !== cur) node.nodeValue = next;
@@ -7007,7 +6341,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         let saved = _origAttrMap.get(node);
         if (!saved) { saved = {}; _origAttrMap.set(node, saved); }
         const cur = node.getAttribute(a) || '';
-        if (lang === 'en') {
+        if (lang !== 'es') {
           if (!(a in saved)) saved[a] = cur;
           const next = _translateEsToEn(cur);
           if (next !== cur) node.setAttribute(a, next);
@@ -7017,12 +6351,13 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       }
     }
 
-    function applyHubLang(lang) {
-      _hubLang = lang === 'es' ? 'es' : 'en';
+    async function applyHubLang(lang) {
+      _hubLang = lang === 'es' ? 'es' : (lang || 'en');
       localStorage.setItem('hub_lang', _hubLang);
       document.documentElement.lang = _hubLang;
       const btn = $('btnLang');
-      if (btn) btn.textContent = _hubLang === 'en' ? '🌐 EN' : '🌐 ES';
+      if (btn) btn.textContent = _hubLang === 'es' ? '🌐 ES' : '🌐 ' + _hubLang.toUpperCase();
+      _i18nPairs = await _loadLangPairs(_hubLang);
       _i18nBusy = true;
       try {
         const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
@@ -7038,11 +6373,11 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
 
     let _i18nQueued = false;
     const _i18nObs = new MutationObserver(() => {
-      if (_i18nBusy || _hubLang !== 'en' || _i18nQueued) return;
+      if (_i18nBusy || _hubLang === 'es' || _i18nQueued) return;
       _i18nQueued = true;
       requestAnimationFrame(() => {
         _i18nQueued = false;
-        if (_hubLang === 'en') applyHubLang('en');
+        if (_hubLang !== 'es') applyHubLang(_hubLang);
       });
     });
     _i18nObs.observe(document.body, { childList: true, subtree: true, characterData: true });
