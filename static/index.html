@@ -1802,7 +1802,8 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
           <div class="card hist-chart-card">
             <div class="card-title">
               <span data-i18n="bench.chart_title">Rendimiento &amp; Carga en el Tiempo</span>
-              <span class="t-right mono" style="display:flex;gap:12px;font-size:10.5px;flex-wrap:wrap">
+              <span class="t-right mono" style="display:flex;gap:12px;font-size:10.5px;flex-wrap:wrap;align-items:center">
+                <button class="sm" id="btnHistResetZoom" type="button" style="display:none;padding:1px 7px;font-size:10px" onclick="resetHistZoom()">↺ Reset zoom</button>
                 <span style="color:var(--mint)" data-i18n="history.legend_speed">● Velocidad (tok/s)</span>
                 <span style="color:var(--cobalt)" data-i18n="history.legend_vram">● VRAM (GB)</span>
                 <span style="color:var(--amber)" data-i18n="history.legend_power">┈ Potencia (W)</span>
@@ -5264,30 +5265,53 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       svg.innerHTML = `<polygon points="${area}" fill="${color}" fill-opacity="0.16"/><polyline points="${line}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
     }
 
-    function _renderHistMultiChart(gpuPts, logs, reqRows) {
+    let _histZoomData = null, _histZoomRange = null, _histBrushStart = null;
+    function resetHistZoom() {
+      _histZoomRange = null;
+      const b = $('btnHistResetZoom'); if (b) b.style.display = 'none';
+      if (_histZoomData) _renderHistMultiChart(_histZoomData.gpuPts, _histZoomData.logs, _histZoomData.reqRows, true);
+    }
+
+    function _renderHistMultiChart(gpuPts, logs, reqRows, _fromZoom) {
       const svg = $('histMultiChart'); if (!svg) return;
+      if (!_fromZoom) {
+        _histZoomData = { gpuPts: gpuPts || [], logs: logs || [], reqRows: reqRows || [] };
+      }
       const W = 760, H = 185, padL = 42, padR = 44, padT = 18, padB = 24;
       const cw = W - padL - padR, ch = H - padT - padB;
-      if (!gpuPts || gpuPts.length < 2) {
+      const allGpu = gpuPts || [];
+      if (allGpu.length < 2) {
         svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="#64748b" font-family="var(--mono)" font-size="11">${esc(t('hist.chart_empty'))}</text>`;
         return;
       }
-      const tMin = gpuPts[0].ts, tMax = Math.max(tMin + 1, gpuPts[gpuPts.length - 1].ts);
+      const fullMin = allGpu[0].ts, fullMax = Math.max(fullMin + 1, allGpu[allGpu.length - 1].ts);
+      let tMin = fullMin, tMax = fullMax;
+      if (_histZoomRange) {
+        const z0 = Math.max(fullMin, _histZoomRange[0]);
+        const z1 = Math.min(fullMax, _histZoomRange[1]);
+        if (z1 - z0 >= 2) { tMin = z0; tMax = z1; }
+        else _histZoomRange = null;
+      }
+      const zBtn = $('btnHistResetZoom');
+      if (zBtn) zBtn.style.display = _histZoomRange ? '' : 'none';
+
+      const visGpu = allGpu.filter(p => p.ts >= tMin && p.ts <= tMax);
+      const drawGpu = visGpu.length >= 2 ? visGpu : allGpu;
       const xAt = t => padL + ((t - tMin) / (tMax - tMin)) * cw;
 
       const tokEvents = (reqRows || [])
         .filter(r => Number(r.ts) >= tMin && Number(r.ts) <= tMax && Number(r.tok_s || 0) > 0)
         .sort((a, b) => Number(a.ts) - Number(b.ts));
-      const tokVals = gpuPts.map(p => Number(p.tokens_per_s || 0));
-      const vramVals = gpuPts.map(p => Number(p.vram_used_mb || 0) / 1024);
-      const powVals = gpuPts.map(p => Number(p.draw_w || 0));
+      const tokVals = drawGpu.map(p => Number(p.tokens_per_s || 0));
+      const vramVals = drawGpu.map(p => Number(p.vram_used_mb || 0) / 1024);
+      const powVals = drawGpu.map(p => Number(p.draw_w || 0));
 
       const maxTok = Math.max(10, ...tokVals, ...tokEvents.map(r => Number(r.tok_s || 0))) * 1.15;
-      const maxVram = Math.max(4, ...(gpuPts.map(p => Number(p.vram_total_mb || 0) / 1024)), ...vramVals);
+      const maxVram = Math.max(4, ...(drawGpu.map(p => Number(p.vram_total_mb || 0) / 1024)), ...vramVals);
       const maxPow = Math.max(50, ...powVals) * 1.15;
 
       const mkPts = (vals, maxV) => vals.map((v, i) => {
-        const x = xAt(gpuPts[i].ts).toFixed(1);
+        const x = xAt(drawGpu[i].ts).toFixed(1);
         const y = (padT + ch - Math.min(1, Math.max(0, v / maxV)) * ch).toFixed(1);
         return `${x},${y}`;
       }).join(' ');
@@ -5357,18 +5381,70 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         <polyline points="${powLine}" fill="none" stroke="#f5b951" stroke-width="1.4" stroke-dasharray="4 3" stroke-linejoin="round"/>
         ${tokLine ? `<polyline points="${tokLine}" fill="none" stroke="#3ce5b4" stroke-width="2" stroke-linejoin="round"/>` : ''}
         ${tokDots}
+        <rect id="histBrushRect" x="0" y="${padT}" width="0" height="${ch}" fill="rgba(60,229,180,0.16)" stroke="#3ce5b4" stroke-width="1" stroke-dasharray="3 2" visibility="hidden"/>
         <line id="histHoverLine" x1="0" y1="${padT}" x2="0" y2="${padT + ch}" stroke="#60a5fa" stroke-width="1" stroke-opacity="0"/>
       `;
 
-      svg.onmousemove = ev => {
+      const evToTs = ev => {
         const rect = svg.getBoundingClientRect();
         const relX = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * W;
         const frac = Math.min(1, Math.max(0, (relX - padL) / cw));
-        const targetTs = tMin + frac * (tMax - tMin);
-        let pt = gpuPts[0], bestDist = Math.abs(gpuPts[0].ts - targetTs);
-        for (let i = 1; i < gpuPts.length; i++) {
-          const d = Math.abs(gpuPts[i].ts - targetTs);
-          if (d < bestDist) { bestDist = d; pt = gpuPts[i]; }
+        return { rect, relX: Math.min(W - padR, Math.max(padL, relX)), ts: tMin + frac * (tMax - tMin) };
+      };
+
+      svg.style.cursor = 'crosshair';
+      svg.ondblclick = () => resetHistZoom();
+      svg.onmousedown = ev => {
+        if (ev.button !== 0) return;
+        const p = evToTs(ev);
+        _histBrushStart = p;
+        const br = $('histBrushRect');
+        if (br) { br.setAttribute('x', p.relX); br.setAttribute('width', '0'); br.setAttribute('visibility', 'visible'); }
+        ev.preventDefault();
+      };
+      svg.onmouseup = ev => {
+        if (!_histBrushStart) return;
+        const p = evToTs(ev);
+        const br = $('histBrushRect');
+        if (br) br.setAttribute('visibility', 'hidden');
+        const a = Math.min(_histBrushStart.ts, p.ts), b = Math.max(_histBrushStart.ts, p.ts);
+        _histBrushStart = null;
+        if (b - a >= Math.max(2, (tMax - tMin) * 0.02)) {
+          _histZoomRange = [a, b];
+          _renderHistMultiChart(allGpu, logs, reqRows, true);
+        }
+      };
+      svg.onwheel = ev => {
+        ev.preventDefault();
+        const p = evToTs(ev);
+        const span = tMax - tMin;
+        const factor = ev.deltaY < 0 ? 0.7 : 1.4;
+        const newSpan = Math.min(fullMax - fullMin, Math.max(5, span * factor));
+        const ratio = (p.ts - tMin) / Math.max(1e-6, span);
+        let n0 = p.ts - newSpan * ratio;
+        let n1 = n0 + newSpan;
+        if (n0 < fullMin) { n0 = fullMin; n1 = Math.min(fullMax, n0 + newSpan); }
+        if (n1 > fullMax) { n1 = fullMax; n0 = Math.max(fullMin, n1 - newSpan); }
+        _histZoomRange = (n1 - n0 >= (fullMax - fullMin) * 0.99) ? null : [n0, n1];
+        _renderHistMultiChart(allGpu, logs, reqRows, true);
+      };
+
+      svg.onmousemove = ev => {
+        const p = evToTs(ev);
+        const rect = p.rect;
+        const targetTs = p.ts;
+        if (_histBrushStart) {
+          const br = $('histBrushRect');
+          if (br) {
+            br.setAttribute('x', Math.min(_histBrushStart.relX, p.relX));
+            br.setAttribute('width', Math.abs(p.relX - _histBrushStart.relX));
+          }
+          return;
+        }
+        let pt = drawGpu[0], bestDist = Math.abs(drawGpu[0].ts - targetTs);
+        for (let i = 1; i < drawGpu.length; i++) {
+          const d = Math.abs(drawGpu[i].ts - targetTs);
+          if (d < bestDist) { bestDist = d; pt = drawGpu[i]; }
         }
         const hl = $('histHoverLine');
         if (hl) { hl.setAttribute('x1', xAt(pt.ts)); hl.setAttribute('x2', xAt(pt.ts)); hl.setAttribute('stroke-opacity', '0.7'); }
@@ -5395,6 +5471,10 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         }
       };
       svg.onmouseleave = () => {
+        if (_histBrushStart) {
+          _histBrushStart = null;
+          const br = $('histBrushRect'); if (br) br.setAttribute('visibility', 'hidden');
+        }
         const hl = $('histHoverLine'); if (hl) hl.setAttribute('stroke-opacity', '0');
         const tt = $('histChartTooltip'); if (tt) tt.style.display = 'none';
       };
