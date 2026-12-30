@@ -35,7 +35,12 @@ function Start-HubServer {
 Start-HubServer
 
 $tray = New-Object System.Windows.Forms.NotifyIcon
-$tray.Icon = [System.Drawing.SystemIcons]::Application
+$IconPath = Join-Path $HubDir "static\slickhub.ico"
+if (Test-Path $IconPath) {
+    try { $tray.Icon = New-Object System.Drawing.Icon($IconPath) } catch { $tray.Icon = [System.Drawing.SystemIcons]::Application }
+} else {
+    $tray.Icon = [System.Drawing.SystemIcons]::Application
+}
 $tray.Text = "SlickHub (:8765)"
 $tray.Visible = $true
 

@@ -1,4 +1,4 @@
-﻿# Configura arranque automático silencioso de Local AI Hub (LAN :8765),
+﻿# Configura arranque automático silencioso de SlickHub (LAN :8765),
 # abre los puertos 8765 (frontal) y 8080 (Basalt-Ada) SOLO en red Privada
 # y crea una tarea programada elevada solo para aplicar el Power Limit de la GPU.
 # Ejecutar en PowerShell como Administrador.
@@ -15,7 +15,9 @@ $aiRoot = if (Test-Path "D:\") { "D:\AI" } else { Join-Path $HOME "AI" }
 
 # 1) Acceso directo en carpeta de Inicio de Windows (arranca el icono systray sin ventana CMD visible)
 $startupDir = [Environment]::GetFolderPath("Startup")
-$vbsTarget  = Join-Path $startupDir "LocalAIHub-LAN.vbs"
+$oldVbs    = Join-Path $startupDir "LocalAIHub-LAN.vbs"
+if (Test-Path $oldVbs) { Remove-Item $oldVbs -Force -ErrorAction SilentlyContinue }
+$vbsTarget  = Join-Path $startupDir "SlickHub-LAN.vbs"
 $trayScript = Join-Path $PSScriptRoot "start-tray.ps1"
 $hubVbsContent = @"
 Set sh = CreateObject("WScript.Shell")
