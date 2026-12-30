@@ -3200,8 +3200,15 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       const weights = files.filter(f => /\.(safetensors|onnx|bin|pt|pth)$/i.test(f.name) && !/test|sample|demo|optimizer/i.test(f.path));
       if (weights.length) {
         const fp16 = weights.filter(f => /fp16|bf16|f16/i.test(f.name));
-        const pool = fp16.length ? fp16 : weights;
-        return pool.slice(0, 6);
+        const pool = (fp16.length ? fp16 : weights).slice(0, 12);
+        // Always include required metadata/tokenizer/index files so MLX / Transformers / oMLX / MTPLX can load the folder locally
+        const metaFiles = files.filter(f => {
+          const low = String(f.name || '').toLowerCase();
+          return /\.(json|jinja|txt|model)$/i.test(low)
+            && !/^(readme|license|notice)/i.test(low)
+            && (f.size_bytes || 0) < 50 * 1024 * 1024;
+        });
+        return [...pool, ...metaFiles];
       }
       return [files[0]];
     }

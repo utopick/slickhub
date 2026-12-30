@@ -1699,6 +1699,24 @@ async def engine_start(eid: str) -> dict[str, Any]:
                 raise HTTPException(status_code=404, detail="MTPLX no está instalado (uv pip install -U mtplx).")
             cfg = load_config()
             model_arg = str(cfg.get("mtplx_model") or "").strip()
+            if not model_arg:
+                dl_dir = Path(cfg.get("download_dir") or (ENGINES_DIR / "models"))
+                cands = []
+                if dl_dir.exists():
+                    for sub in dl_dir.iterdir():
+                        if not sub.is_dir():
+                            continue
+                        has_wt = any(p.suffix.lower() == ".safetensors" for p in sub.iterdir() if p.is_file())
+                        if not has_wt:
+                            continue
+                        has_cfg = (sub / "config.json").is_file()
+                        has_mtp = (sub / "mtp.safetensors").is_file()
+                        sz = sum(p.stat().st_size for p in sub.iterdir() if p.is_file())
+                        # Prefer folders with config.json + mtp.safetensors, then smallest size (fits 16 GB better)
+                        cands.append((0 if has_cfg else 1, 0 if has_mtp else 1, sz, str(sub)))
+                if cands:
+                    cands.sort()
+                    model_arg = cands[0][3]
             cmd = [exe, "start", "--model", model_arg, "--port", "8006"] if model_arg else [exe, "quickstart", "--port", "8006"]
             log_path = DB_DIR / "mtplx.log"
             log_f = open(log_path, "w", encoding="utf-8", errors="replace")
