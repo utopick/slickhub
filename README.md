@@ -13,6 +13,7 @@
   <a href="#quick-start"><img src="https://img.shields.io/badge/Python-3.11%2B-38BDF8?style=for-the-badge&amp;labelColor=0D1117&amp;logo=python&amp;logoColor=38BDF8" alt="Python 3.11+"></a>
   <a href="#supported-engines--ports"><img src="https://img.shields.io/badge/API-OpenAI%20%2F%20v1-34D399?style=for-the-badge&amp;labelColor=0D1117" alt="OpenAI /v1 API"></a>
   <a href="#quick-start"><img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-F0F6FC?style=for-the-badge&amp;labelColor=0D1117" alt="Windows | macOS | Linux"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-94A3B8?style=for-the-badge&amp;labelColor=0D1117" alt="License Apache 2.0"></a>
 </p>
 
 <p align="center">
