@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -69,4 +70,50 @@ class WindowsAdapter:
         return {"ok": True, "action": "canceled"}
 
     def sample_gpu(self) -> dict[str, Any] | None:
+        cached = getattr(self, "_cached_gpu", _SENTINEL := object())
+        if cached is not _SENTINEL:
+            return dict(cached) if cached else None
+        ps_script = (
+            "$g = Get-CimInstance Win32_VideoController | "
+            "Where-Object { $_.Name -and $_.Name -notmatch 'Microsoft|Basic Display|Virtual|Parsec|RDP|Remote' } | "
+            "Sort-Object { if ($_.Name -match 'Radeon|RX |NVIDIA|GeForce|Arc ') { 0 } else { 1 } } | "
+            "Select-Object -First 1 Name, AdapterRAM; "
+            "if (-not $g) { return }; "
+            "$vram = 0; "
+            "try { "
+            "  $reg = Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0*' -ErrorAction SilentlyContinue | "
+            "    Where-Object { $_.'DriverDesc' -eq $g.Name -and $_.'HardwareInformation.qwMemorySize' } | Select-Object -First 1; "
+            "  if ($reg) { $vram = [math]::Round([double]$reg.'HardwareInformation.qwMemorySize' / 1MB) } "
+            "} catch {}; "
+            "if (-not $vram -and $g.AdapterRAM) { $vram = [math]::Round([double]$g.AdapterRAM / 1MB) }; "
+            "@{ name = [string]$g.Name; vram_total_mb = if ($vram -gt 0) { $vram } else { $null } } | ConvertTo-Json -Compress"
+        )
+        try:
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps_script],
+                capture_output=True,
+                text=True,
+                timeout=6,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                data = json.loads(res.stdout.strip())
+                if isinstance(data, dict) and data.get("name"):
+                    self._cached_gpu = {
+                        "name": str(data["name"]).strip(),
+                        "draw_w": None,
+                        "limit_w": None,
+                        "temp_c": None,
+                        "fan_pct": None,
+                        "util_gpu": None,
+                        "util_mem": None,
+                        "vram_used_mb": None,
+                        "vram_total_mb": data.get("vram_total_mb"),
+                        "clk_core_mhz": None,
+                        "clk_mem_mhz": None,
+                        "pstate": None,
+                    }
+                    return dict(self._cached_gpu)
+        except Exception:
+            pass
+        self._cached_gpu = None
         return None

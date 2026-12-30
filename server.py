@@ -68,6 +68,9 @@ FORMULA_SIGNATURES = [
     ("strata", ["strata"]),
     ("wizza", ["wizza-engine", "wizza_server", "wizza desktop", "wizza"]),
     ("qengine", ["qengine-serve", "qengine", "qwengine"]),
+    ("tempest", ["tempest-desktop", "tempest.exe", "tempest"]),
+    ("radiance", ["radiance-server", "radiance"]),
+    ("ocak", ["ocakd", "ocak"]),
     ("unsloth", ["unsloth"]),
     ("llama-server", ["llama-server", "llama.cpp", "llama-cli"]),
     ("ollama", ["ollama"]),
@@ -80,8 +83,8 @@ FORMULA_SIGNATURES = [
 ]
 
 MODEL_EXT_FORMULA_HINT = {
-    ".basalt": "basalt-ada / basalt-ampere / strata",
-    ".gguf": "llama-server / ollama / unsloth / wizza",
+    ".basalt": "basalt-ada / basalt-ampere / tempest / strata",
+    ".gguf": "ocak / llama-server / ollama / unsloth / wizza",
     ".safetensors": "unsloth / vllm / sglang / mlx",
     ".onnx": "onnxruntime",
     ".pt": "pytorch / unsloth",
@@ -851,6 +854,15 @@ async def models() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 _install_jobs: dict[str, dict[str, Any]] = {}
+_backup_all_state: dict[str, Any] = {
+    "running": False,
+    "current": None,
+    "done": 0,
+    "total": 0,
+    "skipped": 0,
+    "errors": [],
+    "message": "",
+}
 _managed_procs: dict[str, subprocess.Popen[Any]] = {}
 
 _BOOT_CFG = load_config()
@@ -888,6 +900,39 @@ QENGINE_EXES = [
     Path(os.environ.get("ProgramFiles", "C:\\Program Files")) / "QEngine" / "QEngine.exe",
 ]
 UNSLOTH_EXE = Path(os.environ.get("LOCALAPPDATA", "")) / "Unsloth Studio (Desktop)" / "unsloth-studio.exe"
+OCAK_DIR = Path(_BOOT_CFG.get("ocak_dir") or os.environ.get("HUB_OCAK_DIR") or (ENGINES_DIR / "ocak"))
+OCAK_EXES = [
+    OCAK_DIR / "ocakd.exe",
+    OCAK_DIR / "ocakd",
+    OCAK_DIR / "bin" / "ocakd.exe",
+    Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ocak" / "ocakd.exe",
+    Path.home() / ".local" / "bin" / "ocakd",
+]
+LLAMA_DIR = Path(_BOOT_CFG.get("llama_dir") or os.environ.get("HUB_LLAMA_DIR") or (ENGINES_DIR / "llama-cpp"))
+LLAMA_EXES = [
+    LLAMA_DIR / "llama-server.exe",
+    LLAMA_DIR / "llama-server",
+    LLAMA_DIR / "bin" / "llama-server.exe",
+    Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "llama.cpp" / "llama-server.exe",
+    Path.home() / ".local" / "bin" / "llama-server",
+]
+TEMPEST_DIR = Path(_BOOT_CFG.get("tempest_dir") or os.environ.get("HUB_TEMPEST_DIR") or (ENGINES_DIR / "tempest"))
+TEMPEST_EXES = [
+    TEMPEST_DIR / "tempest.exe",
+    TEMPEST_DIR / "tempest-desktop.exe",
+    TEMPEST_DIR / "basalt.exe",
+    TEMPEST_DIR / "tempest",
+    Path.home() / ".local" / "bin" / "tempest",
+]
+RADIANCE_DIR = Path(_BOOT_CFG.get("radiance_dir") or os.environ.get("HUB_RADIANCE_DIR") or (ENGINES_DIR / "radiance"))
+RADIANCE_EXES = [
+    RADIANCE_DIR / "radiance",
+    RADIANCE_DIR / "radiance-server",
+    Path("/usr/bin/radiance"),
+    Path("/usr/local/bin/radiance"),
+    Path.home() / ".local" / "bin" / "radiance",
+]
+MIRROR_DIR = Path(_BOOT_CFG.get("mirror_dir") or os.environ.get("HUB_MIRROR_DIR") or (ENGINES_DIR / "_mirror"))
 COMFYUI_DIR = Path(_BOOT_CFG.get("comfyui_dir") or os.environ.get("HUB_COMFYUI_DIR") or (ENGINES_DIR / "ComfyUI"))
 
 _BASALT_PARENT_PS = str(BASALT_ROOT.parent).replace("'", "''")
@@ -896,10 +941,14 @@ _BASALT_AMPERE_PARENT_PS = str(BASALT_AMPERE_ROOT.parent).replace("'", "''")
 _BASALT_AMPERE_ROOT_PS = str(BASALT_AMPERE_ROOT).replace("'", "''")
 _QENGINE_DIR_PS = str(QENGINE_DIR).replace("'", "''")
 _WIZZA_DIR_PS = str(WIZZA_DIR).replace("'", "''")
+_OCAK_DIR_PS = str(OCAK_DIR).replace("'", "''")
+_LLAMA_DIR_PS = str(LLAMA_DIR).replace("'", "''")
+_TEMPEST_DIR_PS = str(TEMPEST_DIR).replace("'", "''")
 
 ENGINE_SPECS: dict[str, dict[str, Any]] = {
     "basalt-ada": {
         "name": "Basalt-Ada",
+        "os": ["windows", "linux"],
         "category": "LLM / Visión (.basalt)",
         "desc": "Motor principal ultrarrápido para GPUs NVIDIA (Qwen4, Muse Glimmer, NemoChonk).",
         "port": 8080,
@@ -918,6 +967,7 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
     },
     "basalt-ampere": {
         "name": "Basalt-Ampere",
+        "os": ["windows", "linux"],
         "category": "LLM / Visión (.basalt · Ampere sm_86/sm_80)",
         "desc": "Fork de Basalt afinado para GPUs NVIDIA Ampere (RTX 30xx, A100, A6000/A4000) con kernels int8 NVFP4/MoE en :8083.",
         "port": 8083,
@@ -950,6 +1000,7 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
     },
     "strata": {
         "name": "Strata",
+        "os": ["windows", "linux", "macos"],
         "category": "LLM / MoE (Multiplataforma · CUDA / Metal / HIP)",
         "desc": "Motor upstream Niko1221/Strata con offloading VRAM/RAM/SSD para MoE grandes (Qwen, NemoChonk, etc.) en :8085.",
         "port": 8085,
@@ -972,6 +1023,7 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
     },
     "wizza": {
         "name": "Wizza Engine",
+        "os": ["windows"],
         "category": "LLM / Visión (GGUF Auto Pack)",
         "desc": "Motor CUDA 12 con Auto Pack y AutoTune en :8090. No soporta arranque sin modelo (modo lazy): al iniciar carga el .gguf de download_dir (o wizza_model en config.json) y luego abre :8090 (log en wizza_hub.log).",
         "port": 8090,
@@ -995,6 +1047,7 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
     },
     "qengine": {
         "name": "QEngine (Blackwell)",
+        "os": ["windows", "linux"],
         "category": "LLM / MoE (RTX 30/40/50 · Blackwell)",
         "desc": "Motor MIT optimizado para NVIDIA Blackwell (sm_120) y RTX 30/40/50 con API OpenAI y Anthropic en :8004. Instala el paquete portátil oficial win-x64 automáticamente.",
         "port": 8004,
@@ -1025,8 +1078,103 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
         ],
         "check_paths": QENGINE_EXES,
     },
+    "ocak": {
+        "name": "Ocak (Vulkan)",
+        "os": ["windows", "linux"],
+        "category": "LLM / MoE (AMD · Vulkan)",
+        "desc": "Motor Rust estilo Wizza con kernels Vulkan 1.3 propios, MoE y speculative decoding en :8091 (ideal para AMD Radeon RDNA 3/4).",
+        "port": 8091,
+        "can_install": sys.platform == "win32",
+        "install_cmd": [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "$ErrorActionPreference='Stop'; "
+            f"$dest='{_OCAK_DIR_PS}'; "
+            "New-Item -ItemType Directory -Force -Path $dest | Out-Null; "
+            "$rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/Mechres/ocak/releases/latest' -Headers @{'User-Agent'='slickhub'} -TimeoutSec 20; "
+            "$asset = $rel.assets | Where-Object { $_.name -match 'windows.*\\.zip$|win.*\\.zip$' } | Select-Object -First 1; "
+            "if (-not $asset -or -not $asset.browser_download_url) { throw 'No se encontró paquete Windows (.zip) en Mechres/ocak releases' }; "
+            "$z = Join-Path $dest $asset.name; "
+            "Write-Host \"Descargando $($asset.name)...\"; "
+            "if (Get-Command curl.exe -ErrorAction SilentlyContinue) { & curl.exe -L --fail --retry 3 -o $z $asset.browser_download_url; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } "
+            "else { Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $z -UseBasicParsing }; "
+            "Expand-Archive -Path $z -DestinationPath $dest -Force; Remove-Item $z -Force; "
+            "$exe = Get-ChildItem -Path $dest -Recurse -File -Filter 'ocakd.exe' | Select-Object -First 1; "
+            "if (-not $exe) { throw \"No se encontró ocakd.exe tras extraer en $dest\" }; "
+            "Write-Host \"Ocak instalado: $($exe.FullName)\"",
+        ],
+        "check_paths": OCAK_EXES,
+    },
+    "llama-server": {
+        "name": "llama-server (Vulkan)",
+        "os": ["windows", "linux", "macos"],
+        "category": "LLM (GGUF · Vulkan / CPU)",
+        "desc": "Servidor oficial de llama.cpp compilado con Vulkan en :8081 (-fa on, KV cache Q4). Ideal para AMD Radeon RX 9070 XT y GPUs sin CUDA.",
+        "port": 8081,
+        "can_install": sys.platform == "win32",
+        "install_cmd": [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "$ErrorActionPreference='Stop'; "
+            f"$dest='{_LLAMA_DIR_PS}'; "
+            "New-Item -ItemType Directory -Force -Path $dest | Out-Null; "
+            "$rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/ggml-org/llama.cpp/releases/latest' -Headers @{'User-Agent'='slickhub'} -TimeoutSec 20; "
+            "$asset = $rel.assets | Where-Object { $_.name -match 'bin-win-vulkan-x64\\.zip$' } | Select-Object -First 1; "
+            "if (-not $asset -or -not $asset.browser_download_url) { throw 'No se encontró bin-win-vulkan-x64.zip en ggml-org/llama.cpp releases' }; "
+            "$z = Join-Path $dest $asset.name; "
+            "Write-Host \"Descargando $($asset.name)...\"; "
+            "if (Get-Command curl.exe -ErrorAction SilentlyContinue) { & curl.exe -L --fail --retry 3 -o $z $asset.browser_download_url; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } "
+            "else { Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $z -UseBasicParsing }; "
+            "Expand-Archive -Path $z -DestinationPath $dest -Force; Remove-Item $z -Force; "
+            "$exe = Get-ChildItem -Path $dest -Recurse -File -Filter 'llama-server.exe' | Select-Object -First 1; "
+            "if (-not $exe) { throw \"No se encontró llama-server.exe tras extraer en $dest\" }; "
+            "Write-Host \"llama-server instalado: $($exe.FullName)\"",
+        ],
+        "check_paths": LLAMA_EXES,
+    },
+    "tempest": {
+        "name": "Tempest (AMD HIP)",
+        "os": ["windows", "linux"],
+        "category": "LLM / Visión (.basalt · RDNA 2/3/4)",
+        "desc": "Port nativo de Basalt/Caldera a AMD HIP/ROCm (rimuwu1/tempest) afinado para RX 9070 XT en :8092 (NVFP4, speculative decoding, contextos largos).",
+        "port": 8092,
+        "can_install": sys.platform == "win32",
+        "install_cmd": [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "$ErrorActionPreference='Stop'; "
+            f"$dest='{_TEMPEST_DIR_PS}'; "
+            "New-Item -ItemType Directory -Force -Path $dest | Out-Null; "
+            "$rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/rimuwu1/tempest/releases/latest' -Headers @{'User-Agent'='slickhub'} -TimeoutSec 20; "
+            "$asset = $rel.assets | Where-Object { $_.name -match 'win.*\\.zip$|rdna.*\\.zip$|\\.zip$' } | Select-Object -First 1; "
+            "if (-not $asset -or -not $asset.browser_download_url) { throw 'No se encontró paquete Windows (.zip) en rimuwu1/tempest releases' }; "
+            "$z = Join-Path $dest $asset.name; "
+            "Write-Host \"Descargando $($asset.name)...\"; "
+            "if (Get-Command curl.exe -ErrorAction SilentlyContinue) { & curl.exe -L --fail --retry 3 -o $z $asset.browser_download_url; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } "
+            "else { Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $z -UseBasicParsing }; "
+            "Expand-Archive -Path $z -DestinationPath $dest -Force; Remove-Item $z -Force; "
+            "$exe = Get-ChildItem -Path $dest -Recurse -File -Include 'tempest.exe','tempest-desktop.exe','basalt.exe' | Select-Object -First 1; "
+            "if (-not $exe) { throw \"No se encontró ejecutable de Tempest tras extraer en $dest\" }; "
+            "Write-Host \"Tempest instalado: $($exe.FullName)\"",
+        ],
+        "check_paths": TEMPEST_EXES,
+    },
+    "radiance": {
+        "name": "Radiance (ROCm/HIP)",
+        "os": ["linux"],
+        "category": "LLM / Multimodal (AMD Linux · libr4d)",
+        "desc": "Motor C++20/HIP standalone (StillDeadcode/radiance) con kernels libr4d para RDNA4 (FP8/MXFP4) en :8093. Solo Linux nativo (o WSL2 en Windows).",
+        "port": 8093,
+        "can_install": False,
+        "install_cmd": [],
+        "check_paths": RADIANCE_EXES,
+    },
     "unsloth": {
         "name": "Unsloth Desktop",
+        "os": ["windows", "linux", "macos"],
         "category": "LLM / QLoRA (GGUF)",
         "desc": "App de escritorio con chat, API en :8888 y fine-tuning local.",
         "port": 8888,
@@ -1036,6 +1184,7 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
     },
     "ollama": {
         "name": "Ollama",
+        "os": ["windows", "linux", "macos"],
         "category": "LLM (GGUF fácil)",
         "desc": "Servidor CLI/API súper sencillo para modelos GGUF en :11434.",
         "port": 11434,
@@ -1045,6 +1194,7 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
     },
     "omlx": {
         "name": "oMLX",
+        "os": ["macos"],
         "category": "LLM / Agentes (Apple Silicon · Metal)",
         "desc": "Servidor MLX de alto rendimiento con caché KV paginada en SSD NVMe, continuous batching, MTP y API OpenAI/Anthropic en :8000.",
         "port": 8000,
@@ -1054,6 +1204,7 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
     },
     "splash": {
         "name": "Splash (Metal)",
+        "os": ["macos"],
         "category": "LLM (Apple Silicon · Metal · macOS 26.4+)",
         "desc": "Motor nativo Metal/Apple Silicon de Inco AI orientado a máximo throughput (tok/s) y API OpenAI/Anthropic en :8005. Requiere macOS Tahoe 26.4+.",
         "port": 8005,
@@ -1063,6 +1214,7 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
     },
     "mtplx": {
         "name": "MTPLX (MTP)",
+        "os": ["macos"],
         "category": "LLM / MTP (Apple Silicon · MLX)",
         "desc": "Runtime Apple Silicon con Multi-Token Prediction (MTP) nativo sobre MLX y perfiles térmicos en :8006.",
         "port": 8006,
@@ -1072,6 +1224,7 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
     },
     "mlx-lm": {
         "name": "MLX LM Server",
+        "os": ["macos"],
         "category": "LLM (Apple Silicon · MLX)",
         "desc": "Servidor OpenAI-compatible nativo para Apple Silicon (Metal/MLX) en :8082.",
         "port": 8082,
@@ -1081,6 +1234,7 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
     },
     "mlx-vlm": {
         "name": "MLX VLM Server",
+        "os": ["macos"],
         "category": "LLM / Visión (Apple Silicon · MLX)",
         "desc": "Servidor OpenAI-compatible multimodal (texto + visión) para Apple Silicon (Metal/MLX) en :8084.",
         "port": 8084,
@@ -1090,6 +1244,7 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
     },
     "comfyui": {
         "name": "ComfyUI",
+        "os": ["windows", "linux", "macos"],
         "category": "Imagen / 3D (FLUX, TRELLIS.2)",
         "desc": "Interfaz por nodos ideal para FLUX.1 y TRELLIS.2.",
         "port": 8188,
@@ -1099,6 +1254,7 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
     },
     "acestep": {
         "name": "ACE-Step 1.5",
+        "os": ["windows", "linux", "macos"],
         "category": "Música (< 4 GB VRAM)",
         "desc": "Generación musical rápida local detectada en tu workspace TP.",
         "port": None,
@@ -1108,6 +1264,7 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
     },
     "heartmula": {
         "name": "HeartMuLa Lab",
+        "os": ["windows", "linux", "macos"],
         "category": "Música + Letra",
         "desc": "Generación de canciones y covers detectada en tu workspace TP.",
         "port": None,
@@ -1117,6 +1274,7 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
     },
     "hermes": {
         "name": "Hermes Agent (Gateway + Web :9120)",
+        "os": ["windows", "linux", "macos"],
         "category": "Agente AI (Telegram / Webapp)",
         "desc": "Agente autónomo con gateway de Telegram y webapp integrada en :9120 (mismo proceso). Conéctalo a tu proxy :8765/v1.",
         "port": 9120,
@@ -1146,6 +1304,38 @@ def _find_engine_path(eid: str) -> str | None:
             hit = next((p for p in QENGINE_DIR.rglob(pat) if p.is_file()), None)
             if hit:
                 return str(hit)
+    if eid == "ocak":
+        if OCAK_DIR.exists():
+            for pat in ("ocakd.exe", "ocakd"):
+                hit = next((p for p in OCAK_DIR.rglob(pat) if p.is_file()), None)
+                if hit:
+                    return str(hit)
+        import shutil
+        return shutil.which("ocakd")
+    if eid == "llama-server":
+        if LLAMA_DIR.exists():
+            for pat in ("llama-server.exe", "llama-server"):
+                hit = next((p for p in LLAMA_DIR.rglob(pat) if p.is_file()), None)
+                if hit:
+                    return str(hit)
+        import shutil
+        return shutil.which("llama-server")
+    if eid == "tempest":
+        if TEMPEST_DIR.exists():
+            for pat in ("tempest.exe", "tempest-desktop.exe", "basalt.exe", "tempest"):
+                hit = next((p for p in TEMPEST_DIR.rglob(pat) if p.is_file()), None)
+                if hit:
+                    return str(hit)
+        import shutil
+        return shutil.which("tempest")
+    if eid == "radiance":
+        if RADIANCE_DIR.exists():
+            for pat in ("radiance", "radiance-server"):
+                hit = next((p for p in RADIANCE_DIR.rglob(pat) if p.is_file()), None)
+                if hit:
+                    return str(hit)
+        import shutil
+        return shutil.which("radiance") or shutil.which("radiance-server")
     if eid == "basalt-ampere" and BASALT_AMPERE_ROOT.parent.exists():
         hit = next((p for p in BASALT_AMPERE_ROOT.parent.rglob("basalt.exe") if p.is_file()), None)
         if hit:
@@ -1171,6 +1361,10 @@ def _engine_running_procs(eid: str) -> list[dict[str, Any]]:
         "strata": ["strata.exe", "strata-control", "strata"],
         "wizza": ["wizza desktop", "wizza-engine", "wizza_server", "wizza_launcher"],
         "qengine": ["qengine-serve", "qengine.exe", "qengine", "qwengine"],
+        "ocak": ["ocakd.exe", "ocakd"],
+        "llama-server": ["llama-server.exe", "llama-server"],
+        "tempest": ["tempest.exe", "tempest-desktop.exe", "tempest"],
+        "radiance": ["radiance-server", "radiance"],
         "unsloth": ["unsloth-studio", "unsloth"],
         "ollama": ["ollama"],
         "omlx": ["omlx serve", "omlx.app", "omlx"],
@@ -1283,6 +1477,10 @@ _ENGINE_PROC_KEYS: dict[str, list[str]] = {
     "strata": ["strata.exe", "strata-control", "strata"],
     "wizza": ["wizza desktop", "wizza-engine", "wizza_server", "wizza_launcher"],
     "qengine": ["qengine-serve", "qengine.exe", "qengine", "qwengine"],
+    "ocak": ["ocakd.exe", "ocakd"],
+    "llama-server": ["llama-server.exe", "llama-server"],
+    "tempest": ["tempest.exe", "tempest-desktop.exe", "tempest"],
+    "radiance": ["radiance-server", "radiance"],
     "unsloth": ["unsloth-studio", "unsloth"],
     "ollama": ["ollama"],
     "mlx-lm": ["mlx_lm.server", "mlx_lm"],
@@ -1325,9 +1523,12 @@ def _refresh_engines_snapshot_sync() -> dict[str, Any]:
         _sample_gpu_sync()
     gpu_arch = _detect_gpu_arch(_gpu_name_cache)
     autostart_set = set(load_config().get("autostart_engines") or [])
+    current_os = "windows" if sys.platform == "win32" else ("macos" if sys.platform == "darwin" else "linux")
     proc_map = _scan_all_engine_procs()
     out = []
     for eid, spec in ENGINE_SPECS.items():
+        os_list = list(spec.get("os") or ["windows", "linux", "macos"])
+        os_supported = current_os in os_list
         found_path = _find_engine_path(eid)
         procs = proc_map.get(eid, [])
         job = _install_jobs.get(eid)
@@ -1350,7 +1551,9 @@ def _refresh_engines_snapshot_sync() -> dict[str, Any]:
             "running": len(procs) > 0,
             "procs": procs,
             "can_install": bool(spec["can_install"]),
-            "can_start": bool(found_path) and eid in ("basalt-ada", "basalt-ampere", "strata", "wizza", "qengine", "unsloth", "ollama", "omlx", "splash", "mtplx", "mlx-lm", "mlx-vlm", "acestep", "heartmula", "hermes"),
+            "can_start": bool(found_path) and eid in ("basalt-ada", "basalt-ampere", "strata", "wizza", "qengine", "ocak", "llama-server", "tempest", "radiance", "unsloth", "ollama", "omlx", "splash", "mtplx", "mlx-lm", "mlx-vlm", "acestep", "heartmula", "hermes"),
+            "os": os_list,
+            "os_supported": os_supported,
             "autostart": eid in autostart_set,
             "arch_compat": _engine_arch_compat(eid, gpu_arch),
             "install_status": job["status"] if job else None,
@@ -1478,6 +1681,215 @@ async def engine_install(eid: str) -> dict[str, Any]:
     _install_jobs[eid] = {"status": "queued", "log": []}
     asyncio.create_task(_run_engine_install(eid, list(spec["install_cmd"])))
     return {"ok": True, "status": "queued"}
+
+
+_ENGINE_MIRROR_SOURCES: list[dict[str, Any]] = [
+    {"eid": "basalt-ada", "kind": "github_release", "repo": "KurrynDev13/Basalt-Ada", "pattern": r"\.(zip|tar\.gz|tar\.xz|7z\.\d+|exe|AppImage)$"},
+    {"eid": "basalt-ampere", "kind": "github_release", "repo": "KurrynDev13/Basalt-Ampere", "pattern": r"\.(zip|tar\.gz|tar\.xz|7z\.\d+|exe|AppImage)$"},
+    {"eid": "strata", "kind": "github_release", "repo": "Niko1221/Strata", "pattern": r"\.(zip|tar\.gz|tar\.xz|exe|dmg|AppImage|ps1|sh)$"},
+    {"eid": "wizza", "kind": "github_release", "repo": "siriwiz/wizza-engine", "pattern": r"\.(zip|tar\.gz|7z\.\d+|exe)$"},
+    {"eid": "qengine", "kind": "github_release", "repo": "bpx03/QEngine", "pattern": r"\.(zip|tar\.gz|tar\.xz|exe|AppImage)$"},
+    {"eid": "ocak", "kind": "github_release", "repo": "Mechres/ocak", "pattern": r"\.(zip|tar\.gz|tar\.xz|txt)$"},
+    {"eid": "llama-server", "kind": "github_release", "repo": "ggml-org/llama.cpp", "pattern": r"(win-vulkan-x64|win-cuda-12\.4-x64|ubuntu-vulkan-x64|macos-arm64)\.(zip|tar\.gz)$"},
+    {"eid": "tempest", "kind": "github_release", "repo": "rimuwu1/tempest", "pattern": r"\.(zip|tar\.gz|tar\.xz|exe)$"},
+    {"eid": "ollama", "kind": "github_release", "repo": "ollama/ollama", "pattern": r"(OllamaSetup\.exe|ollama-windows-amd64\.zip|ollama-linux-amd64\.tgz|Ollama-darwin\.zip)$"},
+    {"eid": "radiance", "kind": "git_bundle", "url": "https://codeberg.org/StillDeadcode/radiance.git", "filename": "radiance.bundle"},
+    {"eid": "comfyui", "kind": "git_bundle", "url": "https://github.com/comfyanonymous/ComfyUI.git", "filename": "ComfyUI.bundle"},
+    {"eid": "acestep", "kind": "git_bundle", "url": "https://github.com/ACE-Music/ACE-Step-1.5.git", "filename": "ACE-Step-1.5.bundle"},
+    {"eid": "heartmula", "kind": "git_bundle", "url": "https://github.com/HeartMuLa/heartlib.git", "filename": "heartlib.bundle"},
+]
+
+
+def _mirror_manifest_path() -> Path:
+    return MIRROR_DIR / "manifest.json"
+
+
+def _read_mirror_manifest() -> dict[str, Any]:
+    mp = _mirror_manifest_path()
+    if mp.exists():
+        try:
+            data = json.loads(mp.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {"mirror_dir": str(MIRROR_DIR), "updated_at": None, "files": []}
+
+
+def _write_mirror_manifest(files: list[dict[str, Any]]) -> None:
+    MIRROR_DIR.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "mirror_dir": str(MIRROR_DIR),
+        "updated_at": time.time(),
+        "files": files,
+    }
+    _mirror_manifest_path().write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+async def _download_to_mirror(client: httpx.AsyncClient, url: str, dest: Path, expected_size: int = 0) -> int:
+    if dest.exists() and expected_size > 0 and dest.stat().st_size == expected_size:
+        return expected_size
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    async with client.stream("GET", url, follow_redirects=True) as resp:
+        resp.raise_for_status()
+        with open(tmp, "wb") as f:
+            async for chunk in resp.aiter_bytes(chunk_size=1024 * 256):
+                f.write(chunk)
+    tmp.replace(dest)
+    return dest.stat().st_size
+
+
+async def _mirror_github_release(client: httpx.AsyncClient, src: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+    eid = src["eid"]
+    repo = src["repo"]
+    pat = re.compile(src["pattern"], re.IGNORECASE)
+    api_url = f"https://api.github.com/repos/{repo}/releases/latest"
+    r = await client.get(api_url, headers={"User-Agent": "slickhub", "Accept": "application/vnd.github+json"})
+    r.raise_for_status()
+    rel = r.json()
+    tag = str(rel.get("tag_name") or "")
+    assets = [a for a in (rel.get("assets") or []) if pat.search(str(a.get("name") or ""))]
+    saved: list[dict[str, Any]] = []
+    errs: list[str] = []
+    for asset in assets:
+        name = str(asset["name"])
+        dl_url = str(asset["browser_download_url"])
+        exp_sz = int(asset.get("size") or 0)
+        dest = MIRROR_DIR / eid / name
+        try:
+            sz = await _download_to_mirror(client, dl_url, dest, exp_sz)
+            saved.append({
+                "eid": eid,
+                "tag": tag,
+                "filename": name,
+                "size_bytes": sz,
+                "source": dl_url,
+                "mirror_url": f"/api/mirror/engines/files/{eid}/{name}",
+            })
+        except Exception as exc:
+            errs.append(f"{eid}/{name}: {exc}")
+    return saved, errs
+
+
+def _mirror_git_bundle_sync(src: dict[str, Any]) -> dict[str, Any]:
+    eid = src["eid"]
+    url = src["url"]
+    fname = src["filename"]
+    repo_dir = MIRROR_DIR / eid / "_git_bare"
+    bundle_path = MIRROR_DIR / eid / fname
+    repo_dir.parent.mkdir(parents=True, exist_ok=True)
+    if (repo_dir / "HEAD").exists():
+        subprocess.run(["git", "-C", str(repo_dir), "fetch", "--all", "--prune"], check=True, capture_output=True, text=True)
+    else:
+        subprocess.run(["git", "clone", "--mirror", url, str(repo_dir)], check=True, capture_output=True, text=True)
+    subprocess.run(["git", "-C", str(repo_dir), "bundle", "create", str(bundle_path), "--all"], check=True, capture_output=True, text=True)
+    return {
+        "eid": eid,
+        "tag": "git-mirror",
+        "filename": fname,
+        "size_bytes": bundle_path.stat().st_size,
+        "source": url,
+        "mirror_url": f"/api/mirror/engines/files/{eid}/{fname}",
+    }
+
+
+async def _run_backup_all_engines() -> None:
+    total = len(_ENGINE_MIRROR_SOURCES)
+    _backup_all_state.update({
+        "running": True,
+        "current": None,
+        "done": 0,
+        "total": total,
+        "skipped": 0,
+        "errors": [],
+        "mirror_dir": str(MIRROR_DIR),
+        "message": f"Creando mirror local de {total} motores (Windows + Linux + macOS)...",
+    })
+    all_files: list[dict[str, Any]] = []
+    errors: list[str] = []
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=600.0)) as client:
+            for idx, src in enumerate(_ENGINE_MIRROR_SOURCES, start=1):
+                eid = src["eid"]
+                _backup_all_state["current"] = eid
+                _backup_all_state["message"] = f"[{idx}/{total}] Descargando mirror de {eid}..."
+                try:
+                    if src["kind"] == "github_release":
+                        saved, errs = await _mirror_github_release(client, src)
+                        all_files.extend(saved)
+                        errors.extend(errs)
+                    elif src["kind"] == "git_bundle":
+                        item = await asyncio.to_thread(_mirror_git_bundle_sync, src)
+                        all_files.append(item)
+                except Exception as exc:
+                    errors.append(f"{eid}: {exc}")
+                _backup_all_state["done"] = idx
+                _backup_all_state["errors"] = list(errors)
+                _write_mirror_manifest(all_files)
+        total_gb = round(sum(int(f.get("size_bytes") or 0) for f in all_files) / (1024 ** 3), 2)
+        _backup_all_state["files_count"] = len(all_files)
+        _backup_all_state["total_gb"] = total_gb
+        if errors:
+            _backup_all_state["message"] = (
+                f"Mirror actualizado: {len(all_files)} archivos ({total_gb} GB) en {MIRROR_DIR}. "
+                f"Avisos ({len(errors)}): {errors[0]}"
+            )
+        else:
+            _backup_all_state["message"] = (
+                f"Mirror completo: {len(all_files)} archivos ({total_gb} GB) listos en /api/mirror/engines."
+            )
+    finally:
+        _backup_all_state["running"] = False
+        _backup_all_state["current"] = None
+
+
+@app.post("/api/engines/install-all")
+async def engine_install_all() -> dict[str, Any]:
+    if _backup_all_state.get("running"):
+        return {"ok": True, "already_running": True, **_backup_all_state}
+    asyncio.create_task(_run_backup_all_engines())
+    return {"ok": True, "started": True, "total": len(_ENGINE_MIRROR_SOURCES), "mirror_dir": str(MIRROR_DIR)}
+
+
+@app.get("/api/engines/backup-status")
+async def engine_backup_status() -> dict[str, Any]:
+    manifest = _read_mirror_manifest()
+    files = manifest.get("files") or []
+    total_gb = round(sum(int(f.get("size_bytes") or 0) for f in files) / (1024 ** 3), 2)
+    return {
+        "ok": True,
+        "mirror_dir": str(MIRROR_DIR),
+        "files_count": len(files),
+        "total_gb": total_gb,
+        **_backup_all_state,
+    }
+
+
+@app.get("/api/mirror/engines")
+async def list_mirrored_engines() -> dict[str, Any]:
+    """Serve the local engine mirror catalog so other SlickHub instances can download from this node."""
+    manifest = _read_mirror_manifest()
+    files = manifest.get("files") or []
+    total_gb = round(sum(int(f.get("size_bytes") or 0) for f in files) / (1024 ** 3), 2)
+    return {
+        "ok": True,
+        "mirror_dir": str(MIRROR_DIR),
+        "updated_at": manifest.get("updated_at"),
+        "files_count": len(files),
+        "total_gb": total_gb,
+        "files": files,
+    }
+
+
+@app.get("/api/mirror/engines/files/{eid}/{filename}")
+async def download_mirrored_engine_file(eid: str, filename: str) -> FileResponse:
+    """Serve a mirrored engine archive/bundle over HTTP to other SlickHub instances."""
+    base = (MIRROR_DIR / eid).resolve()
+    target = (base / filename).resolve()
+    if base not in target.parents or not target.is_file():
+        raise HTTPException(status_code=404, detail="Archivo no encontrado en el mirror local.")
+    return FileResponse(path=str(target), filename=target.name)
 
 
 def _spawn_detached(cmd: list[str], *, console: bool = False, **kwargs: Any) -> subprocess.Popen[Any]:
@@ -1620,6 +2032,114 @@ async def engine_start(eid: str) -> dict[str, Any]:
                 [str(exe)],
                 cwd=str(exe.parent),
                 creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
+            _managed_procs[eid] = proc
+        elif eid == "ocak":
+            exe = _find_engine_path("ocak")
+            if not exe:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Binario de Ocak (ocakd) no encontrado en {OCAK_DIR}. Pulsa Instalar en Motores.",
+                )
+            cfg = load_config()
+            dl_dir = Path(cfg.get("download_dir") or (ENGINES_DIR / "models"))
+            dl_dir.mkdir(parents=True, exist_ok=True)
+            exe_p = Path(exe)
+            OCAK_DIR.mkdir(parents=True, exist_ok=True)
+            log_f = open(OCAK_DIR / "ocak_hub.log", "w", encoding="utf-8", errors="replace")
+            proc = _spawn_detached(
+                [str(exe_p), "--models-dir", str(dl_dir), "--port", "8091"],
+                console=False,
+                cwd=str(exe_p.parent),
+                stdout=log_f,
+                stderr=subprocess.STDOUT,
+            )
+            _managed_procs[eid] = proc
+        elif eid == "llama-server":
+            exe = _find_engine_path("llama-server")
+            if not exe:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Binario de llama-server no encontrado en {LLAMA_DIR}. Pulsa Instalar en Motores.",
+                )
+            cfg = load_config()
+            model_arg = str(cfg.get("llama_model") or "").strip()
+            chosen_model: Path | None = None
+            if model_arg:
+                cand = _resolve_gguf_entrypoint(Path(model_arg))
+                if _is_loadable_gguf(cand):
+                    chosen_model = cand
+            if chosen_model is None:
+                dl_dir = Path(cfg.get("download_dir") or (ENGINES_DIR / "models"))
+                ggufs = [
+                    p for p in (dl_dir.rglob("*.gguf") if dl_dir.exists() else [])
+                    if _is_loadable_gguf(p)
+                ]
+                ggufs.sort(key=lambda p: -p.stat().st_size)
+                if ggufs:
+                    chosen_model = ggufs[0]
+            if chosen_model is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="No se encontró ningún modelo .gguf en download_dir. Descarga un GGUF primero o cárgalo desde Modelos.",
+                )
+            exe_p = Path(exe)
+            LLAMA_DIR.mkdir(parents=True, exist_ok=True)
+            log_f = open(LLAMA_DIR / "llama_hub.log", "w", encoding="utf-8", errors="replace")
+            proc = _spawn_detached(
+                [
+                    str(exe_p),
+                    "-m", str(chosen_model),
+                    "--host", "0.0.0.0",
+                    "--port", "8081",
+                    "-ngl", "999",
+                    "-fa", "on",
+                    "-ctk", "q4_0",
+                    "-ctv", "q4_0",
+                    "-c", "16384",
+                ],
+                console=False,
+                cwd=str(exe_p.parent),
+                stdout=log_f,
+                stderr=subprocess.STDOUT,
+            )
+            _managed_procs[eid] = proc
+        elif eid == "tempest":
+            exe = _find_engine_path("tempest")
+            if not exe:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Binario de Tempest no encontrado en {TEMPEST_DIR}. Pulsa Instalar en Motores.",
+                )
+            exe_p = Path(exe)
+            env = dict(os.environ)
+            env["TEMPEST_PORT"] = "8092"
+            TEMPEST_DIR.mkdir(parents=True, exist_ok=True)
+            log_f = open(TEMPEST_DIR / "tempest_hub.log", "w", encoding="utf-8", errors="replace")
+            proc = _spawn_detached(
+                [str(exe_p)],
+                console=False,
+                cwd=str(exe_p.parent),
+                env=env,
+                stdout=log_f,
+                stderr=subprocess.STDOUT,
+            )
+            _managed_procs[eid] = proc
+        elif eid == "radiance":
+            if not sys.platform.startswith("linux"):
+                raise HTTPException(status_code=400, detail="Radiance solo tiene soporte nativo en Linux (ROCm/HIP).")
+            exe = _find_engine_path("radiance")
+            if not exe:
+                raise HTTPException(status_code=404, detail="Binario de Radiance no encontrado en el sistema.")
+            exe_p = Path(exe)
+            RADIANCE_DIR.mkdir(parents=True, exist_ok=True)
+            log_f = open(RADIANCE_DIR / "radiance_hub.log", "w", encoding="utf-8", errors="replace")
+            proc = _spawn_detached(
+                [str(exe_p), "--port", "8093"],
+                console=False,
+                cwd=str(exe_p.parent),
+                stdout=log_f,
+                stderr=subprocess.STDOUT,
             )
             _managed_procs[eid] = proc
         elif eid == "unsloth":
@@ -2031,6 +2551,51 @@ async def load_model_action(req: ModelLoadRequest) -> dict[str, Any]:
             return {"ok": True, "message": f"Iniciando Wizza Engine (:8090) con {label}..."}
         return {"ok": True, "message": "Wizza Engine ya está activo en :8090; selecciona el modelo GGUF en su interfaz Studio."}
 
+    if formula in ("ocak", "ocakd"):
+        if not _engine_running_procs("ocak"):
+            await engine_start("ocak")
+            return {"ok": True, "message": "Iniciando Ocak (:8091) con Vulkan..."}
+        return {"ok": True, "message": "Ocak ya está activo en :8091."}
+
+    if formula in ("llama-server", "llama.cpp", "llama"):
+        target: Path | None = None
+        if req.model_path and req.model_path.strip():
+            raw_p = Path(req.model_path.strip())
+            if raw_p.suffix.lower() != ".gguf":
+                raise HTTPException(status_code=400, detail="llama-server solo admite archivos .gguf.")
+            target = _resolve_gguf_entrypoint(raw_p)
+            if not target.is_file():
+                raise HTTPException(status_code=404, detail=f"No se encuentra el archivo: {target}")
+            if _is_auxiliary_gguf(target):
+                raise HTTPException(status_code=400, detail=f"{target.name} es un archivo auxiliar (mmproj/dflash/mtp), no un modelo principal.")
+            missing = _gguf_missing_shards(target)
+            if missing:
+                raise HTTPException(status_code=400, detail=f"Faltan partes del modelo: {', '.join(missing)}")
+            cfg = load_config()
+            cfg["llama_model"] = str(target)
+            save_config(cfg)
+
+        was_running = bool(_engine_running_procs("llama-server"))
+        if was_running and target is not None:
+            await engine_stop("llama-server")
+            for _ in range(25):
+                if not _engine_running_procs("llama-server"):
+                    break
+                await asyncio.sleep(0.2)
+            await engine_start("llama-server")
+            return {"ok": True, "message": f"Reiniciando llama-server Vulkan (:8081) con {target.name}..."}
+        if not was_running:
+            await engine_start("llama-server")
+            label = target.name if target else "tu GGUF"
+            return {"ok": True, "message": f"Iniciando llama-server Vulkan (:8081) con {label}..."}
+        return {"ok": True, "message": "llama-server ya está activo en :8081."}
+
+    if formula in ("tempest", "tempest-hip"):
+        if not _engine_running_procs("tempest"):
+            await engine_start("tempest")
+            return {"ok": True, "message": "Iniciando Tempest (:8092) con AMD HIP/ROCm..."}
+        return {"ok": True, "message": "Tempest ya está activo en :8092."}
+
     if formula in ("unsloth", "gguf", "unsloth / gguf"):
         if not _find_engine_path("unsloth"):
             raise HTTPException(status_code=404, detail="Falta el motor requerido: Unsloth Desktop no está instalado. En Mac puedes usar llama-server, Ollama o LM Studio para modelos .gguf.")
@@ -2427,7 +2992,10 @@ async def list_frontends() -> dict[str, Any]:
         {"id": "strata", "name": "Strata", "category": "LLM / MoE", "desc": "Motor multiplataforma Niko1221/Strata con offloading VRAM/RAM/SSD.", "port": 8085, "path": "/", "api_path": "/v1", "engine_id": "strata"},
         {"id": "wizza", "name": "Wizza Engine", "category": "LLM / Visión", "desc": "Motor GGUF CUDA con Auto Pack y AutoTune.", "port": 8090, "path": "/", "api_path": "/v1", "engine_id": "wizza"},
         {"id": "qengine", "name": "QEngine (Blackwell)", "category": "LLM / MoE", "desc": "Motor MIT para RTX 30/40/50 y Blackwell (API OpenAI + Anthropic).", "port": 8004, "path": "/", "api_path": "/v1", "engine_id": "qengine"},
-        {"id": "llama-server", "name": "llama-server (llama.cpp)", "category": "LLM", "desc": "Interfaz web y API OpenAI de llama.cpp.", "port": 8081, "path": "/", "api_path": "/v1", "engine_id": None},
+        {"id": "ocak", "name": "Ocak (Vulkan)", "category": "LLM / MoE (Vulkan)", "desc": "Motor Rust con kernels Vulkan propios y speculative decoding.", "port": 8091, "path": "/", "api_path": "/v1", "engine_id": "ocak"},
+        {"id": "tempest", "name": "Tempest (AMD HIP)", "category": "LLM / Visión (.basalt)", "desc": "Port de Basalt/Caldera a AMD HIP/ROCm (RX 9070 XT).", "port": 8092, "path": "/", "api_path": "/v1", "engine_id": "tempest"},
+        {"id": "radiance", "name": "Radiance (ROCm)", "category": "LLM / Multimodal (Linux)", "desc": "Motor C++20/HIP standalone con libr4d para RDNA4 (solo Linux).", "port": 8093, "path": "/", "api_path": "/v1", "engine_id": "radiance"},
+        {"id": "llama-server", "name": "llama-server (Vulkan)", "category": "LLM", "desc": "Interfaz web y API OpenAI de llama.cpp (Vulkan/CPU).", "port": 8081, "path": "/", "api_path": "/v1", "engine_id": "llama-server"},
         {"id": "unsloth", "name": "Unsloth Server", "category": "LLM / QLoRA", "desc": "Servidor y API de Unsloth Desktop.", "port": 8888, "path": "/", "api_path": "/v1", "engine_id": "unsloth"},
         {"id": "ollama", "name": "Ollama", "category": "LLM", "desc": "API local de modelos GGUF (Ollama).", "port": 11434, "path": "/", "api_path": "/v1", "engine_id": "ollama"},
         {"id": "omlx", "name": "oMLX", "category": "LLM / Agentes (Metal)", "desc": "Servidor MLX con caché KV en SSD, MTP y continuous batching.", "port": 8000, "path": "/", "api_path": "/v1", "engine_id": "omlx"},
@@ -2450,7 +3018,7 @@ async def list_frontends() -> dict[str, Any]:
             online = True if item["id"] == "hub" else _tcp_open(port)
             eid = item["engine_id"]
             installed = bool(_find_engine_path(eid)) if eid and eid in ENGINE_SPECS else None
-            can_start = bool(installed) and eid in ("basalt-ada", "basalt-ampere", "strata", "wizza", "qengine", "unsloth", "ollama", "omlx", "splash", "mtplx", "mlx-lm", "mlx-vlm", "acestep", "heartmula", "hermes")
+            can_start = bool(installed) and eid in ("basalt-ada", "basalt-ampere", "strata", "wizza", "qengine", "ocak", "llama-server", "tempest", "radiance", "unsloth", "ollama", "omlx", "splash", "mtplx", "mlx-lm", "mlx-vlm", "acestep", "heartmula", "hermes")
             arch_compat = _engine_arch_compat(eid, gpu_arch) if eid and eid in ENGINE_SPECS else None
             out.append({
                 **item,
@@ -3058,6 +3626,157 @@ async def swarm_info(req: Request) -> dict[str, Any]:
     except Exception:
         pass
     return {"id": me["id"], "name": me["name"], "os": me["os"], "online": True, "models": models, "gpu": gpu}
+
+
+_SWARM_MODELS_CACHE: dict[str, Any] = {"ts": 0.0, "items": []}
+
+
+def _allowed_model_roots(cfg: dict[str, Any]) -> list[Path]:
+    roots: list[Path] = []
+    dl_dir = str(cfg.get("download_dir") or "").strip()
+    if dl_dir:
+        roots.append(Path(dl_dir).resolve())
+    for p in cfg.get("scan_paths") or []:
+        if str(p).strip():
+            roots.append(Path(str(p).strip()).resolve())
+    return roots
+
+
+@app.get("/api/swarm/models")
+async def swarm_list_models(req: Request) -> dict[str, Any]:
+    auth = req.headers.get("authorization", "")
+    token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    if not swarm.verify_token(token):
+        raise HTTPException(status_code=403, detail="Token de peer inválido")
+    me = swarm.self_info()
+    cfg = load_config()
+    scanned = await asyncio.to_thread(scan_local_models, cfg)
+    out: list[dict[str, Any]] = []
+    for m in scanned.get("models") or []:
+        p = Path(str(m.get("path") or ""))
+        parent_name = p.parent.name
+        repo_hint = parent_name.replace("__", "/") if "__" in parent_name else ""
+        out.append({
+            "name": m.get("name") or p.name,
+            "path": str(p),
+            "ext": m.get("ext") or p.suffix.lower(),
+            "size_bytes": int(m.get("size_bytes") or 0),
+            "size_human": m.get("size_human") or "",
+            "repo_hint": repo_hint,
+        })
+    return {"peer_id": me["id"], "peer_name": me["name"], "models": out}
+
+
+@app.get("/api/swarm/models/file")
+async def swarm_download_model_file(req: Request, path: str = Query(..., min_length=1)) -> FileResponse:
+    auth = req.headers.get("authorization", "")
+    token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    if not swarm.verify_token(token):
+        raise HTTPException(status_code=403, detail="Token de peer inválido")
+    cfg = load_config()
+    target = Path(path).resolve()
+    allowed = _allowed_model_roots(cfg)
+    if not target.is_file() or not any(r in target.parents for r in allowed):
+        raise HTTPException(status_code=404, detail="Modelo no encontrado en las rutas compartidas.")
+    return FileResponse(path=str(target), filename=target.name)
+
+
+async def _fetch_swarm_models_index(force: bool = False) -> list[dict[str, Any]]:
+    now = time.time()
+    if not force and (now - float(_SWARM_MODELS_CACHE.get("ts") or 0.0)) < 15.0:
+        return list(_SWARM_MODELS_CACHE.get("items") or [])
+    peers = swarm.list_peers()
+    if not peers:
+        _SWARM_MODELS_CACHE.update({"ts": now, "items": []})
+        return []
+    items: list[dict[str, Any]] = []
+    async with httpx.AsyncClient(timeout=2.5) as client:
+        async def _query_peer(peer: dict[str, Any]) -> None:
+            url = str(peer.get("url") or "").rstrip("/")
+            tok = str(peer.get("token") or "")
+            if not url or not tok:
+                return
+            try:
+                r = await client.get(f"{url}/api/swarm/models", headers={"Authorization": f"Bearer {tok}"})
+                if r.status_code != 200:
+                    return
+                data = r.json()
+                for m in data.get("models") or []:
+                    items.append({
+                        "peer_id": peer.get("id"),
+                        "peer_name": data.get("peer_name") or peer.get("name") or url,
+                        "peer_url": url,
+                        "name": m.get("name") or "",
+                        "path": m.get("path") or "",
+                        "ext": m.get("ext") or "",
+                        "size_bytes": int(m.get("size_bytes") or 0),
+                        "size_human": m.get("size_human") or "",
+                        "repo_hint": m.get("repo_hint") or "",
+                    })
+            except Exception:
+                return
+        await asyncio.gather(*(_query_peer(p) for p in peers))
+    _SWARM_MODELS_CACHE.update({"ts": now, "items": items})
+    return items
+
+
+@app.get("/api/swarm/models/peers")
+async def swarm_peers_models(force: bool = False) -> dict[str, Any]:
+    items = await _fetch_swarm_models_index(force=force)
+    return {"ok": True, "items": items}
+
+
+class SwarmModelDownloadRequest(BaseModel):
+    peer_id: str
+    path: str
+    filename: str = ""
+    repo: str = ""
+    expected_size: int = 0
+
+
+@app.post("/api/swarm/models/download")
+async def swarm_model_download(req: SwarmModelDownloadRequest) -> dict[str, Any]:
+    peer = next((p for p in swarm.list_peers() if p.get("id") == req.peer_id), None)
+    if not peer:
+        raise HTTPException(status_code=404, detail="Peer de Swarm no encontrado.")
+    import urllib.parse
+    peer_url = str(peer.get("url") or "").rstrip("/")
+    dl_url = f"{peer_url}/api/swarm/models/file?path={urllib.parse.quote(req.path)}"
+    cfg = load_config()
+    dest_dir = Path((cfg.get("download_dir") or "D:\\AI\\models").strip())
+    fname = _safe_filename(req.filename or Path(req.path).name)
+    if req.repo:
+        dest_dir = dest_dir / req.repo.replace("/", "__")
+    dest_path = dest_dir / fname
+    part_path = dest_dir / (fname + ".part")
+    dl_id = f"swarm_{int(time.time()*1000)}_{len(_downloads)}"
+    item = {
+        "id": dl_id,
+        "filename": fname,
+        "hf_path": fname,
+        "repo": req.repo,
+        "url": dl_url,
+        "auth_bearer": str(peer.get("token") or ""),
+        "dest_path": str(dest_path),
+        "part_path": str(part_path),
+        "total_bytes": int(req.expected_size or 0),
+        "downloaded_bytes": 0,
+        "http_bytes": 0,
+        "torrent_bytes": 0,
+        "speed_mbs": 0.0,
+        "eta_s": None,
+        "connections": 1,
+        "sources": f"Swarm: {peer.get('name') or peer_url}",
+        "mode": "http",
+        "auto_fallback": False,
+        "status": "queued",
+        "error": None,
+        "created_at": time.time(),
+    }
+    _downloads[dl_id] = item
+    save_downloads()
+    _pump_download_queue()
+    return {"ok": True, "download": _serialize_download(item)}
 
 
 # ==================== Live WebSocket Stream (/ws) ====================
@@ -3710,7 +4429,7 @@ async def sync_pi_models(req: PiSyncRequest) -> dict[str, Any]:
         for k, v in prov_map.items():
             if isinstance(v, dict) and v.get("baseUrl") and not _is_proxy_url(str(v["baseUrl"])):
                 u = str(v["baseUrl"]).lower()
-                if any(f":{p}" in u for p in (8080, 8081, 8083, 8090, 8004, 8888, 11434, 1234)):
+                if any(f":{p}" in u for p in (8080, 8081, 8083, 8090, 8091, 8092, 8093, 8004, 8888, 11434, 1234)):
                     v["baseUrl"] = proxy_url
 
     try:
@@ -3918,7 +4637,7 @@ def _rewrite_hermes_block_proxy(lines: list[str], proxy_url: str) -> list[str]:
         m = re.match(r"^(\s*base_url:\s*)(.+?)(\s*(?:#.*)?)$", ln)
         if m:
             raw_u = m.group(2).strip().strip("'\"")
-            if not _is_proxy_url(raw_u) and any(f":{p}" in raw_u for p in (8080, 8081, 8083, 8090, 8004, 8888, 11434, 1234)):
+            if not _is_proxy_url(raw_u) and any(f":{p}" in raw_u for p in (8080, 8081, 8083, 8090, 8091, 8092, 8093, 8004, 8888, 11434, 1234)):
                 ln = f"{m.group(1)}{_hermes_yaml_scalar(proxy_url)}{m.group(3)}"
         out.append(ln)
     return out
@@ -4378,7 +5097,245 @@ CURATED_CATALOG: list[dict[str, Any]] = [
         "formula": "wizza",
         "fit": "12 GB VRAM + 64 GB RAM",
         "ctx": "128K",
-        "desc": "Qwen3.8 Flash Next GSQ-RCO abliterated de SC117 para Wizza Engine (subcarpeta IQ2_XS).",
+        "desc": "Qwen3.8 Flash Next para Wizza Engine.",
+    },
+    {
+        "id": "tempest-qwen4-nvfp4",
+        "title": "Qwen4-35B-A3B · NVFP4 (AMD Tempest)",
+        "badge": "TEMPEST · AMD",
+        "badge_type": "ok",
+        "repo": "jesdga/Qwen4-35B-A3B-Basalt",
+        "filename": "Qwen4-35B-A3B-NVFP4.basalt",
+        "size_human": "~28 GiB",
+        "size_bytes": 0,
+        "formula": "tempest",
+        "fit": "16 GB VRAM + 32 GB RAM (HIP)",
+        "ctx": "262K–512K",
+        "desc": "Modelo estrella en benchmarks de Tempest para RX 9070 XT (~185–250 tok/s, picos >660 tok/s con speculative decoding).",
+    },
+    {
+        "id": "tempest-muse-stq-250",
+        "title": "Muse Glimmer 1.5 · 30B (AMD Tempest)",
+        "badge": "TEMPEST · 16 GB",
+        "badge_type": "ok",
+        "repo": "florian862-art/Muse-Glimmer-1.5-30B-STQ-Basalt",
+        "filename": "Muse-Glimmer-1.5-30B-STQ-2.50bpw-Attn3.00.basalt",
+        "size_human": "12.4 GiB",
+        "size_bytes": 13303000000,
+        "formula": "tempest",
+        "fit": "16 GB VRAM puro (HIP)",
+        "ctx": "128K",
+        "desc": "Entra entero en los 16 GB VRAM de una RX 9070 XT con margen para KV cache y speculative decoding en Tempest.",
+    },
+    {
+        "id": "ocak-qwen3-30b-a3b",
+        "title": "Qwen3-30B-A3B · Dynamic GGUF (Ocak)",
+        "badge": "OCAK · VULKAN",
+        "badge_type": "ok",
+        "repo": "unsloth/Qwen3-30B-A3B-GGUF",
+        "filename": "",
+        "size_human": "Elegir quant (~18 GB Q4_K_M)",
+        "size_bytes": 0,
+        "formula": "ocak",
+        "fit": "16 GB VRAM + 32 GB DDR5",
+        "ctx": "32K–128K",
+        "desc": "MoE 30B (~3.3B activos) ideal para Ocak Vulkan: rápido con offload ligero a 32 GB DDR5.",
+    },
+    {
+        "id": "llama-qwen3-14b",
+        "title": "Qwen3-14B · Dynamic GGUF (Vulkan)",
+        "badge": "100% VRAM · AMD",
+        "badge_type": "ok",
+        "repo": "unsloth/Qwen3-14B-GGUF",
+        "filename": "",
+        "size_human": "Elegir quant (~9 GB Q4_K_M)",
+        "size_bytes": 0,
+        "formula": "llama-server",
+        "fit": "16 GB VRAM puro (Vulkan)",
+        "ctx": "32K–64K",
+        "desc": "14B denso que cabe entero en 16 GB VRAM con KV cache Q4 y FlashAttention en llama-server Vulkan.",
+    },
+    {
+        "id": "llama-mistral-small-24b",
+        "title": "Mistral Small 3.1 · 24B GGUF (Vulkan)",
+        "badge": "16 GB · VISIÓN",
+        "badge_type": "formula",
+        "repo": "unsloth/Mistral-Small-3.1-24B-Instruct-2503-GGUF",
+        "filename": "",
+        "size_human": "Elegir quant (~14 GB Q4_K_M)",
+        "size_bytes": 0,
+        "formula": "llama-server",
+        "fit": "16 GB VRAM (contexto moderado)",
+        "ctx": "16K–32K",
+        "desc": "24B multimodal (texto + visión) Apache 2.0; Q4_K_M entra en 16 GB VRAM con llama-server Vulkan.",
+    },
+    {
+        "id": "tempest-qwen4-abliterated",
+        "title": "Qwen4-35B-A3B · Abliterated (Basalt/Tempest)",
+        "badge": "QWEN4 · HIP/CUDA",
+        "badge_type": "ok",
+        "repo": "SC117/Qwen4-35B-A3B-abliterated-Basalt",
+        "filename": "",
+        "size_human": "Elegir pack .basalt",
+        "size_bytes": 0,
+        "formula": "tempest",
+        "fit": "16 GB VRAM + 32 GB RAM",
+        "ctx": "262K–512K",
+        "desc": "Qwen4 35B-A3B abliterated en formato .basalt; compatible con Tempest (AMD HIP) y Basalt (NVIDIA).",
+    },
+    {
+        "id": "tempest-qwen38-flash-next",
+        "title": "Qwen3.8-Flash-Next · Basalt",
+        "badge": "QWEN3.8 · NUEVO",
+        "badge_type": "ok",
+        "repo": "jesdga/Qwen3.8-Flash-Next-Basalt",
+        "filename": "",
+        "size_human": "Elegir pack .basalt",
+        "size_bytes": 0,
+        "formula": "tempest",
+        "fit": "16 GB VRAM + 32 GB RAM",
+        "ctx": "262K",
+        "desc": "Qwen3.8 Flash Next MoE en .basalt (NVFP4 / UD / Q8_0) para Tempest (AMD) o Basalt.",
+    },
+    {
+        "id": "ocak-qwen38-flash-next-gguf",
+        "title": "Qwen3.8-Flash-Next · Dynamic GGUF",
+        "badge": "OCAK · QWEN3.8",
+        "badge_type": "ok",
+        "repo": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "filename": "",
+        "size_human": "Elegir quant GGUF",
+        "size_bytes": 0,
+        "formula": "ocak",
+        "fit": "16 GB VRAM + 32 GB DDR5",
+        "ctx": "128K–262K",
+        "desc": "GGUFs dinámicos de Unsloth para Qwen3.8 Flash Next; ideal para Ocak (Vulkan) y llama-server.",
+    },
+    {
+        "id": "tempest-gemma4-basalt",
+        "title": "Gemma 4 · Basalt Pack",
+        "badge": "GEMMA 4 · NUEVO",
+        "badge_type": "ok",
+        "repo": "jesdga/Gemma-4-Basalt",
+        "filename": "",
+        "size_human": "Elegir pack .basalt",
+        "size_bytes": 0,
+        "formula": "tempest",
+        "fit": "16 GB VRAM (AMD HIP)",
+        "ctx": "128K",
+        "desc": "Gemma 4 empaquetado en .basalt para Tempest (AMD) y Basalt (NVIDIA).",
+    },
+    {
+        "id": "basalt-gemma4-pack",
+        "title": "Gemma 4 · Basalt (Ada / Ampere)",
+        "badge": "GEMMA 4 · BASALT",
+        "badge_type": "ok",
+        "repo": "jesdga/Gemma-4-Basalt",
+        "filename": "",
+        "size_human": "Elegir pack .basalt",
+        "size_bytes": 0,
+        "formula": "basalt-ada",
+        "fit": "12–16 GB VRAM (NVIDIA)",
+        "ctx": "128K",
+        "desc": "Gemma 4 en formato .basalt para Basalt-Ada (RTX 40xx) y Basalt-Ampere (RTX 30xx).",
+    },
+    {
+        "id": "wizza-gemma4-26b-a4b",
+        "title": "Gemma 4 26B-A4B · Wizza GGUF",
+        "badge": "WIZZA · GEMMA 4",
+        "badge_type": "ok",
+        "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+        "filename": "",
+        "size_human": "Elegir quant GGUF",
+        "size_bytes": 0,
+        "formula": "wizza",
+        "fit": "12–16 GB VRAM + RAM",
+        "ctx": "128K",
+        "desc": "Gemma 4 MoE (26B total / 4B activos) en GGUF para Wizza Engine (Auto Pack / AutoTune).",
+    },
+    {
+        "id": "wizza-gemma4-12b-qat",
+        "title": "Gemma 4 12B QAT · Wizza GGUF",
+        "badge": "WIZZA · 12 GB",
+        "badge_type": "ok",
+        "repo": "google/gemma-4-12B-it-qat-q4_0-gguf",
+        "filename": "",
+        "size_human": "~7.5 GiB (Q4_0)",
+        "size_bytes": 0,
+        "formula": "wizza",
+        "fit": "12 GB VRAM puro",
+        "ctx": "128K",
+        "desc": "Gemma 4 12B QAT oficial de Google (Q4_0); cabe entero en 12 GB VRAM en Wizza o llama-server.",
+    },
+    {
+        "id": "ocak-gemma4-26b-a4b",
+        "title": "Gemma 4 26B-A4B · Dynamic GGUF",
+        "badge": "GEMMA 4 · MoE",
+        "badge_type": "ok",
+        "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+        "filename": "",
+        "size_human": "Elegir quant (~14–16 GB Q4)",
+        "size_bytes": 0,
+        "formula": "ocak",
+        "fit": "16 GB VRAM + 32 GB DDR5",
+        "ctx": "128K",
+        "desc": "Gemma 4 MoE (26B total / 4B activos): entra en 16 GB VRAM en Q4 y vuela en Ocak / llama-server Vulkan.",
+    },
+    {
+        "id": "tempest-nemochonk-95b",
+        "title": "Mistral 5 Nano · NemoChonk 95B (Tempest)",
+        "badge": "MISTRAL 5 · 95B",
+        "badge_type": "strata",
+        "repo": "jesdga/Mistral-5-Nano-Basalt",
+        "filename": "Mistral-5-Nano-Preview-MXFP4.basalt",
+        "size_human": "55.2 GiB",
+        "size_bytes": 59217000000,
+        "formula": "tempest",
+        "fit": "16 GB VRAM + 32–64 GB RAM",
+        "ctx": "1M",
+        "desc": "Mistral 5 Nano / NemoChonk 95B-A7B en MXFP4 (.basalt) con visión y MTP.",
+    },
+    {
+        "id": "ocak-nemochonk-gguf",
+        "title": "NemoChonk Nano 95B-A7B · Preview GGUF",
+        "badge": "MISTRAL 5 · GGUF",
+        "badge_type": "strata",
+        "repo": "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF",
+        "filename": "",
+        "size_human": "Elegir quant (IQ2/Q4)",
+        "size_bytes": 0,
+        "formula": "ocak",
+        "fit": "16 GB VRAM + 32–64 GB RAM",
+        "ctx": "128K–1M",
+        "desc": "Mistral 5 Nano / NemoChonk 95B (~7B activos) en GGUF oficial de Unsloth para Ocak / llama-server / Strata.",
+    },
+    {
+        "id": "tempest-muse-glimmer-official",
+        "title": "Muse Glimmer 1.5 · 30B Basalt (+DFlash 2)",
+        "badge": "MUSE 1.5 · DFLASH2",
+        "badge_type": "ok",
+        "repo": "jesdga/Muse-Glimmer-1.5-Basalt",
+        "filename": "",
+        "size_human": "Elegir pack .basalt",
+        "size_bytes": 0,
+        "formula": "tempest",
+        "fit": "16 GB VRAM (AMD HIP)",
+        "ctx": "128K",
+        "desc": "Muse Glimmer 1.5 30B en .basalt con drafter DFlash 2 incluido para speculative decoding en Tempest / Basalt.",
+    },
+    {
+        "id": "llama-muse-glimmer-meta-gguf",
+        "title": "Muse Glimmer 1.5 · 30B (Meta GGUF)",
+        "badge": "MUSE 1.5 · META",
+        "badge_type": "formula",
+        "repo": "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+        "filename": "",
+        "size_human": "Elegir quant GGUF",
+        "size_bytes": 0,
+        "formula": "llama-server",
+        "fit": "16 GB VRAM (IQ3/IQ4) + RAM",
+        "ctx": "128K",
+        "desc": "Repo oficial de Meta para Muse Glimmer 1.5 30B en GGUF (compatible con llama-server Vulkan y Ocak).",
     },
     # ---- Apple Silicon / MLX: 16 GB (M4 MacBook Air / Mac mini base) ----
     {
@@ -4479,6 +5436,20 @@ CURATED_CATALOG: list[dict[str, Any]] = [
         "fit": "Mac ≥ 24–32 GB (M4 Pro / Mini 24GB+)",
         "ctx": "32K–128K",
         "desc": "MoE rápido (4B activos) para Macs de 24–32 GB. Excede la memoria útil de un Air/Mini de 16 GB.",
+    },
+    {
+        "id": "mlx-gemma4-31b-4bit",
+        "title": "Gemma 4 31B · MLX 4-bit",
+        "badge": "MLX ≥32GB",
+        "badge_type": "formula",
+        "repo": "mlx-community/gemma-4-31b-it-4bit",
+        "filename": "",
+        "size_human": "~18 GiB",
+        "size_bytes": 0,
+        "formula": "mlx-vlm / omlx",
+        "fit": "Mac ≥ 32–64 GB (M4 Pro / Max)",
+        "ctx": "128K",
+        "desc": "Gemma 4 31B denso 4-bit para Apple Silicon (mlx-vlm / omlx).",
     },
     {
         "id": "mlx-qwen4-35b-a3b-3bit",
@@ -5524,7 +6495,12 @@ def _evaluate_model_fit(entry: dict[str, Any], hw: dict[str, Any]) -> dict[str, 
     return hw_domain.evaluate_model_fit(entry, hw)
 
 
-def _hydrate_catalog_item(entry: dict[str, Any], dl_dir: Path, hw: dict[str, Any] | None = None) -> dict[str, Any]:
+def _hydrate_catalog_item(
+    entry: dict[str, Any],
+    dl_dir: Path,
+    hw: dict[str, Any] | None = None,
+    swarm_index: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     fname = entry.get("filename") or ""
     if fname:
         url = f"https://huggingface.co/{entry['repo']}/resolve/main/{fname}?download=true"
@@ -5544,6 +6520,28 @@ def _hydrate_catalog_item(entry: dict[str, Any], dl_dir: Path, hw: dict[str, Any
         )
         dl_match = None
 
+    repo_low = str(entry.get("repo") or "").lower()
+    repo_slug = repo_low.replace("/", "__")
+    fname_low = fname.lower()
+    swarm_sources: list[dict[str, Any]] = []
+    for si in swarm_index or []:
+        si_name = str(si.get("name") or "").lower()
+        si_repo = str(si.get("repo_hint") or "").lower()
+        si_path = str(si.get("path") or "").lower()
+        if fname_low:
+            matched = si_name == fname_low
+        else:
+            matched = bool(repo_low) and (si_repo == repo_low or (repo_slug and repo_slug in si_path))
+        if matched:
+            swarm_sources.append({
+                "peer_id": si["peer_id"],
+                "peer_name": si["peer_name"],
+                "name": si["name"],
+                "path": si["path"],
+                "size_bytes": si["size_bytes"],
+                "size_human": si["size_human"],
+            })
+
     return {
         **entry,
         "url": url,
@@ -5551,6 +6549,7 @@ def _hydrate_catalog_item(entry: dict[str, Any], dl_dir: Path, hw: dict[str, Any
         "installed": installed,
         "download": _serialize_download(dl_match) if dl_match else None,
         "pirateface": _PF_CATALOG_CACHE.get(entry["repo"]),
+        "swarm_sources": swarm_sources,
         "hw_fit": _evaluate_model_fit(entry, hw) if hw is not None else None,
     }
 
@@ -5559,10 +6558,13 @@ def _hydrate_catalog_item(entry: dict[str, Any], dl_dir: Path, hw: dict[str, Any
 async def get_catalog() -> dict[str, Any]:
     cfg = load_config()
     dl_dir = Path((cfg.get("download_dir") or "D:\\AI\\models").strip())
-    hw = await asyncio.to_thread(_detect_hw_profile, dl_dir)
+    hw, swarm_index = await asyncio.gather(
+        asyncio.to_thread(_detect_hw_profile, dl_dir),
+        _fetch_swarm_models_index(),
+    )
     return {
-        "catalog": [_hydrate_catalog_item(e, dl_dir, hw) for e in CURATED_CATALOG],
-        "specialists": [_hydrate_catalog_item(e, dl_dir, hw) for e in SPECIALIST_CATALOG],
+        "catalog": [_hydrate_catalog_item(e, dl_dir, hw, swarm_index) for e in CURATED_CATALOG],
+        "specialists": [_hydrate_catalog_item(e, dl_dir, hw, swarm_index) for e in SPECIALIST_CATALOG],
         "download_dir": str(dl_dir),
         "pf_checked_at": _PF_CATALOG_CHECKED_AT,
         "hw_profile": hw,
@@ -6014,6 +7016,8 @@ async def _run_download(dl_id: str) -> None:
     headers = {"User-Agent": "LocalAIHub/0.2"}
     if token and "huggingface.co" in item["url"]:
         headers["Authorization"] = f"Bearer {token}"
+    if item.get("auth_bearer"):
+        headers["Authorization"] = f"Bearer {item['auth_bearer']}"
 
     dest_path = Path(item["dest_path"])
     part_path = Path(item["part_path"])

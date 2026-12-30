@@ -41,6 +41,12 @@ def detect_gpu_arch(name: str | None = None) -> dict[str, str]:
         return {"arch": "ampere", "sm": "sm_86", "label": "Ampere (sm_86)"}
     if any(k in nm for k in ("rtx 20", "gtx 16", "t4", "titan rtx")):
         return {"arch": "turing", "sm": "sm_75", "label": "Turing (sm_75)"}
+    if any(k in nm for k in ("rx 90", "9070", "9060", "rdna 4", "rdna4", "gfx12")):
+        return {"arch": "rdna4", "sm": "vulkan/rocm", "label": "AMD RDNA 4 (gfx12)"}
+    if any(k in nm for k in ("rx 79", "rx 78", "rx 77", "rx 76", "7900", "7800", "7700", "7600", "rdna 3", "rdna3", "gfx11")):
+        return {"arch": "rdna3", "sm": "vulkan/rocm", "label": "AMD RDNA 3 (gfx11)"}
+    if any(k in nm for k in ("radeon", "amd ")):
+        return {"arch": "amd", "sm": "vulkan", "label": "AMD Radeon (Vulkan)"}
     return {"arch": "nvidia", "sm": "cuda", "label": "NVIDIA CUDA"}
 
 
@@ -76,11 +82,70 @@ def engine_arch_compat(eid: str, gpu_arch: dict[str, str]) -> dict[str, Any]:
             return {"status": "ok", "recommended": False, "label": f"Compatible · {lbl}", "tooltip": f"{eid} funciona nativamente en macOS Apple Silicon."}
         if eid in ("basalt-ada", "basalt-ampere", "qengine", "wizza"):
             return {"status": "off", "recommended": False, "label": "Requiere NVIDIA", "tooltip": "Este motor usa kernels CUDA de NVIDIA. En Mac usa MLX LM/VLM u Ollama."}
+        if eid in ("tempest", "radiance"):
+            return {"status": "off", "recommended": False, "label": "Requiere AMD Radeon", "tooltip": "Motor específico para GPUs AMD Radeon (HIP/ROCm). En Mac usa MLX LM/VLM."}
         return {"status": "warn", "recommended": False, "label": f"Revisar · {lbl}", "tooltip": f"Verifica soporte MPS/Metal en macOS para {eid}."}
+    if arch in ("rdna4", "rdna3", "amd"):
+        if eid == "tempest":
+            return {
+                "status": "ok",
+                "recommended": True,
+                "label": f"Óptimo · {lbl}",
+                "tooltip": "Tempest (rimuwu1/tempest) ejecuta .basalt con HIP/ROCm nativo, atención pipelined RDNA 4 y speculative decoding.",
+            }
+        if eid == "radiance":
+            is_linux = sys.platform.startswith("linux")
+            return {
+                "status": "ok" if is_linux else "off",
+                "recommended": is_linux,
+                "label": (f"Óptimo · {lbl}" if is_linux else "Solo Linux (o WSL2)"),
+                "tooltip": (
+                    "Radiance (C++20/HIP) usa kernels libr4d/libhalo nativos en Linux ROCm."
+                    if is_linux
+                    else "Radiance no tiene build nativo para Windows (.exe); en Windows requiere WSL2 o usa Tempest/Ocak."
+                ),
+            }
+        if eid == "ocak":
+            return {
+                "status": "ok",
+                "recommended": True,
+                "label": f"Óptimo · {lbl}",
+                "tooltip": "Ocak (Rust) usa kernels Vulkan propios, soporte MoE/híbridos y speculative decoding ideal para Radeon RDNA 3/4.",
+            }
+        if eid == "llama-server":
+            return {
+                "status": "ok",
+                "recommended": True,
+                "label": f"Óptimo · {lbl}",
+                "tooltip": "llama-server con backend Vulkan aprovecha directamente la VRAM de tu Radeon con FlashAttention (-fa on) y KV cache Q4.",
+            }
+        if eid in ("basalt-ada", "basalt-ampere", "qengine", "wizza"):
+            return {
+                "status": "off",
+                "recommended": False,
+                "label": "Requiere NVIDIA",
+                "tooltip": "Este motor usa kernels CUDA exclusivos de NVIDIA. En AMD Radeon usa Ocak o llama-server (Vulkan).",
+            }
+        if eid in ("strata", "ollama", "hermes", "unsloth"):
+            return {
+                "status": "ok",
+                "recommended": False,
+                "label": f"Compatible · {lbl}",
+                "tooltip": f"{eid} soporta aceleración AMD (Vulkan/ROCm) o CPU.",
+            }
+        return {"status": "warn", "recommended": False, "label": f"Revisar · {lbl}", "tooltip": f"Verifica soporte Vulkan/ROCm para {eid} en {lbl}."}
     if arch == "cpu":
-        if eid in ("ollama", "hermes"):
-            return {"status": "ok", "recommended": True, "label": "CPU OK", "tooltip": f"{eid} funciona en CPU sin GPU NVIDIA (más lento)."}
-        return {"status": "off", "recommended": False, "label": "Requiere NVIDIA", "tooltip": "No se detectó GPU NVIDIA. Este motor necesita CUDA para rendir correctamente."}
+        if eid in ("ollama", "hermes", "llama-server"):
+            return {"status": "ok", "recommended": True, "label": "CPU OK", "tooltip": f"{eid} funciona en CPU sin GPU dedicada (más lento)."}
+        if eid == "ocak":
+            return {"status": "warn", "recommended": False, "label": "Requiere GPU Vulkan", "tooltip": "Ocak está optimizado para GPUs Vulkan 1.3 (aunque tiene fallback --backend cpu)."}
+        return {"status": "off", "recommended": False, "label": "Requiere NVIDIA", "tooltip": "No se detectó GPU dedicada. Este motor necesita GPU para rendir correctamente."}
+    if eid in ("tempest", "radiance"):
+        return {"status": "off", "recommended": False, "label": "Requiere AMD Radeon", "tooltip": f"{eid} usa kernels HIP/ROCm exclusivos para GPUs AMD Radeon."}
+    if eid == "ocak":
+        return {"status": "ok", "recommended": False, "label": f"Compatible · {lbl}", "tooltip": "Ocak usa kernels Vulkan 1.3 (también compatible con NVIDIA) y speculative decoding."}
+    if eid == "llama-server":
+        return {"status": "ok", "recommended": False, "label": f"Compatible · {lbl}", "tooltip": "llama-server soporta GGUF por Vulkan/CUDA en cualquier GPU moderna."}
     if eid == "basalt-ada":
         if arch == "ada":
             return {"status": "ok", "recommended": True, "label": f"Óptimo · {lbl}", "tooltip": "Basalt-Ada está compilado y afinado específicamente para arquitectura Ada Lovelace (sm_89, RTX 40xx)."}
@@ -174,6 +239,18 @@ def evaluate_model_fit(entry: dict[str, Any], hw: dict[str, Any]) -> dict[str, A
             "size_gb": size_gb,
             "is_moe": is_moe,
             "reason": "Formato o motor exclusivo para GPUs NVIDIA CUDA (no funciona en Apple Silicon / MLX).",
+        }
+    is_nvidia_only_on_amd = any(k in formula for k in ("basalt-ada", "basalt-ampere", "wizza", "qengine"))
+    if arch in ("rdna4", "rdna3", "amd") and is_nvidia_only_on_amd:
+        return {
+            "tier": "incompatible",
+            "recommended": False,
+            "label": "Solo NVIDIA CUDA",
+            "color": "off",
+            "disk_note": disk_note,
+            "size_gb": size_gb,
+            "is_moe": is_moe,
+            "reason": "Motor exclusivo para GPUs NVIDIA CUDA (en AMD usa Tempest para .basalt u Ocak/llama-server para .gguf).",
         }
 
     if size_gb <= 0:
