@@ -4,6 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>SlickHub — Control & Benchmark</title>
+  <link rel="icon" type="image/png" href="/static/favicon.png" />
+  <link rel="shortcut icon" href="/static/favicon.png" />
   <style>
     :root {
       --bg: #080b10;
@@ -74,10 +76,12 @@
     .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 15px; letter-spacing: -0.01em; white-space: nowrap; }
     .brand-icon {
       width: 26px; height: 26px; border-radius: 7px;
-      background: linear-gradient(145deg, rgba(60,229,180,0.22), rgba(59,130,246,0.18));
+      background: #0d1117;
       border: 1px solid rgba(60,229,180,0.35);
       display: grid; place-items: center;
+      overflow: hidden;
     }
+    .brand-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 8px var(--mint); display: inline-block; flex-shrink: 0; }
     .header-left, .header-right { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
     .lan-pill {
@@ -189,6 +193,12 @@
       display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
       background: linear-gradient(135deg, rgba(60,229,180,0.09), rgba(59,130,246,0.07) 60%, var(--card));
       border: 1px solid rgba(60,229,180,0.28); border-radius: 12px; padding: 16px 20px;
+    }
+    .start-hero-logo {
+      height: 76px; width: auto; max-width: 100%;
+      border-radius: 10px;
+      border: 1px solid rgba(60,229,180,0.22);
+      flex-shrink: 0; display: block;
     }
     .start-hero-main { flex: 1 1 320px; min-width: 0; }
     .start-hero-title { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; margin-bottom: 4px; }
@@ -702,11 +712,7 @@
       <div class="header-left">
         <div class="brand">
           <div class="brand-icon">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
-              <path d="M12 3L2 8l10 5 10-5-10-5z" fill="#3ce5b4" fill-opacity="0.9"/>
-              <path d="M2 13l10 5 10-5" stroke="#3b82f6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M2 17.5l10 5 10-5" stroke="#3ce5b4" stroke-opacity="0.65" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
+            <img src="/static/slickhub-icon.png" alt="SlickHub" />
           </div>
           <span>SlickHub</span>
         </div>
@@ -747,6 +753,7 @@
     <!-- ================= TAB 0 · PRIMEROS PASOS ================= -->
     <section class="page active" id="page-start">
       <div class="start-hero">
+        <img src="/static/slickhub-logo.png" alt="SlickHub" class="start-hero-logo" />
         <div class="start-hero-main">
           <div class="start-hero-title" id="startHeadline">Comprobando tu entorno de IA local…</div>
           <div class="start-hero-sub" id="startSub">Sigue estos pasos en orden para tener un modelo local respondiendo por chat o agentes.</div>
@@ -4479,8 +4486,8 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
     window._frontendsCache = [];
     const FE_LOGOS = {
       'hub': {
-        bg: 'linear-gradient(135deg, rgba(60,229,180,0.22), rgba(59,130,246,0.22))',
-        svg: '<svg viewBox="0 0 24 24" fill="none" stroke="#3ce5b4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></svg>'
+        bg: '#0d1117',
+        svg: '<img src="/static/slickhub-icon.png" alt="SlickHub" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block" />'
       },
       'hermes-web': {
         bg: 'linear-gradient(135deg, rgba(168,85,247,0.25), rgba(60,229,180,0.18))',
