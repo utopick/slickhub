@@ -5515,6 +5515,20 @@ CURATED_CATALOG: list[dict[str, Any]] = [
         "ctx": "128K",
         "desc": "Repo oficial de Meta para Muse Glimmer 1.5 30B en GGUF (compatible con llama-server Vulkan y Ocak).",
     },
+    {
+        "id": "muse-glimmer-yuri-1m",
+        "title": "Muse Glimmer 1.5 · 30B YURI-1M",
+        "badge": "YURI · 1M VRAM",
+        "badge_type": "ok",
+        "repo": "nexuslink/Muse-Glimmer-1.5-30B-YURI-1M",
+        "filename": "",
+        "size_human": "Elegir quant (IQ2_XS–IQ4_XS)",
+        "size_bytes": 0,
+        "formula": "llama-server",
+        "fit": "16 GB VRAM (14.34 GiB @ 1M)",
+        "ctx": "1M",
+        "desc": "Muse Glimmer 1.5 30B optimizado con KVQSA v2, INT8 Tensor Cores y DFlash-2: 1M de contexto en VRAM pura (~14.34 GiB en GPUs de 16 GB).",
+    },
     # ---- Apple Silicon / MTPLX nativos (con cabezas MTP reales) ----
     {
         "id": "mtplx-qwen35-4b-v2",
