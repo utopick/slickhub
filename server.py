@@ -1374,7 +1374,7 @@ def _engine_running_procs(eid: str) -> list[dict[str, Any]]:
         "ollama": ["ollama"],
         "omlx": ["omlx serve", "omlx.app", "omlx"],
         "splash": ["splash serve", "splash"],
-        "mtplx": ["mtplx start", "mtplx quickstart", "mtplx"],
+        "mtplx": ["mtplx.server.openai", "mtplx serve", "mtplx start", "mtplx quickstart", "mtplx"],
         "mlx-lm": ["mlx_lm.server", "mlx_lm"],
         "mlx-vlm": ["mlx_vlm.server", "mlx_vlm"],
         "comfyui": ["comfyui"],
@@ -2246,14 +2246,21 @@ async def engine_start(eid: str) -> dict[str, Any]:
                         if not has_wt:
                             continue
                         has_cfg = (sub / "config.json").is_file()
-                        has_mtp = (sub / "mtp.safetensors").is_file()
+                        is_native_mtplx = "mtplx" in sub.name.lower() or "youssofal" in sub.name.lower()
+                        has_mtp = is_native_mtplx or (sub / "mtp.safetensors").is_file()
                         sz = sum(p.stat().st_size for p in sub.iterdir() if p.is_file())
-                        # Prefer folders with config.json + mtp.safetensors, then smallest size (fits 16 GB better)
-                        cands.append((0 if has_cfg else 1, 0 if has_mtp else 1, sz, str(sub)))
+                        # Prefer native MTPLX folders, then config.json + mtp.safetensors, then smallest size (fits 16 GB better)
+                        cands.append((0 if is_native_mtplx else 1, 0 if has_cfg else 1, 0 if has_mtp else 1, sz, str(sub)))
                 if cands:
                     cands.sort()
-                    model_arg = cands[0][3]
-            cmd = [exe, "start", "--model", model_arg, "--port", "8006"] if model_arg else [exe, "quickstart", "--port", "8006"]
+                    model_arg = cands[0][4]
+            use_mtp = bool(cfg.get("mtplx_mtp")) or ("mtplx" in model_arg.lower() or "youssofal" in model_arg.lower())
+            mtp_flag = ["--generation-mode", "auto"] if use_mtp else ["--no-mtp"]
+            cmd = (
+                [exe, "serve", "--model", model_arg, "--host", "127.0.0.1", "--port", "8006", *mtp_flag, "--yes"]
+                if model_arg
+                else [exe, "quickstart", "--port", "8006"]
+            )
             log_path = DB_DIR / "mtplx.log"
             log_f = open(log_path, "w", encoding="utf-8", errors="replace")
             proc = subprocess.Popen(cmd, stdout=log_f, stderr=subprocess.STDOUT, start_new_session=True)
@@ -5450,6 +5457,49 @@ CURATED_CATALOG: list[dict[str, Any]] = [
         "fit": "16 GB VRAM (IQ3/IQ4) + RAM",
         "ctx": "128K",
         "desc": "Repo oficial de Meta para Muse Glimmer 1.5 30B en GGUF (compatible con llama-server Vulkan y Ocak).",
+    },
+    # ---- Apple Silicon / MTPLX nativos (con cabezas MTP reales) ----
+    {
+        "id": "mtplx-qwen35-4b-v2",
+        "title": "Qwen3.5-4B · MTPLX Optimized Speed V2",
+        "badge": "MTPLX ★ 16GB",
+        "badge_type": "ok",
+        "repo": "Youssofal/Qwen3.5-4B-MTPLX-Optimized-Speed-V2",
+        "filename": "",
+        "size_human": "~3.5 GiB",
+        "size_bytes": 0,
+        "formula": "mtplx",
+        "fit": "Mac ≥ 16 GB (M4 Air / Mini base)",
+        "ctx": "32K–128K",
+        "desc": "Cabeza MTP nativa real (V2) para MTPLX: aceleración especulativa en tu M4 sin modo AR lento.",
+    },
+    {
+        "id": "mtplx-qwen35-9b",
+        "title": "Qwen3.5-9B · MTPLX Optimized Speed",
+        "badge": "MTPLX ★ 16GB",
+        "badge_type": "ok",
+        "repo": "Youssofal/Qwen3.5-9B-MTPLX-Optimized-Speed",
+        "filename": "",
+        "size_human": "~6.2 GiB",
+        "size_bytes": 0,
+        "formula": "mtplx",
+        "fit": "Mac ≥ 16 GB (M4 Air / Mini base)",
+        "ctx": "32K–128K",
+        "desc": "9B con cabeza MTP nativa para MTPLX: el más potente con aceleración especulativa en 16 GB.",
+    },
+    {
+        "id": "mtplx-mimo-v26-9b",
+        "title": "MiMo-V2.6-Qwen-9B · MTPLX Speed",
+        "badge": "MTPLX 16GB",
+        "badge_type": "ok",
+        "repo": "Youssofal/MiMo-V2.6-Qwen-9B-MTPLX-Optimized-Speed",
+        "filename": "",
+        "size_human": "~6.2 GiB",
+        "size_bytes": 0,
+        "formula": "mtplx",
+        "fit": "Mac ≥ 16 GB (M4 Air / Mini base)",
+        "ctx": "32K–128K",
+        "desc": "MiMo V2.6 9B con MTP nativo optimizado para velocidad en Apple Silicon.",
     },
     # ---- Apple Silicon / MLX: 16 GB (M4 MacBook Air / Mac mini base) ----
     {

@@ -3317,7 +3317,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ url: url || '', filename: filename || '', hf_path: hf_path || filename || '', repo: repo || '', expected_size: expected_size || 0, mode: 'auto' }),
       });
-      await Promise.allSettled([refreshDownloads(), refreshCatalog()]);
+      await Promise.allSettled([pollDownloads(), loadCatalog()]);
     }
 
     async function startSwarmModelDownload(sources, repo, btn) {
@@ -3339,7 +3339,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
         showInfoToast(t('swarm.dl_started', { name: src.name, peer: src.peer_name }));
-        await Promise.allSettled([refreshDownloads(), refreshCatalog()]);
+        await Promise.allSettled([pollDownloads(), loadCatalog()]);
       } catch (e) {
         showErrorToast(t('swarm.dl_error', { msg: e.message }));
       } finally {
