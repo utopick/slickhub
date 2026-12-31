@@ -1,6 +1,6 @@
 """Swarm LAN: emparejamiento por PIN, descubrimiento UDP y registro de peers.
 
-Spec: swar_design.md. Sin brokers externos: los nodos se descubren con un
+Sin brokers externos: los nodos se descubren con un
 beacon UDP broadcast en el puerto 47831 y se emparejan con un código de 4
 cifras que rota cada 10 s (máx. 5 fallos por ventana).
 

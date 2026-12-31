@@ -8,19 +8,28 @@ This project follows a **pragmatic hexagonal architecture** so pure business rul
 slickhub/
 ├── core/
 │   ├── domain/          # Pure rules (no FastAPI / HTTP / OS side effects)
-│   │   └── hardware.py  # GPU arch detection, engine compat, model fit scoring
+│   │   ├── hardware.py  # GPU arch detection, engine compat, model fit scoring
+│   │   └── swarm_mcp.py # JSON-RPC 2.0 MCP tools, catalog snapshot & auto-sync digest
 │   ├── ports/           # Protocol contracts defining hexagon boundaries
-│   └── adapters/        # Adapter documentation & future extracted adapters
+│   │   ├── os_port.py
+│   │   └── swarm_mcp_port.py
+│   └── adapters/        # Inbound/outbound bridges
+│       ├── agent_sync.py
+│       ├── hub_swarm_bridge.py
+│       ├── mcp_http.py  # FastAPI StreamableHTTP /mcp router
+│       └── os/          # darwin.py, linux.py, windows.py, _posix.py
 ├── anti_loop.py         # Pure anti-loop guard & streaming LoopMonitor
 ├── swarm.py             # LAN UDP discovery, PIN pairing & peer client
+├── hermes_plugins.py    # Hermes plugin auto-config (Hindsight)
 ├── server.py            # FastAPI inbound adapter + engine/download adapters
-├── static/index.html    # Single-page web UI
+├── static/
+│   ├── index.html       # Single-page web UI
+│   └── i18n/            # es.json / en.json semantic translation dictionaries
 ├── config/              # Local JSON configs (git-ignored; keeps .gitkeep & example)
 ├── db/                  # Runtime SQLite DB (git-ignored; keeps .gitkeep)
 ├── docs/
 │   ├── architecture.md  # This document
-│   ├── MACOS_DEPLOY.md  # macOS Apple Silicon guide
-│   └── screenshots/
+│   └── assets/diagrams/ # Editorial SVG diagrams matching the UI palette
 ├── setup/
 │   ├── start-tray.ps1   # Windows systray launcher (zero extra deps)
 │   ├── start-tray.cmd   # Double-click wrapper for systray launcher
@@ -28,8 +37,11 @@ slickhub/
 │   ├── start-lan.cmd    # LAN launcher
 │   └── setup.ps1 / .sh  # OS bootstrap & autostart scripts
 └── tests/
+    ├── test_amd_hardware.py
     ├── test_anti_loop.py
-    └── test_swarm.py
+    ├── test_hermes_plugins.py
+    ├── test_swarm.py
+    └── test_swarm_mcp.py
 ```
 
 ## Hexagonal Architecture

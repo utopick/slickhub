@@ -3547,7 +3547,7 @@ async def history_requests(
     return await asyncio.to_thread(_query)
 
 
-# ==================== Swarm LAN (ver swar_design.md) ====================
+# ==================== Swarm LAN ====================
 
 def _is_local_request(req: Request) -> bool:
     return swarm.is_local_host(req.client.host if req.client else None)
@@ -3891,7 +3891,7 @@ async def _startup_swarm_beacon() -> None:
     asyncio.create_task(swarm_autosync_loop(_swarm_bridge))
 
 
-# ==================== Proxy OpenAI-compatible (/v1/*) — swar_design.md §6 ====================
+# ==================== Proxy OpenAI-compatible (/v1/*) ====================
 # ponytail: sin auth en localhost; desde LAN solo con token de peer emparejado.
 
 def _proxy_allowed(req: Request) -> bool:

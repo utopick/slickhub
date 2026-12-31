@@ -65,10 +65,6 @@ See [docs/architecture.md](docs/architecture.md) for the full hexagonal layout, 
 
 ---
 
-## Screenshots
-
-![SlickHub — Benchmark & Agents](docs/screenshots/agents.png)
-
 > [!TIP]
 > The editorial diagrams above live in `docs/assets/diagrams/` as crisp SVGs matching the SlickHub dark cockpit palette (`#080b10` / `#0f141e` / `#3ce5b4` / `#3b82f6` / `#f5b951`).
 
@@ -144,7 +140,7 @@ All local settings and secrets live in `config/config.json` (git-ignored). Commo
 | `sync_via_proxy` | — | `false` (enable in **Benchmark & Agents** to route Pi/Hermes via `:8765/v1`) |
 | `anti_loop` | — | Configurable in **Settings → Anti-loop Guard** |
 
-For architecture and Mermaid diagrams, see [docs/architecture.md](docs/architecture.md). For macOS Apple Silicon setup details, see [docs/MACOS_DEPLOY.md](docs/MACOS_DEPLOY.md).
+For architecture and diagrams, see [docs/architecture.md](docs/architecture.md).
 
 ---
 
