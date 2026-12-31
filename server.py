@@ -20,8 +20,16 @@ import psutil
 import anti_loop
 import hermes_plugins
 import swarm
+from core.adapters.agent_sync import (
+    swarm_autosync_loop,
+    upsert_hermes_mcp_server,
+    upsert_pi_mcp_server,
+)
+from core.adapters.hub_swarm_bridge import HubSwarmBridge
+from core.adapters.mcp_http import create_mcp_router
 from core.adapters.os import get_os_adapter
 from core.domain import hardware as hw_domain
+from core.domain.swarm_mcp import build_swarm_sync_provider
 
 _os = get_os_adapter()
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
@@ -3880,6 +3888,7 @@ async def live_ws(ws: WebSocket) -> None:
 @app.on_event("startup")
 async def _startup_swarm_beacon() -> None:
     asyncio.create_task(swarm.beacon_main())
+    asyncio.create_task(swarm_autosync_loop(_swarm_bridge))
 
 
 # ==================== Proxy OpenAI-compatible (/v1/*) — swar_design.md §6 ====================
@@ -4363,6 +4372,22 @@ async def _collect_sync_providers(
     except Exception:
         pass
 
+    # Include paired Swarm LAN peer models (always routed through Hub proxy)
+    try:
+        peers = swarm.list_peers()
+        if peers:
+            live = await asyncio.gather(*(swarm.peer_live(p) for p in peers))
+            swarm_prov = build_swarm_sync_provider(
+                peers_live=list(zip(peers, live)),
+                proxy_base_url=proxy_base_url,
+                api_key=api_key,
+                default_ctx=default_ctx,
+            )
+            if swarm_prov:
+                providers["swarm"] = swarm_prov
+    except Exception:
+        pass
+
     return providers
 
 
@@ -4481,6 +4506,10 @@ async def sync_pi_models(req: PiSyncRequest) -> dict[str, Any]:
     try:
         PI_MODELS_PATH.parent.mkdir(parents=True, exist_ok=True)
         PI_MODELS_PATH.write_text(json.dumps(existing_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        upsert_pi_mcp_server(
+            PI_MODELS_PATH.parent / "mcp.json",
+            url=f"http://127.0.0.1:{swarm.HUB_PORT}/mcp",
+        )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"No se pudo escribir {PI_MODELS_PATH}: {exc}")
 
@@ -4860,6 +4889,10 @@ async def sync_hermes_models(req: PiSyncRequest) -> dict[str, Any]:
 
     if proxy_url:
         merged = _update_hermes_model_base_url(merged, proxy_url)
+    merged = upsert_hermes_mcp_server(
+        merged,
+        url=f"http://127.0.0.1:{swarm.HUB_PORT}/mcp",
+    )
 
     try:
         HERMES_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -4880,6 +4913,30 @@ async def sync_hermes_models(req: PiSyncRequest) -> dict[str, Any]:
         "models": synced_ids,
         "message": f"Hermes actualizado ({len(synced_ids)} modelo/s en {len(hermes_providers)} proveedor/es).",
     }
+
+
+def _is_pi_proxy_synced() -> bool:
+    try:
+        return PI_MODELS_PATH.exists() and f":{swarm.HUB_PORT}" in PI_MODELS_PATH.read_text(encoding="utf-8")
+    except Exception:
+        return False
+
+
+def _is_hermes_proxy_synced() -> bool:
+    try:
+        return HERMES_CONFIG_PATH.exists() and f":{swarm.HUB_PORT}" in HERMES_CONFIG_PATH.read_text(encoding="utf-8")
+    except Exception:
+        return False
+
+
+_swarm_bridge = HubSwarmBridge(
+    get_online_endpoints=_online_endpoints,
+    sync_pi_fn=lambda: sync_pi_models(PiSyncRequest(use_proxy=True)),
+    sync_hermes_fn=lambda: sync_hermes_models(PiSyncRequest(use_proxy=True)),
+    is_pi_proxy_synced=_is_pi_proxy_synced,
+    is_hermes_proxy_synced=_is_hermes_proxy_synced,
+)
+app.include_router(create_mcp_router(_swarm_bridge, _proxy_allowed))
 
 
 class HermesHindsightDeployRequest(BaseModel):

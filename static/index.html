@@ -740,6 +740,7 @@
         <button class="navtab" data-tab="engines"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg><span data-i18n="nav.engines">Motores</span></button>
         <button class="navtab" data-tab="models"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg><span data-i18n="nav.models_label">Modelos (</span><span id="navModelsCount">0</span>)</button>
         <button class="navtab" data-tab="swarm"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 19 6 19 14 12 18 5 14 5 6"/><circle cx="12" cy="10" r="2.2"/><path d="M12 18v4M5 14l-3 2M19 14l3 2"/></svg><span data-i18n="nav.swarm">Swarm</span></button>
+        <button class="navtab" data-tab="mcp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v6M12 16v6M4.93 4.93l4.24 4.24M14.83 14.83l4.24 4.24M2 12h6M16 12h6M4.93 19.07l4.24-4.24M14.83 9.17l4.24-4.24"/><circle cx="12" cy="12" r="3"/></svg><span>MCP</span></button>
         <button class="navtab" data-tab="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg><span data-i18n="nav.history">Historial</span></button>
         <button class="navtab" data-tab="bench"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg><span data-i18n="nav.bench">Benchmark &amp; Agentes</span></button>
         <button class="navtab" data-tab="frontends"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span data-i18n="nav.frontends">Frontales</span></button>
@@ -2008,6 +2009,54 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         <button class="mint-btn" id="btnSwarmOpenPairModal" type="button" style="width:100%;padding:9px 12px;flex-shrink:0" data-i18n="swarm.pair_new">+ Emparejar nuevo equipo (PIN)</button>
       </div>
     </section>
+
+    <section class="page" id="page-mcp">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:14px;align-items:start">
+        <div class="card">
+          <div class="card-title">
+            <span>Servidor MCP del Swarm (StreamableHTTP)</span>
+            <span class="t-right badge" id="mcpStatusBadge">--</span>
+          </div>
+          <div class="muted" style="font-size:12px;margin-bottom:10px">
+            Expone los modelos locales y de peers del enjambre en tiempo real para que <b>Hermes</b>, <b>Pi</b> u otros clientes MCP los descubran y deleguen tareas sin reiniciar.
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+            <code class="mono" id="mcpEndpointUrl" style="flex:1;padding:6px 10px;background:rgba(15,23,42,0.7);border:1px solid var(--border);border-radius:6px;font-size:12px">http://127.0.0.1:8765/mcp</code>
+            <button class="sm" type="button" id="btnCopyMcpUrl" onclick="copyMcpEndpoint()">Copiar URL</button>
+            <button class="sm mint-btn" type="button" onclick="loadMcpTab()">↻ Refrescar</button>
+          </div>
+          <div class="swarm-metrics-grid" style="margin-bottom:12px">
+            <div class="swarm-metric-box"><span class="muted">Protocolo</span><b class="mono" id="mcpProtoVer">--</b></div>
+            <div class="swarm-metric-box"><span class="muted">Transporte</span><b class="mono" id="mcpTransport">--</b></div>
+            <div class="swarm-metric-box"><span class="muted">Tools</span><b class="mono" id="mcpToolsCount">--</b></div>
+            <div class="swarm-metric-box"><span class="muted">Modelos vivos</span><b class="mono" id="mcpLiveModelsCount">--</b></div>
+          </div>
+          <div class="muted" style="font-size:11px;font-weight:600;margin-bottom:6px">Tools registradas (tools/list)</div>
+          <div id="mcpToolsList" style="display:grid;gap:6px;margin-bottom:12px"><span class="muted">Cargando…</span></div>
+          <div class="muted" style="font-size:11px;font-weight:600;margin-bottom:4px">Configuración rápida (se añade automáticamente al pulsar Sync)</div>
+          <pre class="mono" id="mcpConfigSnippet" style="margin:0;padding:8px 10px;background:rgba(15,23,42,0.7);border:1px solid var(--border);border-radius:6px;font-size:11px;overflow-x:auto;white-space:pre-wrap"></pre>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>Inspector &amp; Prueba en Vivo (JSON-RPC 2.0)</span>
+            <span class="t-right mono muted" id="mcpCallLatency" style="font-size:11px">--</span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+            <select id="mcpTestModel" style="flex:1;min-width:200px">
+              <option value="">Cargando modelos del swarm…</option>
+            </select>
+            <button class="sm" type="button" onclick="refreshMcpSwarmModels()">↻ Modelos</button>
+          </div>
+          <textarea id="mcpTestPrompt" rows="3" placeholder="Escribe un prompt para probar swarm_ask contra el nodo seleccionado…" style="width:100%;resize:vertical;margin-bottom:8px"></textarea>
+          <div style="display:flex;gap:8px;justify-content:flex-end;margin-bottom:10px">
+            <button class="mint-btn" type="button" id="btnMcpTestAsk" onclick="testMcpAsk()">▶ Ejecutar swarm_ask</button>
+          </div>
+          <div class="muted" style="font-size:11px;font-weight:600;margin-bottom:4px">Respuesta MCP</div>
+          <pre class="mono" id="mcpTestOutput" style="margin:0;padding:10px;min-height:160px;max-height:340px;overflow:auto;background:rgba(15,23,42,0.7);border:1px solid var(--border);border-radius:6px;font-size:11.5px;white-space:pre-wrap">Pulsa "↻ Modelos" o ejecuta una llamada para ver la respuesta JSON-RPC.</pre>
+        </div>
+      </div>
+    </section>
   </main>
 
   <!-- ================= MODALES & TOAST ================= -->
@@ -2216,7 +2265,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
     }
 
     /* ===== Navegación por pestañas (localStorage + Alt+1..8) ===== */
-    const TAB_ORDER = ['start', 'panel', 'engines', 'models', 'swarm', 'history', 'bench', 'frontends', 'gpu', 'settings'];
+    const TAB_ORDER = ['start', 'panel', 'engines', 'models', 'swarm', 'mcp', 'history', 'bench', 'frontends', 'gpu', 'settings'];
     let activeTab = 'panel';
     function switchTab(name) {
       if (!TAB_ORDER.includes(name)) name = 'start';
@@ -2227,6 +2276,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       if (name === 'frontends') pollFrontends();
       if (name === 'start') pollFirstSteps();
       if (name === 'history') { if (typeof pollHistoryTab === 'function') pollHistoryTab(); }
+      if (name === 'mcp') { if (typeof loadMcpTab === 'function') loadMcpTab(); }
       if (name === 'swarm') { if (typeof startSwarmPoll === 'function') startSwarmPoll(); }
       else { if (typeof stopSwarmPoll === 'function') stopSwarmPoll(); }
     }
@@ -2253,6 +2303,99 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       setTimeout(() => { el.textContent = old; }, 1400);
     });
     $('btnRescan').addEventListener('click', () => { refreshModels(); loadCatalog(); });
+
+    /* ===== Pestaña MCP Server ===== */
+    function _mcpUrl() {
+      return `${location.origin}/mcp`;
+    }
+    function copyMcpEndpoint() {
+      const url = _mcpUrl();
+      copyText(url, null);
+      const b = $('btnCopyMcpUrl');
+      const old = b.textContent;
+      b.textContent = '✓ Copiada';
+      setTimeout(() => { b.textContent = old; }, 1400);
+    }
+    async function _mcpRpc(method, params = {}) {
+      const t0 = performance.now();
+      const res = await fetch('/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method, params }),
+      });
+      const dt = Math.round(performance.now() - t0);
+      if ($('mcpCallLatency')) $('mcpCallLatency').textContent = `${dt} ms`;
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    }
+    async function loadMcpTab() {
+      const url = _mcpUrl();
+      $('mcpEndpointUrl').textContent = url;
+      $('mcpConfigSnippet').textContent =
+        `# Hermes (~/.hermes/config.yaml)\nmcp_servers:\n  slickhub_swarm:\n    url: "${url}"\n\n` +
+        `// Pi (~/.pi/agent/mcp.json)\n{ "mcpServers": { "slickhub-swarm": { "url": "${url}" } } }`;
+      try {
+        const info = await fetch('/mcp').then(r => r.json());
+        $('mcpStatusBadge').textContent = '● Online';
+        $('mcpStatusBadge').className = 't-right badge ok';
+        $('mcpProtoVer').textContent = info.protocolVersion || '--';
+        $('mcpTransport').textContent = info.transport || '--';
+        const toolsRes = await _mcpRpc('tools/list');
+        const tools = (toolsRes.result && toolsRes.result.tools) || [];
+        $('mcpToolsCount').textContent = String(tools.length);
+        $('mcpToolsList').innerHTML = tools.map(t =>
+          `<div style="padding:7px 9px;border:1px solid var(--border);border-radius:6px;background:rgba(15,23,42,0.45)">` +
+          `<div class="mono" style="font-size:12px;font-weight:700;color:var(--mint)">${esc(t.name)}</div>` +
+          `<div class="muted" style="font-size:11px;margin-top:2px">${esc(t.description || '')}</div>` +
+          `</div>`
+        ).join('') || '<span class="muted">Sin tools</span>';
+      } catch (e) {
+        $('mcpStatusBadge').textContent = '● Offline';
+        $('mcpStatusBadge').className = 't-right badge err';
+      }
+      await refreshMcpSwarmModels();
+    }
+    async function refreshMcpSwarmModels() {
+      try {
+        const res = await _mcpRpc('tools/call', { name: 'swarm_list_models', arguments: { include_offline: false } });
+        const txt = (res.result && res.result.content && res.result.content[0] && res.result.content[0].text) || '{}';
+        const snap = JSON.parse(txt);
+        const models = snap.routable_models || [];
+        $('mcpLiveModelsCount').textContent = String(models.length);
+        const sel = $('mcpTestModel');
+        const prev = sel.value;
+        sel.innerHTML = models.length
+          ? models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('')
+          : '<option value="">No hay modelos activos en el swarm</option>';
+        if (prev && models.includes(prev)) sel.value = prev;
+        $('mcpTestOutput').textContent = txt;
+      } catch (e) {
+        $('mcpTestOutput').textContent = `Error consultando swarm_list_models: ${e.message || e}`;
+      }
+    }
+    async function testMcpAsk() {
+      const model = $('mcpTestModel').value;
+      const prompt = $('mcpTestPrompt').value.trim();
+      if (!model || !prompt) {
+        $('mcpTestOutput').textContent = 'Selecciona un modelo y escribe un prompt.';
+        return;
+      }
+      const btn = $('btnMcpTestAsk');
+      btn.disabled = true;
+      $('mcpTestOutput').textContent = `Ejecutando swarm_ask en ${model}…`;
+      try {
+        const res = await _mcpRpc('tools/call', {
+          name: 'swarm_ask',
+          arguments: { model, prompt },
+        });
+        const txt = (res.result && res.result.content && res.result.content[0] && res.result.content[0].text) || JSON.stringify(res, null, 2);
+        $('mcpTestOutput').textContent = txt;
+      } catch (e) {
+        $('mcpTestOutput').textContent = `Error en swarm_ask: ${e.message || e}`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
     $('btnRestartHub').addEventListener('click', async () => {
       if (!confirm(t('fe.restart_confirm'))) return;
       const btn = $('btnLang');
