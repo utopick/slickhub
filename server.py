@@ -7855,7 +7855,7 @@ async def test_model(req: TestPromptRequest) -> StreamingResponse:
             approx_tokens = max(chunks, round(chars / 4))
             tps = round(approx_tokens / gen_s, 1) if approx_tokens else 0.0
             # ponytail: reuse the token-event path so the GPU tab efficiency chart gets data
-            await _record_token_event(req.formula or "hub", req.model, 0, approx_tokens, gen_s, tps)
+            await asyncio.to_thread(_record_token_event, req.formula or "hub", req.model, 0, approx_tokens, gen_s, tps)
             await asyncio.to_thread(
                 _record_request_event,
                 agent="Benchmark",

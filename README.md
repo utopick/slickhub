@@ -18,6 +18,8 @@
 
 <p align="center">
   <a href="#features">Features</a> &nbsp; · &nbsp;
+  <a href="#architecture">Architecture</a> &nbsp; · &nbsp;
+  <a href="#swarm-lan--internode-testing">Swarm &amp; Testing</a> &nbsp; · &nbsp;
   <a href="#quick-start">Quick Start</a> &nbsp; · &nbsp;
   <a href="#supported-engines--ports">Engines</a> &nbsp; · &nbsp;
   <a href="#configuration">Configuration</a>
@@ -32,13 +34,43 @@
 - **Model Catalog & Resumable Downloads** — Curated models with hardware-fit tags based on your **VRAM**, **RAM**, and **disk speed** (`NVMe` / `SSD` / `HDD`), plus a `★ Recommended` tab. Hybrid **Pirate Face (BitTorrent) + HuggingFace HTTP** downloads with auto-resume.
 - **OpenAI-Compatible Proxy (`/v1`)** — Built-in proxy with configurable **anti-loop & thinking-budget guard** (`presence_penalty`, `avoid_greedy`, `disable_thinking`, `concise_prompt`, repetition detection).
 - **Agent Sync** — Auto-sync models to **Pi Coding Agent** (`~/.pi/agent/models.json`) and **Hermes Agent** (`~/.hermes/config.yaml`), with a toggle to route through the Hub proxy (`:8765/v1`).
-- **Swarm LAN** — Discover and pair other `SlickHub` nodes on your LAN via UDP beacon + PIN pairing to share models.
+- **Swarm LAN & MCP Server (`/mcp`)** — Discover and pair other `SlickHub` nodes on your LAN via UDP beacon (`:47831`) + rotating 4-digit PIN pairing, share models as `<peer>/<model>`, and expose live `swarm_list_models` / `swarm_ask` tools over StreamableHTTP MCP.
+- **Two-Mode Swarm Quick Testing** — Verify both individual model health (**Direct test — 1 node**) and real cross-machine communication (**Internode dialog — A ↔ B**) directly from the **Swarm** tab.
 
 ---
 
-## Screenshot
+## Architecture
+
+![SlickHub Hexagonal Control Plane](docs/assets/diagrams/architecture-overview.svg)
+
+See [docs/architecture.md](docs/architecture.md) for the full hexagonal layout, domain boundaries, and module map.
+
+---
+
+## Swarm LAN & Internode Testing
+
+![Swarm Discovery, Pairing & Internode Dialog](docs/assets/diagrams/swarm-internode-flow.svg)
+
+1. **Zero-broker LAN Discovery & Pairing**
+   - Nodes broadcast a UDP beacon on port `:47831` every 5 seconds (peers expire after 25 seconds).
+   - Pairing uses a rotating **4-digit PIN** (`10s` TTL, max `5` attempts per window, single-use) that exchanges a shared 256-bit Bearer token.
+   - Paired peer models are automatically routed through `:8765/v1` using `<peer_name>/<model_id>`.
+
+2. **Two Distinct Quick Tests (`Swarm → ⚡ Quick Test`)**
+   - **Direct test (1 node)** — Sends a streaming prompt via `/api/test` → `/v1/chat/completions` to any local or remote Swarm model, showing `TTFT`, `tok/s`, `tokens`, and total latency. The same **`swarm (Swarm Proxy /v1)`** endpoint is also available in **Benchmark & Agents** for persistent efficiency comparisons.
+   - **Internode dialog (A ↔ B)** — Selects two Swarm models (defaulting to a local model and a remote `<peer>/<model>` when paired) and runs a live multi-turn conversation (`2–10` turns) through `/v1/chat/completions` with role swapping, `X-Hub-No-Think: 1`, `X-Hub-Agent: Swarm-Dialog`, streaming bubbles, per-turn latency/throughput metrics, and an instant **Stop** button (`AbortController`).
+
+3. **MCP Server (`/mcp`)**
+   - StreamableHTTP JSON-RPC 2.0 endpoint exposing `swarm_list_models` and `swarm_ask` so Hermes, Pi, or other MCP clients can discover new nodes and delegate prompts dynamically without restarting.
+
+---
+
+## Screenshots
 
 ![SlickHub — Benchmark & Agents](docs/screenshots/agents.png)
+
+> [!TIP]
+> The editorial diagrams above live in `docs/assets/diagrams/` as crisp SVGs matching the SlickHub dark cockpit palette (`#080b10` / `#0f141e` / `#3ce5b4` / `#3b82f6` / `#f5b951`).
 
 ---
 
@@ -117,5 +149,7 @@ For architecture and Mermaid diagrams, see [docs/architecture.md](docs/architect
 ---
 
 ## Anti-Loop Proxy (`/v1`)
+
+![OpenAI Proxy & Anti-Loop Pipeline](docs/assets/diagrams/proxy-antiloop-flow.svg)
 
 Enable **"Route through Hub proxy (`:8765/v1`)"** in **Benchmark & Agents** and re-sync **Pi** / **Hermes** so requests pass through `/v1/chat/completions` on the Hub instead of hitting the engine directly. Configure `presence_penalty`, `avoid_greedy`, `disable_thinking`, `concise_prompt`, and repetition limits under **Settings**.

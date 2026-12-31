@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 640" width="1120" height="640" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+  <defs>
+    <radialGradient id="bgS1" cx="15%" cy="10%" r="55%">
+      <stop offset="0%" stop-color="#f5b951" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#080b10" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bgS2" cx="85%" cy="80%" r="50%">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.13"/>
+      <stop offset="100%" stop-color="#080b10" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="hexGridS" width="48" height="41.57" patternUnits="userSpaceOnUse">
+      <polygon points="24,1 47,11 47,30.5 24,40.5 1,30.5 1,11" fill="none" stroke="#152033" stroke-width="0.7" opacity="0.5"/>
+    </pattern>
+    <marker id="aMint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#3ce5b4"/>
+    </marker>
+    <marker id="aCobalt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#3b82f6"/>
+    </marker>
+    <marker id="aAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f5b951"/>
+    </marker>
+  </defs>
+
+  <rect width="1120" height="640" rx="14" fill="#080b10"/>
+  <rect width="1120" height="640" rx="14" fill="url(#bgS1)"/>
+  <rect width="1120" height="640" rx="14" fill="url(#bgS2)"/>
+  <rect width="1120" height="640" rx="14" fill="url(#hexGridS)"/>
+  <rect x="0.5" y="0.5" width="1119" height="639" rx="13.5" fill="none" stroke="#1e283b"/>
+
+  <!-- Header -->
+  <g transform="translate(36, 30)">
+    <circle cx="6" cy="11" r="4" fill="#f5b951"/>
+    <text x="18" y="15" fill="#7f8ea8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="11" font-weight="600" letter-spacing="1.2">SWARM LAN · PAIRING &amp; INTERNODE TESTING</text>
+    <text x="0" y="42" fill="#eaf0f8" font-size="22" font-weight="700" letter-spacing="-0.02em">Discovery, Pairing &amp; Internode Dialog (A ↔ B)</text>
+    <text x="0" y="62" fill="#7f8ea8" font-size="12.5">Two distinct verification flows: single-node streaming check and live multi-turn dialog across paired Swarm peers</text>
+  </g>
+
+  <line x1="36" y1="108" x2="1084" y2="108" stroke="#1e283b"/>
+
+  <!-- Top Band: Discovery & Pairing -->
+  <g transform="translate(36, 128)">
+    <rect width="1048" height="176" rx="10" fill="#0d121c" stroke="#1e283b"/>
+    <text x="18" y="24" fill="#f5b951" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10" font-weight="700" letter-spacing="1.1">PHASE 1 · ZERO-BROKER LAN DISCOVERY &amp; PIN PAIRING</text>
+
+    <!-- Node A Hex Card -->
+    <g transform="translate(22, 42)">
+      <rect width="230" height="114" rx="8" fill="#0f141e" stroke="#3ce5b4" stroke-opacity="0.55"/>
+      <text x="16" y="24" fill="#3ce5b4" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="11" font-weight="700">NODE A · LOCAL HUB</text>
+      <text x="16" y="44" fill="#eaf0f8" font-size="12.5" font-weight="700">SlickHub (:8765)</text>
+      <text x="16" y="64" fill="#94a3b8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10">model: qwen3-8b (local)</text>
+      <text x="16" y="82" fill="#7f8ea8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5">POST /api/swarm/pair/initiate</text>
+      <text x="16" y="99" fill="#3ce5b4" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5">Stores peer token in peers.json</text>
+    </g>
+
+    <!-- Step 1: UDP Beacon -->
+    <g transform="translate(292, 46)">
+      <rect width="464" height="30" rx="6" fill="#131c2e" stroke="#2a3954"/>
+      <text x="232" y="19" fill="#f5b951" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10.5" text-anchor="middle">1 · UDP Broadcast Beacon (:47831) every 5s · expires 25s</text>
+    </g>
+    <line x1="252" y1="61" x2="290" y2="61" stroke="#f5b951" stroke-width="1.5" marker-end="url(#aAmber)"/>
+    <line x1="756" y1="61" x2="794" y2="61" stroke="#f5b951" stroke-width="1.5" marker-end="url(#aAmber)"/>
+
+    <!-- Step 2: PIN Exchange -->
+    <g transform="translate(292, 86)">
+      <rect width="464" height="30" rx="6" fill="#131c2e" stroke="#3b82f6" stroke-opacity="0.5"/>
+      <text x="232" y="19" fill="#93c5fd" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10.5" text-anchor="middle">2 · 4-digit PIN (10s TTL · max 5 attempts · single-use)</text>
+    </g>
+    <line x1="252" y1="101" x2="290" y2="101" stroke="#3b82f6" stroke-width="1.5" marker-end="url(#aCobalt)"/>
+    <line x1="756" y1="101" x2="794" y2="101" stroke="#3b82f6" stroke-width="1.5" marker-end="url(#aCobalt)"/>
+
+    <!-- Step 3: Token -->
+    <g transform="translate(292, 126)">
+      <rect width="464" height="30" rx="6" fill="#0d1f1a" stroke="#3ce5b4" stroke-opacity="0.45"/>
+      <text x="232" y="19" fill="#3ce5b4" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10.5" text-anchor="middle">3 · Shared 256-bit Bearer Token → live /api/swarm/info (cache 5s)</text>
+    </g>
+    <line x1="794" y1="141" x2="756" y2="141" stroke="#3ce5b4" stroke-width="1.5" marker-end="url(#aMint)"/>
+    <line x1="290" y1="141" x2="252" y2="141" stroke="#3ce5b4" stroke-width="1.5" marker-end="url(#aMint)"/>
+
+    <!-- Node B Hex Card -->
+    <g transform="translate(796, 42)">
+      <rect width="230" height="114" rx="8" fill="#0f141e" stroke="#f5b951" stroke-opacity="0.55"/>
+      <text x="16" y="24" fill="#f5b951" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="11" font-weight="700">NODE B · LAN PEER</text>
+      <text x="16" y="44" fill="#eaf0f8" font-size="12.5" font-weight="700">mac-studio (:8765)</text>
+      <text x="16" y="64" fill="#94a3b8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10">model: mac-studio/qwen3-14b</text>
+      <text x="16" y="82" fill="#7f8ea8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5">POST /api/swarm/pair/accept</text>
+      <text x="16" y="99" fill="#f5b951" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5">Validates PIN &amp; emits token</text>
+    </g>
+  </g>
+
+  <!-- Bottom Band: TWO DISTINCT TEST MODES -->
+  <!-- Left: Test Mode 1 (Direct Single-Node) -->
+  <g transform="translate(36, 326)">
+    <rect width="460" height="260" rx="10" fill="#0d121c" stroke="#1e283b"/>
+    <text x="18" y="24" fill="#3ce5b4" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10" font-weight="700" letter-spacing="1.1">TEST MODE 1 · DIRECT TEST (1 NODE)</text>
+    <text x="18" y="44" fill="#eaf0f8" font-size="14" font-weight="700">Prueba directa (1 nodo)</text>
+    <text x="18" y="62" fill="#7f8ea8" font-size="11">Quick health check &amp; throughput baseline on any Swarm model</text>
+
+    <g transform="translate(18, 82)">
+      <rect width="128" height="44" rx="7" fill="#0f141e" stroke="#2a3954"/>
+      <text x="64" y="20" fill="#eaf0f8" font-size="11" font-weight="600" text-anchor="middle">Swarm UI</text>
+      <text x="64" y="34" fill="#7f8ea8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5" text-anchor="middle">POST /api/test</text>
+
+      <line x1="128" y1="22" x2="152" y2="22" stroke="#3b82f6" stroke-width="1.5" marker-end="url(#aCobalt)"/>
+
+      <rect x="154" y="0" width="128" height="44" rx="7" fill="#0f141e" stroke="#3b82f6" stroke-opacity="0.6"/>
+      <text x="218" y="20" fill="#93c5fd" font-size="11" font-weight="600" text-anchor="middle">Hub Proxy</text>
+      <text x="218" y="34" fill="#7f8ea8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5" text-anchor="middle">:8765/v1</text>
+
+      <line x1="282" y1="22" x2="306" y2="22" stroke="#3ce5b4" stroke-width="1.5" marker-end="url(#aMint)"/>
+
+      <rect x="308" y="0" width="116" height="44" rx="7" fill="#0f141e" stroke="#3ce5b4" stroke-opacity="0.55"/>
+      <text x="366" y="20" fill="#3ce5b4" font-size="11" font-weight="600" text-anchor="middle">Target Model</text>
+      <text x="366" y="34" fill="#7f8ea8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5" text-anchor="middle">local or peer</text>
+    </g>
+
+    <g transform="translate(18, 146)">
+      <rect width="424" height="92" rx="7" fill="#090e17" stroke="#1e283b"/>
+      <text x="14" y="22" fill="#3ce5b4" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10.5">● Streaming response &amp; metrics</text>
+      <text x="14" y="42" fill="#cbd5e1" font-size="11">"I'm Qwen, and yes, I'm operational and ready to help!"</text>
+      <g transform="translate(14, 58)" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10">
+        <rect x="0" y="0" width="82" height="22" rx="4" fill="#131c2e"/><text x="41" y="15" fill="#eaf0f8" text-anchor="middle">TTFT ms</text>
+        <rect x="90" y="0" width="82" height="22" rx="4" fill="#131c2e"/><text x="131" y="15" fill="#3ce5b4" text-anchor="middle">tok/s</text>
+        <rect x="180" y="0" width="76" height="22" rx="4" fill="#131c2e"/><text x="218" y="15" fill="#eaf0f8" text-anchor="middle">tokens</text>
+        <rect x="264" y="0" width="132" height="22" rx="4" fill="#131c2e"/><text x="330" y="15" fill="#93c5fd" text-anchor="middle">→ SQLite telemetry</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- Right: Test Mode 2 (Internode Dialog A <-> B) -->
+  <g transform="translate(516, 326)">
+    <rect width="568" height="260" rx="10" fill="#0d121c" stroke="#3b82f6" stroke-opacity="0.5"/>
+    <text x="18" y="24" fill="#93c5fd" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10" font-weight="700" letter-spacing="1.1">TEST MODE 2 · INTERNODE DIALOG (A ↔ B)</text>
+    <text x="18" y="44" fill="#eaf0f8" font-size="14" font-weight="700">Diálogo internodos (A ↔ B)</text>
+    <text x="18" y="62" fill="#7f8ea8" font-size="11">Live multi-turn conversation between two Swarm models via /v1/chat/completions</text>
+
+    <!-- Turn bubbles -->
+    <g transform="translate(18, 78)">
+      <!-- Turn 1 (A) -->
+      <rect x="0" y="0" width="320" height="44" rx="7" fill="#0d1f1a" stroke="#3ce5b4" stroke-opacity="0.45"/>
+      <text x="12" y="17" fill="#3ce5b4" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5" font-weight="700">#1 · NODE A · local/qwen3-8b</text>
+      <text x="12" y="33" fill="#cbd5e1" font-size="10.5">"Hi from Node A. What machine are you running on?"</text>
+      <text x="332" y="26" fill="#64748b" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9">TTFT · tok/s</text>
+
+      <!-- Turn 2 (B) -->
+      <rect x="212" y="54" width="320" height="44" rx="7" fill="#101b30" stroke="#3b82f6" stroke-opacity="0.5"/>
+      <text x="224" y="71" fill="#93c5fd" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5" font-weight="700">#2 · NODE B · mac-studio/qwen3-14b</text>
+      <text x="224" y="87" fill="#cbd5e1" font-size="10.5">"Hello Node A! I'm replying over LAN from mac-studio."</text>
+      <text x="122" y="80" fill="#64748b" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9">LAN Bearer →</text>
+
+      <!-- Turn 3 (A) -->
+      <rect x="0" y="108" width="320" height="44" rx="7" fill="#0d1f1a" stroke="#3ce5b4" stroke-opacity="0.45"/>
+      <text x="12" y="125" fill="#3ce5b4" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5" font-weight="700">#3 · NODE A · local/qwen3-8b</text>
+      <text x="12" y="141" fill="#cbd5e1" font-size="10.5">"Confirmed! Round-trip roles swapped cleanly."</text>
+      <text x="332" y="134" fill="#64748b" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9">2–10 turns</text>
+    </g>
+
+    <!-- Bottom pill -->
+    <g transform="translate(18, 236)" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5" fill="#7f8ea8">
+      <text x="0" y="8">Header: X-Hub-Agent: Swarm-Dialog · Role swap per turn · Live SSE · AbortController stop</text>
+    </g>
+  </g>
+
+  <!-- Footer -->
+  <text x="36" y="614" fill="#475569" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10">SlickHub Swarm · Works alongside MCP (/mcp) tools: swarm_list_models &amp; swarm_ask</text>
+  <text x="1084" y="614" fill="#475569" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10" text-anchor="end">docs/assets/diagrams/swarm-internode-flow.svg</text>
+</svg>

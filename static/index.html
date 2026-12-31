@@ -1924,6 +1924,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
           </div>
           <div class="swarm-hud-pills">
             <span class="badge ok mono" id="swarmLivePill">● Live</span>
+            <button class="swarm-toggle" id="btnSwarmQuickTest" type="button" onclick="openSwarmQuickTest()" data-i18n="swarm.quick_test_btn">⚡ Prueba rápida</button>
             <button class="swarm-toggle active" id="btnSwarmToggleFlow" type="button" data-i18n="swarm.token_flow">⇄ Flujo de Tokens</button>
             <button class="swarm-toggle active" id="btnSwarmToggleLat" type="button" data-i18n="swarm.toggle_latencies">◷ Latencias</button>
             <button class="swarm-toggle" id="btnSwarmResetView" type="button" data-i18n="swarm.reset_view">↻ Reset Vista</button>
@@ -2093,6 +2094,55 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
     </div>
   </div>
 
+  <div class="modal-backdrop" id="swarmQuickTestModal" onclick="if(event.target===this) closeSwarmQuickTest()">
+    <div class="modal-box" style="max-width:700px;width:94vw">
+      <div class="modal-title" data-i18n="swarm.quick_test_title">⚡ Prueba rápida del Swarm</div>
+      <div class="row" style="gap:6px;margin:8px 0 10px;border-bottom:1px solid var(--border);padding-bottom:8px">
+        <button class="subtab active" id="swarmQtTabSingle" type="button" onclick="switchSwarmQtTab('single')" data-i18n="swarm.quick_test_tab_single">Prueba directa (1 nodo)</button>
+        <button class="subtab" id="swarmQtTabPair" type="button" onclick="switchSwarmQtTab('pair')" data-i18n="swarm.quick_test_tab_pair">Diálogo internodos (A ↔ B)</button>
+        <button class="sm t-right" type="button" onclick="refreshSwarmQuickTestModels()" title="Refrescar modelos">↻</button>
+      </div>
+
+      <!-- Modo 1: Prueba directa (1 nodo) -->
+      <div id="swarmQtPaneSingle">
+        <div class="muted" style="font-size:11.5px;margin-bottom:8px" data-i18n="swarm.quick_test_sub">Envía un prompt en streaming a través del proxy /v1 del Hub hacia cualquier nodo local o peer emparejado.</div>
+        <div class="row" style="margin-bottom:8px;gap:6px;flex-wrap:wrap">
+          <select id="swarmQtModel" style="flex:1;min-width:220px"></select>
+          <input id="swarmQtMaxTokens" type="number" value="128" min="16" max="2048" style="width:74px" title="Max tokens" />
+          <button class="mint-btn" id="btnSwarmQtRun" type="button" onclick="runSwarmQuickTest()" data-i18n="swarm.quick_test_run">▶ Probar</button>
+        </div>
+        <input id="swarmQtPrompt" style="width:100%;margin-bottom:8px" value="Responde en una frase breve: ¿qué modelo eres y estás operativo?" placeholder="Prompt de prueba… (Ctrl+Enter ejecuta)" data-i18n-value="swarm.quick_test_prompt_default" data-i18n-placeholder="swarm.quick_test_prompt_placeholder" />
+        <div class="console" id="swarmQtOutput" style="min-height:130px;max-height:260px;overflow:auto;margin-bottom:8px" data-i18n="swarm.quick_test_hint">Selecciona un modelo del Swarm y pulsa Probar.</div>
+        <div class="metrics-strip" id="swarmQtMetrics" style="margin-top:0;border-top:none;padding-top:0;min-height:20px"></div>
+      </div>
+
+      <!-- Modo 2: Diálogo internodos (A ↔ B) -->
+      <div id="swarmQtPanePair" style="display:none">
+        <div class="muted" style="font-size:11.5px;margin-bottom:8px" data-i18n="swarm.quick_test_pair_sub">Comprueba la comunicación real entre dos nodos del Swarm haciendo que conversen entre sí a través del proxy /v1.</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:6px;align-items:end;margin-bottom:8px">
+          <div class="field"><label data-i18n="swarm.quick_test_node_a">Nodo A</label><select id="swarmQtModelA" style="width:100%"></select></div>
+          <div class="field"><label data-i18n="swarm.quick_test_node_b">Nodo B</label><select id="swarmQtModelB" style="width:100%"></select></div>
+          <div class="field"><label data-i18n="swarm.quick_test_turns">Turnos</label><input id="swarmQtTurns" type="number" value="4" min="2" max="10" style="width:64px" /></div>
+        </div>
+        <div class="row" style="gap:6px;margin-bottom:8px">
+          <input id="swarmQtTopic" class="grow" value="Preséntate brevemente indicando en qué máquina crees estar y hazle una pregunta corta al otro nodo." placeholder="Tema o mensaje inicial para arrancar el diálogo…" data-i18n-value="swarm.quick_test_topic_default" data-i18n-placeholder="swarm.quick_test_topic_placeholder" />
+          <button class="mint-btn" id="btnSwarmQtPairRun" type="button" onclick="runSwarmInternodeDialog()" data-i18n="swarm.quick_test_pair_run">▶ Iniciar diálogo</button>
+          <button class="sm danger" id="btnSwarmQtPairStop" type="button" onclick="stopSwarmInternodeDialog()" style="display:none" data-i18n="swarm.quick_test_pair_stop">■ Detener</button>
+        </div>
+        <div class="muted" id="swarmQtPairWarn" style="font-size:10.5px;color:var(--amber);margin-bottom:6px;display:none"></div>
+        <div id="swarmQtPairTranscript" class="scroll-y" style="min-height:150px;max-height:300px;display:flex;flex-direction:column;gap:8px;padding:10px;background:#0a0f18;border:1px solid var(--border);border-radius:8px;margin-bottom:8px">
+          <span class="muted" style="font-size:11.5px" data-i18n="swarm.quick_test_pair_hint">Elige Nodo A y Nodo B y pulsa Iniciar diálogo para comprobar la comunicación internodos.</span>
+        </div>
+        <div class="metrics-strip" id="swarmQtPairMetrics" style="margin-top:0;border-top:none;padding-top:0;min-height:20px"></div>
+      </div>
+
+      <div class="modal-actions" style="justify-content:space-between">
+        <button type="button" id="btnSwarmQtOpenBench" onclick="openSwarmModelInBench()" data-i18n="swarm.quick_test_open_bench">Abrir en Benchmark</button>
+        <button type="button" onclick="closeSwarmQuickTest()" data-i18n="common.close">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-backdrop" id="deleteModelModal" onclick="if(event.target===this) closeDeleteModelModal()">
     <div class="modal-box" style="max-width:440px">
       <div class="modal-title" style="color:var(--red)" data-i18n="models.delete_title">🗑 Eliminar modelo del disco</div>
@@ -2179,6 +2229,8 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
     const HIST_LEN = 32;
     const hist = { cpu: [], ram: [], gpu: [], iops: [] };
     let cachedEndpoints = [];
+    let _testBenchEndpoints = [];
+    let _swarmStatusCache = null;
     let currentHfRepo = '';
     let activeAgentTab = 'hermes';
     let activeSubTab = 'catalog';
@@ -2565,6 +2617,11 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         const d = await (await fetch('/api/models')).json();
         window._modelsCache = d;
         cachedEndpoints = d.endpoints || [];
+        try {
+          const swR = await fetch('/api/swarm/status');
+          if (swR.ok) _swarmStatusCache = await swR.json();
+        } catch (e) { /* swarm optional */ }
+        _testBenchEndpoints = _buildTestBenchEndpoints(cachedEndpoints, _swarmStatusCache);
 
         const loc = d.local || { models: [], total_human: '0 B' };
         setText('navModelsCount', String(loc.models.length));
@@ -2583,14 +2640,14 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         renderRack();
         renderLocalCards();
 
-        // Dropdown del test bench
+        // Dropdown del test bench (incluye Swarm Proxy /v1)
         const sel = $('testEndpoint');
         const prev = sel.value;
-        sel.innerHTML = cachedEndpoints.map((ep, i) => `
+        sel.innerHTML = _testBenchEndpoints.map((ep, i) => `
           <option value="${i}">${ep.online ? '● ' : '○ '}${esc(ep.formula)} (${esc(ep.name)})</option>`).join('');
         if (prev && sel.options[prev]) sel.value = prev;
         else {
-          const firstOn = cachedEndpoints.findIndex(e => e.online);
+          const firstOn = _testBenchEndpoints.findIndex(e => e.online);
           if (firstOn >= 0) sel.value = firstOn;
         }
         syncModelsDropdown();
@@ -2707,9 +2764,50 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
       if (lm) unloadModel(lm.formula, lm.id);
     });
 
+    function _collectSwarmModels(endpoints, swarmStatus) {
+      const models = [];
+      const seen = new Set();
+      const push = m => {
+        const s = String(m || '').trim();
+        if (!s || seen.has(s.toLowerCase())) return;
+        seen.add(s.toLowerCase());
+        models.push(s);
+      };
+      const peers = (swarmStatus && swarmStatus.paired_peers) || _swarmPaired || [];
+      peers.forEach(p => {
+        const lv = p && p.live;
+        if (!lv || !lv.online) return;
+        const pname = String(p.name || p.id || '').trim();
+        if (!pname) return;
+        (lv.models || []).forEach(rm => {
+          const mid = typeof rm === 'string' ? rm : (rm && rm.id);
+          if (mid) push(`${pname}/${mid}`);
+        });
+      });
+      (endpoints || []).forEach(ep => {
+        if (!ep || !ep.online) return;
+        (ep.models || []).forEach(push);
+      });
+      return models;
+    }
+
+    function _buildTestBenchEndpoints(endpoints, swarmStatus) {
+      const list = (endpoints || []).slice();
+      const swarmModels = _collectSwarmModels(list, swarmStatus);
+      list.push({
+        name: 'Swarm Proxy /v1',
+        formula: 'swarm',
+        base_url: `${window.location.origin}/v1`,
+        online: swarmModels.length > 0,
+        models: swarmModels,
+      });
+      return list;
+    }
+
     function syncModelsDropdown() {
+      const list = _testBenchEndpoints.length ? _testBenchEndpoints : cachedEndpoints;
       const idx = parseInt($('testEndpoint').value || '0', 10);
-      const ep = cachedEndpoints[idx];
+      const ep = list[idx];
       const mSel = $('testModel');
       if (ep?.models?.length) {
         mSel.innerHTML = ep.models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
@@ -4280,10 +4378,11 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
     });
 
     async function runTest() {
-      const btn = $('btnLang');
+      const btn = $('btnRunTest');
       const out = $('testOutput');
+      const epList = _testBenchEndpoints.length ? _testBenchEndpoints : cachedEndpoints;
       const epIdx = parseInt($('testEndpoint').value || '0', 10);
-      const ep = cachedEndpoints[epIdx];
+      const ep = epList[epIdx];
       if (!ep) { out.innerHTML = `<div class="lc-err">${esc(t('bench.no_endpoint'))}</div>`; return; }
       const model = $('testModel').value || (ep.models && ep.models[0]) || '';
       if (!model) { out.innerHTML = `<div class="lc-err">${esc(t('bench.no_models'))}</div>`; return; }
@@ -6186,16 +6285,359 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
 
       const act = $('swarmInspActions');
       if (act) {
+        const firstChip = (n.chips && n.chips.length) ? n.chips[0] : '';
         if (n.kind === 'engine' && n.engineId) {
           act.innerHTML = `<button class="sm ${n.running ? 'danger' : 'mint-btn'}" type="button" onclick="swarmToggleEngine('${esc(n.engineId)}', ${!n.running})">${n.running ? '■ ' + esc(t('swarm.stop')) : '▶ ' + esc(t('swarm.start'))}</button>
+            ${n.running && firstChip ? `<button class="sm" type="button" onclick="openSwarmQuickTest('${esc(firstChip)}')">${esc(t('swarm.quick_test_btn'))}</button>` : ''}
             <button class="sm" type="button" onclick="switchTab('bench')">${esc(t('swarm.test_bench'))}</button>`;
         } else if (n.kind === 'peer' && n.peerIdx != null) {
-          act.innerHTML = `<button class="sm danger" type="button" onclick="unpairSwarm(${n.peerIdx})">${esc(t('swarm.unpair_peer'))}</button>
-            <button class="sm" type="button" onclick="switchTab('bench')">${esc(t('swarm.test_bench'))}</button>`;
+          const peer = _swarmPaired[n.peerIdx];
+          const peerModel = (peer && firstChip) ? `${peer.name || peer.id}/${firstChip}` : '';
+          act.innerHTML = `${n.active && peerModel ? `<button class="sm mint-btn" type="button" onclick="openSwarmQuickTest('${esc(peerModel)}')">${esc(t('swarm.quick_test_btn'))}</button>` : ''}
+            <button class="sm danger" type="button" onclick="unpairSwarm(${n.peerIdx})">${esc(t('swarm.unpair_peer'))}</button>
+            <button class="sm" type="button" onclick="openSwarmModelInBench('${esc(peerModel)}')">${esc(t('swarm.test_bench'))}</button>`;
         } else {
-          act.innerHTML = `<button class="sm" type="button" onclick="switchTab('engines')">${esc(t('swarm.manage_engines'))}</button>
+          act.innerHTML = `<button class="sm mint-btn" type="button" onclick="openSwarmQuickTest()">${esc(t('swarm.quick_test_btn'))}</button>
+            <button class="sm" type="button" onclick="switchTab('engines')">${esc(t('swarm.manage_engines'))}</button>
             <button class="sm" type="button" onclick="switchTab('models')">${esc(t('swarm.view_models'))}</button>`;
         }
+      }
+    }
+
+    let _swarmQtAbort = null;
+
+    function switchSwarmQtTab(mode) {
+      const isPair = mode === 'pair';
+      const pSingle = $('swarmQtPaneSingle'), pPair = $('swarmQtPanePair');
+      const tSingle = $('swarmQtTabSingle'), tPair = $('swarmQtTabPair');
+      const bBench = $('btnSwarmQtOpenBench');
+      if (pSingle) pSingle.style.display = isPair ? 'none' : '';
+      if (pPair) pPair.style.display = isPair ? '' : 'none';
+      if (tSingle) tSingle.classList.toggle('active', !isPair);
+      if (tPair) tPair.classList.toggle('active', isPair);
+      if (bBench) bBench.style.display = isPair ? 'none' : '';
+    }
+
+    async function refreshSwarmQuickTestModels(preferredModel) {
+      const sel = $('swarmQtModel');
+      const selA = $('swarmQtModelA');
+      const selB = $('swarmQtModelB');
+      if (!sel && !selA && !selB) return;
+      const prev = preferredModel || (sel && sel.value) || '';
+      const prevA = (selA && selA.value) || '';
+      const prevB = (selB && selB.value) || '';
+      try {
+        const [swRes, modRes] = await Promise.all([fetch('/api/swarm/status'), fetch('/api/models')]);
+        if (swRes.ok) {
+          const sw = await swRes.json();
+          _swarmStatusCache = sw;
+          _swarmPaired = sw.paired_peers || _swarmPaired;
+        }
+        if (modRes.ok) {
+          const md = await modRes.json();
+          window._modelsCache = md;
+          cachedEndpoints = md.endpoints || cachedEndpoints;
+        }
+      } catch (e) { console.error('refreshSwarmQuickTestModels:', e); }
+      const models = _collectSwarmModels(cachedEndpoints, _swarmStatusCache);
+      const opts = models.length
+        ? models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('')
+        : `<option value="">${esc(t('swarm.quick_test_no_models'))}</option>`;
+      if (sel) {
+        sel.innerHTML = opts;
+        if (prev && models.includes(prev)) sel.value = prev;
+      }
+      if (selA && selB) {
+        selA.innerHTML = opts;
+        selB.innerHTML = opts;
+        if (models.length) {
+          if (preferredModel && models.includes(preferredModel)) {
+            selA.value = preferredModel;
+          } else if (prevA && models.includes(prevA)) {
+            selA.value = prevA;
+          } else {
+            const firstLocal = models.find(m => !m.includes('/'));
+            selA.value = firstLocal || models[0];
+          }
+          if (prevB && models.includes(prevB) && prevB !== selA.value) {
+            selB.value = prevB;
+          } else {
+            const other = models.find(m => m !== selA.value && m.includes('/'))
+              || models.find(m => m !== selA.value)
+              || selA.value;
+            selB.value = other;
+          }
+        }
+        _updateSwarmPairWarn();
+      }
+    }
+
+    function _updateSwarmPairWarn() {
+      const w = $('swarmQtPairWarn');
+      const a = $('swarmQtModelA')?.value || '';
+      const b = $('swarmQtModelB')?.value || '';
+      if (!w) return;
+      if (a && b && a === b) {
+        w.textContent = t('swarm.quick_test_pair_same_warn');
+        w.style.display = '';
+      } else {
+        w.style.display = 'none';
+      }
+    }
+
+    function openSwarmQuickTest(preferredModel, mode) {
+      const m = $('swarmQuickTestModal');
+      if (m) m.classList.add('open');
+      setHtml('swarmQtMetrics', '');
+      switchSwarmQtTab(mode || 'single');
+      refreshSwarmQuickTestModels(preferredModel || '');
+    }
+
+    function closeSwarmQuickTest() {
+      stopSwarmInternodeDialog();
+      const m = $('swarmQuickTestModal');
+      if (m) m.classList.remove('open');
+    }
+
+    function stopSwarmInternodeDialog() {
+      if (_swarmQtAbort) {
+        _swarmQtAbort.abort();
+        _swarmQtAbort = null;
+      }
+    }
+
+    async function _streamSwarmChat(model, messages, maxTokens, signal, onDelta) {
+      const t0 = performance.now();
+      let ttftMs = null, text = '', reasoning = '', chunks = 0;
+      const resp = await fetch('/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Hub-Agent': 'Swarm-Dialog',
+          'X-Hub-No-Think': '1',
+        },
+        signal,
+        body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature: 0.4, stream: true }),
+      });
+      if (!resp.ok) {
+        const errTxt = await resp.text();
+        throw new Error(`HTTP ${resp.status}: ${errTxt.slice(0, 220)}`);
+      }
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() || '';
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (payload === '[DONE]') continue;
+          let pkt;
+          try { pkt = JSON.parse(payload); } catch (e) { continue; }
+          const deltaObj = pkt.choices?.[0]?.delta || {};
+          const d = deltaObj.content || '';
+          const r = deltaObj.reasoning_content || deltaObj.reasoning || '';
+          if (d || r) {
+            if (ttftMs == null) ttftMs = performance.now() - t0;
+            if (d) text += d;
+            if (r) reasoning += r;
+            chunks++;
+            if (onDelta) onDelta(text || reasoning);
+          }
+        }
+      }
+      const finalText = (text || reasoning).trim();
+      const totalMs = performance.now() - t0;
+      const genS = Math.max((totalMs - (ttftMs || 0)) / 1000, 0.001);
+      const approxTok = Math.max(chunks, Math.round(finalText.length / 4));
+      return { text: finalText, ttftMs, totalMs, tokens: approxTok, tokS: approxTok / genS };
+    }
+
+    async function runSwarmInternodeDialog() {
+      const modelA = $('swarmQtModelA')?.value || '';
+      const modelB = $('swarmQtModelB')?.value || '';
+      const box = $('swarmQtPairTranscript');
+      const metrics = $('swarmQtPairMetrics');
+      const btnRun = $('btnSwarmQtPairRun');
+      const btnStop = $('btnSwarmQtPairStop');
+      if (!modelA || !modelB) {
+        if (box) box.innerHTML = `<div class="lc-err">${esc(t('swarm.quick_test_no_models'))}</div>`;
+        return;
+      }
+      _updateSwarmPairWarn();
+      const turns = Math.max(2, Math.min(10, parseInt($('swarmQtTurns')?.value || '4', 10) || 4));
+      const topic = ($('swarmQtTopic')?.value || '').trim() || t('swarm.quick_test_topic_default');
+
+      stopSwarmInternodeDialog();
+      const abort = new AbortController();
+      _swarmQtAbort = abort;
+
+      if (box) box.innerHTML = '';
+      if (metrics) metrics.innerHTML = '';
+      if (btnRun) btnRun.disabled = true;
+      if (btnStop) btnStop.style.display = '';
+
+      const history = []; // [{ speaker: 'A'|'B', text: '...' }]
+      const sysPrompt = label => `Eres el Nodo ${label} dentro de un enjambre local de modelos (SlickHub Swarm). Mantén cada respuesta muy breve (1-2 frases) y en el mismo idioma que el usuario.`;
+      const tStartAll = performance.now();
+      let completedTurns = 0;
+
+      try {
+        for (let i = 0; i < turns; i++) {
+          if (abort.signal.aborted) break;
+          const isA = (i % 2 === 0);
+          const speaker = isA ? 'A' : 'B';
+          const model = isA ? modelA : modelB;
+          const toneColor = isA ? 'var(--mint)' : '#93c5fd';
+          const borderCol = isA ? 'rgba(60,229,180,0.35)' : 'rgba(59,130,246,0.35)';
+
+          // Build perspective-specific messages so each node sees the other as "user"
+          const msgs = [{ role: 'system', content: sysPrompt(speaker) }];
+          if (history.length === 0) {
+            msgs.push({ role: 'user', content: topic });
+          } else {
+            history.forEach(h => {
+              msgs.push({ role: h.speaker === speaker ? 'assistant' : 'user', content: h.text });
+            });
+            if (msgs[msgs.length - 1].role !== 'user') {
+              msgs.push({ role: 'user', content: 'Continúa brevemente la conversación.' });
+            }
+          }
+
+          const bubble = document.createElement('div');
+          bubble.style.cssText = `padding:8px 10px;border-radius:8px;border:1px solid ${borderCol};background:${isA ? 'rgba(60,229,180,0.06)' : 'rgba(59,130,246,0.06)'};align-self:${isA ? 'flex-start' : 'flex-end'};max-width:88%;min-width:180px`;
+          const head = document.createElement('div');
+          head.style.cssText = 'display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:10.5px;margin-bottom:4px';
+          head.innerHTML = `<b class="mono" style="color:${toneColor};word-break:break-all">#${i + 1} · ${speaker} · ${esc(model)}</b><span class="mono muted" style="white-space:nowrap;flex-shrink:0">…</span>`;
+          const bodyEl = document.createElement('div');
+          bodyEl.style.cssText = 'font-size:12px;line-height:1.4;white-space:pre-wrap';
+          bodyEl.textContent = '…';
+          bubble.appendChild(head);
+          bubble.appendChild(bodyEl);
+          box.appendChild(bubble);
+          box.scrollTop = box.scrollHeight;
+
+          const res = await _streamSwarmChat(model, msgs, 256, abort.signal, partial => {
+            bodyEl.textContent = partial;
+            box.scrollTop = box.scrollHeight;
+          });
+          const metaEl = head.querySelector('.muted');
+          if (metaEl) metaEl.textContent = `${res.ttftMs != null ? Math.round(res.ttftMs) + 'ms' : '--'} · ${res.tokS.toFixed(1)} tok/s · ${Math.round(res.totalMs)}ms`;
+          bodyEl.textContent = res.text || '(sin contenido)';
+          history.push({ speaker, text: res.text || '(sin respuesta)' });
+          completedTurns++;
+        }
+        const totalMs = Math.round(performance.now() - tStartAll);
+        if (metrics) {
+          metrics.innerHTML = `<span style="color:var(--mint)">${esc(abort.signal.aborted ? t('swarm.quick_test_pair_stopped') : t('swarm.quick_test_pair_done', { n: completedTurns, ms: totalMs }))}</span>`;
+        }
+      } catch (e) {
+        if (e.name === 'AbortError') {
+          if (metrics) metrics.innerHTML = `<span class="muted">${esc(t('swarm.quick_test_pair_stopped'))}</span>`;
+        } else {
+          const errDiv = document.createElement('div');
+          errDiv.className = 'lc-err';
+          errDiv.textContent = `${t('common.error')}${e.message}`;
+          if (box) box.appendChild(errDiv);
+        }
+      } finally {
+        if (_swarmQtAbort === abort) _swarmQtAbort = null;
+        if (btnRun) btnRun.disabled = false;
+        if (btnStop) btnStop.style.display = 'none';
+      }
+    }
+
+    function openSwarmModelInBench(modelOverride) {
+      const targetModel = modelOverride || ($('swarmQtModel') && $('swarmQtModel').value) || '';
+      closeSwarmQuickTest();
+      _testBenchEndpoints = _buildTestBenchEndpoints(cachedEndpoints, _swarmStatusCache);
+      const sel = $('testEndpoint');
+      if (sel) {
+        sel.innerHTML = _testBenchEndpoints.map((ep, i) => `
+          <option value="${i}">${ep.online ? '● ' : '○ '}${esc(ep.formula)} (${esc(ep.name)})</option>`).join('');
+        const swarmIdx = _testBenchEndpoints.findIndex(e => e.formula === 'swarm');
+        if (swarmIdx >= 0) sel.value = String(swarmIdx);
+      }
+      syncModelsDropdown();
+      const mSel = $('testModel');
+      if (mSel && targetModel) {
+        if (!Array.from(mSel.options).some(o => o.value === targetModel)) {
+          const opt = document.createElement('option');
+          opt.value = targetModel;
+          opt.textContent = targetModel;
+          mSel.prepend(opt);
+        }
+        mSel.value = targetModel;
+      }
+      switchTab('bench');
+    }
+
+    async function runSwarmQuickTest() {
+      const btn = $('btnSwarmQtRun');
+      const out = $('swarmQtOutput');
+      const metrics = $('swarmQtMetrics');
+      const model = ($('swarmQtModel') && $('swarmQtModel').value) || '';
+      if (!model) {
+        if (out) out.innerHTML = `<div class="lc-err">${esc(t('swarm.quick_test_no_models'))}</div>`;
+        return;
+      }
+      const prompt = (($('swarmQtPrompt') && $('swarmQtPrompt').value) || '').trim() || 'Hola';
+      const maxTokens = parseInt(($('swarmQtMaxTokens') && $('swarmQtMaxTokens').value) || '128', 10) || 128;
+      if (btn) { btn.disabled = true; btn.textContent = t('swarm.quick_test_running'); }
+      if (out) out.textContent = '';
+      if (metrics) metrics.innerHTML = '';
+      const t0 = performance.now();
+      let text = '', tokens = 0, ttftMs = null, doneData = null;
+      try {
+        const resp = await fetch('/api/test', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ base_url: `${window.location.origin}/v1`, model, prompt, formula: 'swarm', max_tokens: maxTokens, temperature: 0.2, api_key: 'local' }),
+        });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const parts = buf.split('\n');
+          buf = parts.pop() || '';
+          for (const line of parts) {
+            const raw = line.trim();
+            if (!raw) continue;
+            let chunk;
+            try { chunk = JSON.parse(raw); } catch (e) { continue; }
+            if (chunk.type === 'delta') {
+              if (ttftMs == null) ttftMs = performance.now() - t0;
+              text += chunk.text || '';
+              tokens++;
+              if (out) { out.textContent = text; out.scrollTop = out.scrollHeight; }
+            } else if (chunk.type === 'error') {
+              if (out) out.innerHTML += `<div class="lc-err">${esc(t('common.error'))}${esc(chunk.message)}</div>`;
+            } else if (chunk.type === 'done') {
+              doneData = chunk;
+            }
+          }
+        }
+        if (doneData && doneData.ttft_ms != null) ttftMs = doneData.ttft_ms;
+        const tokS = doneData ? (doneData.tok_per_s || 0) : (tokens && ttftMs ? tokens / Math.max(0.001, (performance.now() - t0 - ttftMs) / 1000) : 0);
+        const finalTokens = doneData ? (doneData.tokens || tokens) : tokens;
+        setHtml('swarmQtMetrics', `
+          <span>${esc(t('bench.ttft'))} <b>${ttftMs != null ? Math.round(ttftMs) + ' ms' : '--'}</b></span>
+          <span>${esc(t('bench.speed'))} <b style="color:var(--mint)">${tokS.toFixed(1)} tok/s</b></span>
+          <span>${esc(t('bench.tokens'))} <b>${finalTokens}</b></span>
+          <span>${esc(t('bench.total'))} <b>${doneData ? (doneData.total_ms / 1000).toFixed(1) + ' s' : '--'}</b></span>
+        `);
+      } catch (e) {
+        if (out) out.innerHTML += `<div class="lc-err">${esc(t('common.error'))}${esc(e.message)}</div>`;
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = t('swarm.quick_test_run'); }
       }
     }
 
@@ -6390,6 +6832,10 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
     if ($('btnSwarmRotate')) $('btnSwarmRotate').addEventListener('click', async () => { await fetch('/api/swarm/pin/rotate', { method: 'POST' }); refreshSwarmPin(); });
     if ($('btnSwarmManual')) $('btnSwarmManual').addEventListener('click', pairSwarmManual);
     if ($('swarmPairCode')) $('swarmPairCode').addEventListener('keydown', e => { if (e.key === 'Enter') submitSwarmPair(); });
+    if ($('swarmQtPrompt')) $('swarmQtPrompt').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runSwarmQuickTest(); } });
+    if ($('swarmQtTopic')) $('swarmQtTopic').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runSwarmInternodeDialog(); } });
+    if ($('swarmQtModelA')) $('swarmQtModelA').addEventListener('change', _updateSwarmPairWarn);
+    if ($('swarmQtModelB')) $('swarmQtModelB').addEventListener('change', _updateSwarmPairWarn);
     if ($('gpuRange')) $('gpuRange').addEventListener('change', e => { _gpuRange = e.target.value; pollGpuTab(); });
     if ($('gpuTabPlSlider')) $('gpuTabPlSlider').addEventListener('input', e => { _gpuTabPlDirty = true; setText('gpuTabPlVal', `${e.target.value} W`); });
     if ($('btnGpuTabPlApply')) $('btnGpuTabPlApply').addEventListener('click', async () => {

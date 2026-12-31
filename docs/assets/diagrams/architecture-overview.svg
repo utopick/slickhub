@@ -1,0 +1,218 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 620" width="1120" height="620" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+  <defs>
+    <radialGradient id="bgGlow1" cx="18%" cy="0%" r="55%">
+      <stop offset="0%" stop-color="#2c6cb0" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#080b10" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bgGlow2" cx="86%" cy="8%" r="48%">
+      <stop offset="0%" stop-color="#3ce5b4" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#080b10" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="hexGrid" width="48" height="41.57" patternUnits="userSpaceOnUse">
+      <polygon points="24,1 47,11 47,30.5 24,40.5 1,30.5 1,11" fill="none" stroke="#152033" stroke-width="0.7" opacity="0.55"/>
+    </pattern>
+    <marker id="arrCobalt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#3b82f6"/>
+    </marker>
+    <marker id="arrMint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#3ce5b4"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f5b951"/>
+    </marker>
+    <marker id="arrViolet" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#a855f7"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1120" height="620" rx="14" fill="#080b10"/>
+  <rect width="1120" height="620" rx="14" fill="url(#bgGlow1)"/>
+  <rect width="1120" height="620" rx="14" fill="url(#bgGlow2)"/>
+  <rect width="1120" height="620" rx="14" fill="url(#hexGrid)"/>
+  <rect x="0.5" y="0.5" width="1119" height="619" rx="13.5" fill="none" stroke="#1e283b"/>
+
+  <!-- Header -->
+  <g transform="translate(36, 30)">
+    <circle cx="6" cy="11" r="4" fill="#3ce5b4"/>
+    <text x="18" y="15" fill="#7f8ea8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="11" font-weight="600" letter-spacing="1.2">SLICKHUB · ARCHITECTURE OVERVIEW</text>
+    <text x="0" y="42" fill="#eaf0f8" font-size="22" font-weight="700" letter-spacing="-0.02em">Hexagonal Local AI Control Plane</text>
+    <text x="0" y="62" fill="#7f8ea8" font-size="12.5">Single control plane bridging local engines, coding agents, MCP tools, and LAN Swarm peers on :8765</text>
+  </g>
+
+  <!-- Legend -->
+  <g transform="translate(762, 42)" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10.5" fill="#7f8ea8">
+    <rect x="0" y="0" width="8" height="8" rx="2" fill="#a855f7"/><text x="13" y="8">Inbound / Agents</text>
+    <rect x="128" y="0" width="8" height="8" rx="2" fill="#3b82f6"/><text x="141" y="8">Hub Core</text>
+    <rect x="208" y="0" width="8" height="8" rx="2" fill="#3ce5b4"/><text x="221" y="8">Local</text>
+    <rect x="268" y="0" width="8" height="8" rx="2" fill="#f5b951"/><text x="281" y="8">LAN Swarm</text>
+  </g>
+
+  <!-- Divider -->
+  <line x1="36" y1="108" x2="1084" y2="108" stroke="#1e283b" stroke-width="1"/>
+
+  <!-- Column 1: INBOUND ADAPTERS -->
+  <g transform="translate(36, 130)">
+    <rect width="236" height="430" rx="10" fill="#0d121c" stroke="#1e283b"/>
+    <text x="16" y="24" fill="#a855f7" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10" font-weight="700" letter-spacing="1.1">01 · INBOUND ADAPTERS</text>
+
+    <!-- Web UI -->
+    <g transform="translate(14, 42)">
+      <rect width="208" height="74" rx="8" fill="#0f141e" stroke="#2a3954"/>
+      <rect x="0" y="0" width="3" height="74" rx="1.5" fill="#3ce5b4"/>
+      <text x="14" y="23" fill="#eaf0f8" font-size="13" font-weight="700">Web Cockpit UI</text>
+      <text x="14" y="41" fill="#7f8ea8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10">static/index.html</text>
+      <text x="14" y="59" fill="#94a3b8" font-size="10.5">Telemetry · Catalog · Swarm Map</text>
+    </g>
+
+    <!-- Pi / Hermes -->
+    <g transform="translate(14, 130)">
+      <rect width="208" height="74" rx="8" fill="#0f141e" stroke="#2a3954"/>
+      <rect x="0" y="0" width="3" height="74" rx="1.5" fill="#a855f7"/>
+      <text x="14" y="23" fill="#eaf0f8" font-size="13" font-weight="700">Coding Agents</text>
+      <text x="14" y="41" fill="#7f8ea8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10">Pi · Hermes · OpenAI SDKs</text>
+      <text x="14" y="59" fill="#94a3b8" font-size="10.5">Auto-synced via Hub proxy</text>
+    </g>
+
+    <!-- MCP Clients -->
+    <g transform="translate(14, 218)">
+      <rect width="208" height="74" rx="8" fill="#0f141e" stroke="#2a3954"/>
+      <rect x="0" y="0" width="3" height="74" rx="1.5" fill="#3b82f6"/>
+      <text x="14" y="23" fill="#eaf0f8" font-size="13" font-weight="700">MCP Clients</text>
+      <text x="14" y="41" fill="#7f8ea8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10">POST /mcp · StreamableHTTP</text>
+      <text x="14" y="59" fill="#94a3b8" font-size="10.5">swarm_list_models · swarm_ask</text>
+    </g>
+
+    <!-- OS Systray -->
+    <g transform="translate(14, 306)">
+      <rect width="208" height="62" rx="8" fill="#0f141e" stroke="#1e283b"/>
+      <text x="14" y="23" fill="#eaf0f8" font-size="12.5" font-weight="600">Systray &amp; CLI Launchers</text>
+      <text x="14" y="41" fill="#7f8ea8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10">setup/start-tray · start.cmd</text>
+    </g>
+
+    <text x="16" y="406" fill="#64748b" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5">Auth: localhost open · LAN Bearer</text>
+  </g>
+
+  <!-- Column 2: HUB API + DOMAIN CORE -->
+  <g transform="translate(324, 130)">
+    <rect width="468" height="430" rx="10" fill="#0d121c" stroke="#2a3954"/>
+    <text x="16" y="24" fill="#3b82f6" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10" font-weight="700" letter-spacing="1.1">02 · HUB ORCHESTRATION &amp; HEXAGONAL CORE</text>
+
+    <!-- FastAPI Inbound Hub -->
+    <g transform="translate(18, 42)">
+      <rect width="432" height="106" rx="8" fill="#0f141e" stroke="#3b82f6" stroke-opacity="0.6"/>
+      <text x="16" y="24" fill="#93c5fd" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="11" font-weight="700">server.py · FastAPI (:8765)</text>
+      <g transform="translate(16, 38)" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10">
+        <rect x="0" y="0" width="128" height="26" rx="5" fill="#131c2e" stroke="#2a3954"/>
+        <text x="64" y="17" fill="#eaf0f8" text-anchor="middle">/v1/chat/completions</text>
+        <rect x="136" y="0" width="90" height="26" rx="5" fill="#131c2e" stroke="#2a3954"/>
+        <text x="181" y="17" fill="#93c5fd" text-anchor="middle">/mcp JSON-RPC</text>
+        <rect x="234" y="0" width="84" height="26" rx="5" fill="#131c2e" stroke="#2a3954"/>
+        <text x="276" y="17" fill="#3ce5b4" text-anchor="middle">/api/test</text>
+        <rect x="326" y="0" width="74" height="26" rx="5" fill="#131c2e" stroke="#2a3954"/>
+        <text x="363" y="17" fill="#f5b951" text-anchor="middle">/api/swarm</text>
+      </g>
+      <text x="16" y="88" fill="#7f8ea8" font-size="10.5">Routes local models directly or forwards &lt;peer&gt;/&lt;model&gt; over LAN with SSE streaming</text>
+    </g>
+
+    <!-- Hexagonal Core Box -->
+    <g transform="translate(18, 168)">
+      <rect width="432" height="176" rx="8" fill="#0b111c" stroke="#1e283b" stroke-dasharray="5 3"/>
+      <text x="16" y="22" fill="#3ce5b4" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10" font-weight="700" letter-spacing="0.8">PURE DOMAIN (NO FASTAPI / OS SIDE EFFECTS)</text>
+
+      <!-- Domain cards -->
+      <g transform="translate(14, 34)">
+        <rect width="128" height="80" rx="7" fill="#0f141e" stroke="#2a3954"/>
+        <text x="10" y="20" fill="#eaf0f8" font-size="11.5" font-weight="700">hardware.py</text>
+        <text x="10" y="36" fill="#7f8ea8" font-size="9.5">GPU arch detect</text>
+        <text x="10" y="50" fill="#7f8ea8" font-size="9.5">Engine compat</text>
+        <text x="10" y="64" fill="#3ce5b4" font-size="9.5">Model fit score</text>
+      </g>
+      <g transform="translate(152, 34)">
+        <rect width="128" height="80" rx="7" fill="#0f141e" stroke="#2a3954"/>
+        <text x="10" y="20" fill="#eaf0f8" font-size="11.5" font-weight="700">swarm_mcp.py</text>
+        <text x="10" y="36" fill="#7f8ea8" font-size="9.5">JSON-RPC 2.0</text>
+        <text x="10" y="50" fill="#7f8ea8" font-size="9.5">Catalog snapshot</text>
+        <text x="10" y="64" fill="#93c5fd" font-size="9.5">Auto-sync digest</text>
+      </g>
+      <g transform="translate(290, 34)">
+        <rect width="128" height="80" rx="7" fill="#0f141e" stroke="#2a3954"/>
+        <text x="10" y="20" fill="#eaf0f8" font-size="11.5" font-weight="700">anti_loop.py</text>
+        <text x="10" y="36" fill="#7f8ea8" font-size="9.5">Request guards</text>
+        <text x="10" y="50" fill="#7f8ea8" font-size="9.5">Thinking budget</text>
+        <text x="10" y="64" fill="#f87171" font-size="9.5">LoopMonitor SSE</text>
+      </g>
+
+      <!-- Ports strip -->
+      <rect x="14" y="126" width="404" height="36" rx="6" fill="#101829" stroke="#1e283b"/>
+      <text x="216" y="148" fill="#7f8ea8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10" text-anchor="middle">core/ports/ · SwarmCatalogPort · AgentSyncPort · OSPort</text>
+    </g>
+
+    <!-- Adapters bridge -->
+    <g transform="translate(18, 360)">
+      <rect width="432" height="52" rx="8" fill="#0f141e" stroke="#1e283b"/>
+      <text x="16" y="22" fill="#f5b951" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10" font-weight="700">core/adapters/ · Bridges</text>
+      <text x="16" y="40" fill="#94a3b8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10">HubSwarmBridge · mcp_http · agent_sync · os/{win,darwin,linux}</text>
+    </g>
+  </g>
+
+  <!-- Column 3: OUTBOUND ADAPTERS -->
+  <g transform="translate(844, 130)">
+    <rect width="240" height="430" rx="10" fill="#0d121c" stroke="#1e283b"/>
+    <text x="16" y="24" fill="#3ce5b4" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10" font-weight="700" letter-spacing="1.1">03 · OUTBOUND ADAPTERS</text>
+
+    <!-- Local Engines -->
+    <g transform="translate(14, 42)">
+      <rect width="212" height="106" rx="8" fill="#0f141e" stroke="#3ce5b4" stroke-opacity="0.45"/>
+      <text x="14" y="22" fill="#3ce5b4" font-size="12.5" font-weight="700">Local LLM Engines</text>
+      <text x="14" y="40" fill="#94a3b8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5">Basalt-Ada / Ampere · QEngine</text>
+      <text x="14" y="55" fill="#94a3b8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5">Wizza · llama-server · Ollama</text>
+      <text x="14" y="70" fill="#94a3b8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5">MLX · MTPLX · oMLX · Splash</text>
+      <text x="14" y="90" fill="#64748b" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5">OpenAI-compat localhost ports</text>
+    </g>
+
+    <!-- Swarm LAN -->
+    <g transform="translate(14, 162)">
+      <rect width="212" height="84" rx="8" fill="#0f141e" stroke="#f5b951" stroke-opacity="0.5"/>
+      <text x="14" y="22" fill="#f5b951" font-size="12.5" font-weight="700">Swarm LAN Peers</text>
+      <text x="14" y="40" fill="#94a3b8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5">swarm.py · UDP beacon :47831</text>
+      <text x="14" y="55" fill="#94a3b8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5">4-digit PIN (10s TTL) → Token</text>
+      <text x="14" y="71" fill="#64748b" font-size="9.5">Model routing: &lt;peer&gt;/&lt;model&gt;</text>
+    </g>
+
+    <!-- Downloads -->
+    <g transform="translate(14, 260)">
+      <rect width="212" height="68" rx="8" fill="#0f141e" stroke="#2a3954"/>
+      <text x="14" y="22" fill="#eaf0f8" font-size="12.5" font-weight="700">Hybrid Model Downloads</text>
+      <text x="14" y="40" fill="#94a3b8" font-size="10">Pirate Face (BitTorrent)</text>
+      <text x="14" y="55" fill="#7f8ea8" font-size="10">+ HuggingFace HTTP resume</text>
+    </g>
+
+    <!-- Storage -->
+    <g transform="translate(14, 342)">
+      <rect width="212" height="70" rx="8" fill="#0f141e" stroke="#2a3954"/>
+      <text x="14" y="22" fill="#eaf0f8" font-size="12.5" font-weight="700">Persistence</text>
+      <text x="14" y="40" fill="#94a3b8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5">db/telemetry.db (SQLite)</text>
+      <text x="14" y="56" fill="#7f8ea8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="9.5">config/config.json · peers</text>
+    </g>
+  </g>
+
+  <!-- Connectors: Inbound -> Hub -->
+  <path d="M 272 208 L 322 208" stroke="#3ce5b4" stroke-width="1.6" marker-end="url(#arrMint)"/>
+  <path d="M 272 296 L 322 246" stroke="#a855f7" stroke-width="1.6" marker-end="url(#arrViolet)"/>
+  <path d="M 272 384 L 322 260" stroke="#3b82f6" stroke-width="1.6" marker-end="url(#arrCobalt)"/>
+  <path d="M 272 468 L 322 480" stroke="#64748b" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrMuted)"/>
+
+  <!-- Connectors: Hub -> Outbound -->
+  <path d="M 792 225 L 842 225" stroke="#3ce5b4" stroke-width="1.6" marker-end="url(#arrMint)"/>
+  <path d="M 792 265 L 842 332" stroke="#f5b951" stroke-width="1.6" marker-end="url(#arrAmber)"/>
+  <path d="M 792 496 L 842 424" stroke="#64748b" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrMuted)"/>
+  <path d="M 792 512 L 842 507" stroke="#64748b" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrMuted)"/>
+
+  <!-- Footer -->
+  <text x="36" y="592" fill="#475569" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10">SlickHub · Apache 2.0 · Zero external brokers · Tested with tests/test_anti_loop.py, tests/test_swarm.py, tests/test_swarm_mcp.py</text>
+  <text x="1084" y="592" fill="#475569" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10" text-anchor="end">v0.1 · docs/assets/diagrams/architecture-overview.svg</text>
+</svg>
