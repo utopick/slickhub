@@ -2512,7 +2512,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
           setText('pillGpu', `GPU: ${gpuName} · ${(g.mem_used_mib/1024).toFixed(1)}/${(g.mem_total_mib/1024).toFixed(0)} GB (${Math.round(g.mem_pct)}%) · ${g.temp_c != null ? Math.round(g.temp_c) + '°C' : '--'} · ${g.power_w != null ? Math.round(g.power_w) + 'W' : '--'}`);
           window._lastGpuUsedGb = g.mem_used_mib / 1024;
         } else {
-          setText('pillGpu', 'GPU: sin detectar');
+          setText('pillGpu', t('nav.gpu_not_detected'));
           window._lastGpuUsedGb = 0;
         }
         setText('pillRam', `RAM: ${(d.ram.used_bytes/(1024**3)).toFixed(0)}/${(d.ram.total_bytes/(1024**3)).toFixed(0)} GB (${Math.round(d.ram.pct)}%)`);
@@ -2597,17 +2597,18 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         }).join(''));
 
         // IOPS / throughput
-        const t = d.disk.totals;
-        setText('iopsTotal', `${Math.round(t.total_iops).toLocaleString()} IOPS totales`);
-        setText('ioSummary', `R ${t.read_mbs.toFixed(1)} · W ${t.write_mbs.toFixed(1)} MB/s`);
+        const dt = d.disk.totals;
+        setText('iopsTotal', `${Math.round(dt.total_iops).toLocaleString()} IOPS totales`);
+        setText('ioSummary', `R ${dt.read_mbs.toFixed(1)} · W ${dt.write_mbs.toFixed(1)} MB/s`);
         setText('diskHeroNote', `${(d.disk.io || []).length} discos NVMe`);
-        pushHist(hist.iops, t.total_iops);
+        pushHist(hist.iops, dt.total_iops);
         renderSpark('sparkIops', hist.iops, 1500, '#3ce5b4');
 
         window._runningEngines = d.engines || [];
         renderRack();
       } catch (e) {
-        setText('pillGpu', 'SIN CONEXIÓN AL BACKEND');
+        console.error('pollTelemetry:', e);
+        setText('pillGpu', t('nav.no_backend'));
       }
     }
 

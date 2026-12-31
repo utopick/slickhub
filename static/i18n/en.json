@@ -1020,6 +1020,8 @@
     "frontends": "Frontends",
     "gpu": "GPU",
     "gpu_pill": "GPU: --",
+    "gpu_not_detected": "GPU: not detected",
+    "no_backend": "NO BACKEND CONNECTION",
     "history": "History",
     "lan_loading": "LAN · loading...",
     "lan_pill_title": "Copy LAN /v1 URL",
