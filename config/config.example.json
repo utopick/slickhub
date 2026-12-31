@@ -60,6 +60,24 @@
       "health_url": "http://127.0.0.1:11434/api/tags"
     },
     {
+      "name": "oMLX",
+      "formula": "omlx",
+      "base_url": "http://127.0.0.1:8000/v1",
+      "health_url": "http://127.0.0.1:8000/v1/models"
+    },
+    {
+      "name": "Splash (Metal)",
+      "formula": "splash",
+      "base_url": "http://127.0.0.1:8005/v1",
+      "health_url": "http://127.0.0.1:8005/v1/models"
+    },
+    {
+      "name": "MTPLX (MTP)",
+      "formula": "mtplx",
+      "base_url": "http://127.0.0.1:8006/v1",
+      "health_url": "http://127.0.0.1:8006/v1/models"
+    },
+    {
       "name": "MLX LM Server",
       "formula": "mlx-lm",
       "base_url": "http://127.0.0.1:8082/v1",
