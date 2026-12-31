@@ -1190,7 +1190,11 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
         "desc": "Servidor CLI/API súper sencillo para modelos GGUF en :11434.",
         "port": 11434,
         "can_install": True,
-        "install_cmd": ["winget", "install", "--id", "Ollama.Ollama", "-e", "--accept-source-agreements", "--accept-package-agreements"],
+        "install_cmd": (
+            ["winget", "install", "--id", "Ollama.Ollama", "-e", "--accept-source-agreements", "--accept-package-agreements"]
+            if sys.platform == "win32"
+            else ["sh", "-c", "curl -fsSL https://ollama.com/install.sh | sh"]
+        ),
         "check_paths": [Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe"],
     },
     "omlx": {
@@ -1519,6 +1523,17 @@ def _scan_all_engine_procs() -> dict[str, list[dict[str, Any]]]:
     return hits
 
 
+def _engine_can_install(spec: dict[str, Any]) -> bool:
+    if not spec.get("can_install"):
+        return False
+    cmd = spec.get("install_cmd") or []
+    if not cmd:
+        return False
+    if sys.platform != "win32" and str(cmd[0]).lower() in ("powershell", "powershell.exe", "winget", "winget.exe", "cmd"):
+        return False
+    return True
+
+
 def _refresh_engines_snapshot_sync() -> dict[str, Any]:
     if not _gpu_name_cache:
         _sample_gpu_sync()
@@ -1551,7 +1566,7 @@ def _refresh_engines_snapshot_sync() -> dict[str, Any]:
             "path": found_path,
             "running": len(procs) > 0,
             "procs": procs,
-            "can_install": bool(spec["can_install"]),
+            "can_install": _engine_can_install(spec),
             "can_start": bool(found_path) and eid in ("basalt-ada", "basalt-ampere", "strata", "wizza", "qengine", "ocak", "llama-server", "tempest", "radiance", "unsloth", "ollama", "omlx", "splash", "mtplx", "mlx-lm", "mlx-vlm", "acestep", "heartmula", "hermes"),
             "os": os_list,
             "os_supported": os_supported,
@@ -1675,8 +1690,8 @@ async def _run_engine_install(eid: str, cmd: list[str]) -> None:
 @app.post("/api/engines/{eid}/install")
 async def engine_install(eid: str) -> dict[str, Any]:
     spec = ENGINE_SPECS.get(eid)
-    if not spec or not spec.get("install_cmd"):
-        raise HTTPException(status_code=400, detail="Este motor no tiene instalación automática configurada.")
+    if not spec or not _engine_can_install(spec):
+        raise HTTPException(status_code=400, detail="Este motor no tiene instalación automática configurada para tu SO.")
     if _install_jobs.get(eid, {}).get("status") == "installing":
         return {"ok": True, "status": "installing"}
     _install_jobs[eid] = {"status": "queued", "log": []}
@@ -7145,7 +7160,7 @@ async def _run_download(dl_id: str) -> None:
                 if resp.status_code == 416:
                     # Range not satisfiable: file may already be complete
                     if part_path.exists() and (item.get("total_bytes") or 0) > 0 and existing >= item["total_bytes"]:
-                        os.replace(part_path, dest_path)
+                        _replace_with_retry(part_path, dest_path)
                         item["status"] = "completed"
                         item["speed_mbs"] = 0.0
                         item["eta_s"] = 0
@@ -7216,9 +7231,11 @@ async def _run_download(dl_id: str) -> None:
                             t_last = now
                             bytes_since = 0
 
-        # Finished cleanly -> atomic rename
+        # Finished cleanly -> atomic rename (retry: Windows can hold a
+        # just-written multi-GB file briefly and flip a complete download
+        # to error on the rename alone)
         if part_path.exists():
-            os.replace(part_path, dest_path)
+            _replace_with_retry(part_path, dest_path)
         item["status"] = "completed"
         item["downloaded_bytes"] = dest_path.stat().st_size if dest_path.exists() else existing
         if not item.get("total_bytes"):
@@ -7241,6 +7258,22 @@ async def _run_download(dl_id: str) -> None:
         _dl_cancel_flags.pop(dl_id, None)
         _dl_tasks.pop(dl_id, None)
         _pump_download_queue()
+
+
+def _replace_with_retry(src: Path, dst: Path, attempts: int = 6, delay: float = 2.0) -> None:
+    """os.replace with backoff: on Windows a just-written multi-GB file can be
+    held briefly (WinError 32 — Defender scan, indexer, or the downloader's own
+    handle), and a 100%-complete download must not flip to error on the rename
+    alone. The .part data is already on disk; retry the rename instead."""
+    last: OSError | None = None
+    for i in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except OSError as exc:
+            last = exc
+            time.sleep(delay * (i + 1))
+    raise last  # type: ignore[misc]
 
 
 def _serialize_download(item: dict[str, Any]) -> dict[str, Any]:
