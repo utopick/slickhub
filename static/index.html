@@ -1348,7 +1348,104 @@
             <label for="cfgHfToken" data-i18n="settings.hf_token">HF Token (opcional, repos privados/gated)</label>
             <input id="cfgHfToken" type="password" style="width:100%" placeholder="hf_..." />
           </div>
+          <div class="field">
+            <label for="cfgEnginesDir">Carpeta base de motores (<code>HUB_ENGINES_DIR</code>)</label>
+            <div style="display:flex;gap:6px;align-items:center">
+              <input id="cfgEnginesDir" style="flex:1;min-width:0" placeholder="~/AI" />
+              <button class="sm" id="btnCfgPickEngines" type="button" style="white-space:nowrap" data-i18n="settings.browse">Elegir…</button>
+            </div>
+          </div>
         </div>
+        <details class="settings-subcard" id="cfgEnvDetails" style="margin-top:10px">
+          <summary style="cursor:pointer;font-size:12px;font-weight:600;user-select:none">Rutas avanzadas de motores (opcionales, reemplazan <code>.env</code>)</summary>
+          <div class="muted" style="font-size:10.5px;margin:6px 0 8px">Déjalas en blanco para usar los valores por defecto derivados de la carpeta base de motores. Cambiar estas rutas requiere reiniciar SlickHub.</div>
+          <div class="settings-grid2">
+            <div class="field">
+              <label for="cfgWorkspaceDir">Workspace (<code>HUB_WORKSPACE_DIR</code>)</label>
+              <div style="display:flex;gap:6px;align-items:center">
+                <input id="cfgWorkspaceDir" data-env-key="workspace_dir" style="flex:1;min-width:0" />
+                <button class="sm" data-pick-for="cfgWorkspaceDir" type="button" style="white-space:nowrap" data-i18n="settings.browse">Elegir…</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfgMirrorDir">Mirror / caché (<code>HUB_MIRROR_DIR</code>)</label>
+              <div style="display:flex;gap:6px;align-items:center">
+                <input id="cfgMirrorDir" data-env-key="mirror_dir" style="flex:1;min-width:0" />
+                <button class="sm" data-pick-for="cfgMirrorDir" type="button" style="white-space:nowrap" data-i18n="settings.browse">Elegir…</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfgLlamaDir">llama.cpp (<code>HUB_LLAMA_DIR</code>)</label>
+              <div style="display:flex;gap:6px;align-items:center">
+                <input id="cfgLlamaDir" data-env-key="llama_dir" style="flex:1;min-width:0" />
+                <button class="sm" data-pick-for="cfgLlamaDir" type="button" style="white-space:nowrap" data-i18n="settings.browse">Elegir…</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfgOcakDir">Ocak (<code>HUB_OCAK_DIR</code>)</label>
+              <div style="display:flex;gap:6px;align-items:center">
+                <input id="cfgOcakDir" data-env-key="ocak_dir" style="flex:1;min-width:0" />
+                <button class="sm" data-pick-for="cfgOcakDir" type="button" style="white-space:nowrap" data-i18n="settings.browse">Elegir…</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfgComfyDir">ComfyUI (<code>HUB_COMFYUI_DIR</code>)</label>
+              <div style="display:flex;gap:6px;align-items:center">
+                <input id="cfgComfyDir" data-env-key="comfyui_dir" style="flex:1;min-width:0" />
+                <button class="sm" data-pick-for="cfgComfyDir" type="button" style="white-space:nowrap" data-i18n="settings.browse">Elegir…</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfgWizzaDir">Wizza (<code>HUB_WIZZA_DIR</code>)</label>
+              <div style="display:flex;gap:6px;align-items:center">
+                <input id="cfgWizzaDir" data-env-key="wizza_dir" style="flex:1;min-width:0" />
+                <button class="sm" data-pick-for="cfgWizzaDir" type="button" style="white-space:nowrap" data-i18n="settings.browse">Elegir…</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfgQengineDir">QEngine (<code>HUB_QENGINE_DIR</code>)</label>
+              <div style="display:flex;gap:6px;align-items:center">
+                <input id="cfgQengineDir" data-env-key="qengine_dir" style="flex:1;min-width:0" />
+                <button class="sm" data-pick-for="cfgQengineDir" type="button" style="white-space:nowrap" data-i18n="settings.browse">Elegir…</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfgStrataDir">Strata (<code>HUB_STRATA_DIR</code>)</label>
+              <div style="display:flex;gap:6px;align-items:center">
+                <input id="cfgStrataDir" data-env-key="strata_dir" style="flex:1;min-width:0" />
+                <button class="sm" data-pick-for="cfgStrataDir" type="button" style="white-space:nowrap" data-i18n="settings.browse">Elegir…</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfgTempestDir">Tempest (<code>HUB_TEMPEST_DIR</code>)</label>
+              <div style="display:flex;gap:6px;align-items:center">
+                <input id="cfgTempestDir" data-env-key="tempest_dir" style="flex:1;min-width:0" />
+                <button class="sm" data-pick-for="cfgTempestDir" type="button" style="white-space:nowrap" data-i18n="settings.browse">Elegir…</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfgRadianceDir">Radiance (<code>HUB_RADIANCE_DIR</code>)</label>
+              <div style="display:flex;gap:6px;align-items:center">
+                <input id="cfgRadianceDir" data-env-key="radiance_dir" style="flex:1;min-width:0" />
+                <button class="sm" data-pick-for="cfgRadianceDir" type="button" style="white-space:nowrap" data-i18n="settings.browse">Elegir…</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfgBasaltRoot">Basalt Ada (<code>HUB_BASALT_ROOT</code>)</label>
+              <div style="display:flex;gap:6px;align-items:center">
+                <input id="cfgBasaltRoot" data-env-key="basalt_root" style="flex:1;min-width:0" />
+                <button class="sm" data-pick-for="cfgBasaltRoot" type="button" style="white-space:nowrap" data-i18n="settings.browse">Elegir…</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfgBasaltAmpereRoot">Basalt Ampere (<code>HUB_BASALT_AMPERE_ROOT</code>)</label>
+              <div style="display:flex;gap:6px;align-items:center">
+                <input id="cfgBasaltAmpereRoot" data-env-key="basalt_ampere_root" style="flex:1;min-width:0" />
+                <button class="sm" data-pick-for="cfgBasaltAmpereRoot" type="button" style="white-space:nowrap" data-i18n="settings.browse">Elegir…</button>
+              </div>
+            </div>
+          </div>
+        </details>
         <div class="settings-subcard">
           <div class="row" style="justify-content:space-between;margin-bottom:8px">
             <span style="font-size:12px;font-weight:600" data-i18n-html="settings.al_title">Guard Anti-bucle (proxy <code>/v1/chat/completions</code>)</span>
@@ -4754,8 +4851,19 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       try {
         const d = await (await fetch('/api/config')).json();
         window._serverConfig = d;
+        const defs = d._defaults || {};
         $('cfgDownloadDir').value = d.download_dir || '';
+        if (defs.download_dir) $('cfgDownloadDir').placeholder = defs.download_dir;
         $('cfgHfToken').value = d.hf_token || '';
+        if ($('cfgEnginesDir')) {
+          $('cfgEnginesDir').value = d.engines_dir || '';
+          if (defs.engines_dir) $('cfgEnginesDir').placeholder = defs.engines_dir;
+        }
+        document.querySelectorAll('#cfgEnvDetails input[data-env-key]').forEach(el => {
+          const k = el.dataset.envKey;
+          el.value = d[k] || '';
+          if (defs[k]) el.placeholder = defs[k];
+        });
         $('cfgPfEnabled').checked = d.pirateface_enabled !== false;
         $('cfgPfHfFirst').checked = !!d.pirateface_hf_first;
         $('cfgPfNoUpload').checked = !!d.pirateface_no_upload;
@@ -4778,17 +4886,23 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         endpoints,
         download_dir: $('cfgDownloadDir').value.trim(),
         hf_token: $('cfgHfToken').value.trim(),
+        engines_dir: $('cfgEnginesDir') ? $('cfgEnginesDir').value.trim() : undefined,
         pirateface_enabled: $('cfgPfEnabled').checked,
         pirateface_hf_first: $('cfgPfHfFirst').checked,
         pirateface_no_upload: $('cfgPfNoUpload').checked,
         pirateface_max_upload_mbs: parseFloat($('cfgPfMaxUp').value) || 0,
         pirateface_max_download_mbs: parseFloat($('cfgPfMaxDown').value) || 0,
       };
+      document.querySelectorAll('#cfgEnvDetails input[data-env-key]').forEach(el => {
+        body[el.dataset.envKey] = el.value.trim();
+      });
       try {
         const res = await fetch('/api/config', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
         const data = await res.json();
         if (res.ok) {
-          setText('cfgMsg', t('settings.saved'));
+          setText('cfgMsg', data.restart_required
+            ? t('settings.saved') + ' · Reinicia SlickHub para aplicar rutas de motores'
+            : t('settings.saved'));
           await Promise.allSettled([loadConfig(), refreshModels(), pollEngineMgr(true), loadCatalog()]);
         } else {
           setText('cfgMsg', t('common.error') + (data.detail || data.message || res.status));
@@ -7081,6 +7195,13 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
     }
     if ($('btnStPickTarget')) $('btnStPickTarget').addEventListener('click', () => pickNativeFolder($('stTargetDir'), t('st.pick_target_title'), $('btnStPickTarget')));
     if ($('btnCfgPickDownload')) $('btnCfgPickDownload').addEventListener('click', () => pickNativeFolder($('cfgDownloadDir'), t('st.pick_dl_title'), $('btnCfgPickDownload')));
+    if ($('btnCfgPickEngines')) $('btnCfgPickEngines').addEventListener('click', () => pickNativeFolder($('cfgEnginesDir'), 'Carpeta base de motores', $('btnCfgPickEngines')));
+    document.querySelectorAll('#cfgEnvDetails button[data-pick-for]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = $(btn.dataset.pickFor);
+        if (target) pickNativeFolder(target, 'Elegir carpeta', btn);
+      });
+    });
     if ($('btnRefreshStorage')) $('btnRefreshStorage').addEventListener('click', pollStorageInfo);
     if ($('btnMigrateStorage')) $('btnMigrateStorage').addEventListener('click', async () => {
       const target = ($('stTargetDir')?.value || '').trim();

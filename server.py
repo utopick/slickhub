@@ -38,8 +38,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 BASE_DIR = Path(__file__).resolve().parent
-CONFIG_DIR = BASE_DIR / "config"
-DB_DIR = BASE_DIR / "db"
+DATA_DIR = Path(os.environ.get("HUB_DATA_DIR") or BASE_DIR).expanduser()
+CONFIG_DIR = DATA_DIR / "config"
+DB_DIR = DATA_DIR / "db"
 CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 DB_DIR.mkdir(parents=True, exist_ok=True)
 CONFIG_PATH = CONFIG_DIR / "config.json"
@@ -119,7 +120,9 @@ def _load_dotenv(env_path: Path) -> None:
         pass
 
 
-_load_dotenv(Path(__file__).resolve().parent / ".env")
+_load_dotenv(DATA_DIR / ".env")
+if DATA_DIR != BASE_DIR:
+    _load_dotenv(BASE_DIR / ".env")
 
 
 def _default_engines_root() -> Path:
@@ -2979,7 +2982,26 @@ async def save_basalt_config(req: BasaltConfigUpdate) -> dict[str, Any]:
 
 @app.get("/api/config")
 async def get_config() -> dict[str, Any]:
-    return load_config()
+    cfg = load_config()
+    # Include effective env-derived defaults so the Settings UI can show real placeholders
+    # even when running as a self-contained app without a .env file.
+    cfg["_defaults"] = {
+        "engines_dir": str(ENGINES_DIR),
+        "download_dir": _default_download_dir(),
+        "workspace_dir": str(TP_ROOT),
+        "basalt_root": str(BASALT_ROOT),
+        "basalt_ampere_root": str(BASALT_AMPERE_ROOT),
+        "strata_dir": str(STRATA_DIR),
+        "wizza_dir": str(WIZZA_DIR),
+        "qengine_dir": str(QENGINE_DIR),
+        "ocak_dir": str(OCAK_DIR),
+        "llama_dir": str(LLAMA_DIR),
+        "tempest_dir": str(TEMPEST_DIR),
+        "radiance_dir": str(RADIANCE_DIR),
+        "mirror_dir": str(MIRROR_DIR),
+        "comfyui_dir": str(COMFYUI_DIR),
+    }
+    return cfg
 
 
 def _detect_lan_ip() -> str:
@@ -5048,12 +5070,42 @@ async def system_cancel_power() -> dict[str, Any]:
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+_ENV_PATH_KEYS: dict[str, str] = {
+    "engines_dir": "HUB_ENGINES_DIR",
+    "workspace_dir": "HUB_WORKSPACE_DIR",
+    "basalt_root": "HUB_BASALT_ROOT",
+    "basalt_ampere_root": "HUB_BASALT_AMPERE_ROOT",
+    "strata_dir": "HUB_STRATA_DIR",
+    "wizza_dir": "HUB_WIZZA_DIR",
+    "qengine_dir": "HUB_QENGINE_DIR",
+    "ocak_dir": "HUB_OCAK_DIR",
+    "llama_dir": "HUB_LLAMA_DIR",
+    "tempest_dir": "HUB_TEMPEST_DIR",
+    "radiance_dir": "HUB_RADIANCE_DIR",
+    "mirror_dir": "HUB_MIRROR_DIR",
+    "comfyui_dir": "HUB_COMFYUI_DIR",
+}
+
+
 class ConfigUpdate(BaseModel):
     scan_paths: list[str]
     endpoints: list[dict[str, str]]
     model_extensions: list[str] | None = None
     download_dir: str | None = None
     hf_token: str | None = None
+    engines_dir: str | None = None
+    workspace_dir: str | None = None
+    basalt_root: str | None = None
+    basalt_ampere_root: str | None = None
+    strata_dir: str | None = None
+    wizza_dir: str | None = None
+    qengine_dir: str | None = None
+    ocak_dir: str | None = None
+    llama_dir: str | None = None
+    tempest_dir: str | None = None
+    radiance_dir: str | None = None
+    mirror_dir: str | None = None
+    comfyui_dir: str | None = None
     pirateface_enabled: bool | None = None
     pirateface_hf_first: bool | None = None
     pirateface_no_upload: bool | None = None
@@ -5070,9 +5122,21 @@ async def update_config(payload: ConfigUpdate) -> dict[str, Any]:
     if payload.model_extensions:
         cfg["model_extensions"] = [e.strip().lower() for e in payload.model_extensions if e.strip()]
     if payload.download_dir is not None:
-        cfg["download_dir"] = payload.download_dir.strip() or "D:\\AI\\models"
+        cfg["download_dir"] = payload.download_dir.strip() or _default_download_dir()
     if payload.hf_token is not None:
         cfg["hf_token"] = payload.hf_token.strip()
+    restart_required = False
+    for key in _ENV_PATH_KEYS:
+        val = getattr(payload, key, None)
+        if val is not None:
+            cleaned = val.strip()
+            prev = str(cfg.get(key) or "").strip()
+            if cleaned != prev:
+                restart_required = True
+            if cleaned:
+                cfg[key] = cleaned
+            else:
+                cfg.pop(key, None)
     if payload.pirateface_enabled is not None:
         cfg["pirateface_enabled"] = bool(payload.pirateface_enabled)
     if payload.pirateface_hf_first is not None:
@@ -5087,7 +5151,7 @@ async def update_config(payload: ConfigUpdate) -> dict[str, Any]:
         cfg["max_concurrent_downloads"] = max(1, min(6, int(payload.max_concurrent_downloads)))
     save_config(cfg)
     _pump_download_queue()
-    return {"ok": True, "config": cfg}
+    return {"ok": True, "config": cfg, "restart_required": restart_required}
 
 
 # ---------------------------------------------------------------------------

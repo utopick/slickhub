@@ -39,3 +39,6 @@ db/*.db*
 swar_design.md
 prompts/
 
+# Packaged macOS app builds
+dist/
+

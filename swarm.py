@@ -26,7 +26,8 @@ from typing import Any
 import httpx
 
 BASE_DIR = Path(__file__).resolve().parent
-PEERS_PATH = BASE_DIR / "config" / "swarm_peers.json"
+DATA_DIR = Path(os.environ.get("HUB_DATA_DIR") or BASE_DIR).expanduser()
+PEERS_PATH = DATA_DIR / "config" / "swarm_peers.json"
 
 PIN_TTL_SECONDS = 10
 MAX_FAILED_ATTEMPTS = 5
