@@ -485,8 +485,10 @@ def get_gpu_info() -> list[dict[str, Any]]:
 def _is_hidden_mountpoint(mp: str) -> bool:
     if sys.platform == "darwin" and mp.startswith("/System/Volumes/"):
         return True
+
     if mp.startswith(("/snap/", "/boot/efi", "/run/", "/dev/")):
         return True
+
     return False
 
 
@@ -738,6 +740,35 @@ def _is_loadable_gguf(path: Path) -> bool:
         if _gguf_missing_shards(path):
             return False
     return True
+
+def _is_complete_safetensors_dir(model_dir: Path) -> bool:
+    """True when a local safetensors/MLX model folder has config.json and all required shards."""
+    if not model_dir.is_dir() or not (model_dir / "config.json").is_file():
+        return False
+    files = {p.name for p in model_dir.iterdir() if p.is_file()}
+    st_files = [f for f in files if f.lower().endswith(".safetensors")]
+    if not st_files:
+        return False
+    idx_path = model_dir / "model.safetensors.index.json"
+    if idx_path.is_file():
+        try:
+            wm = json.loads(idx_path.read_text(encoding="utf-8")).get("weight_map") or {}
+            if not all(shard in files for shard in set(wm.values())):
+                return False
+        except Exception:
+            return False
+    shard_totals: dict[str, tuple[set[int], int]] = {}
+    for name in st_files:
+        m = re.match(r"^(.*)-(\d{5})-of-(\d{5})\.safetensors$", name, re.IGNORECASE)
+        if m:
+            prefix, idx, total = m.group(1), int(m.group(2)), int(m.group(3))
+            seen, _ = shard_totals.setdefault(prefix, (set(), total))
+            seen.add(idx)
+    for seen, total in shard_totals.values():
+        if total > 0 and len(seen) < total:
+            return False
+    return True
+
 
 
 def scan_local_models(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -1631,6 +1662,7 @@ def _engine_can_install(spec: dict[str, Any]) -> bool:
     return True
 
 
+
 def _refresh_engines_snapshot_sync() -> dict[str, Any]:
     if not _gpu_name_cache:
         _sample_gpu_sync()
@@ -2441,26 +2473,31 @@ async def engine_start(eid: str) -> dict[str, Any]:
                 raise HTTPException(status_code=404, detail="MTPLX no está instalado (uv pip install -U mtplx).")
             cfg = load_config()
             model_arg = str(cfg.get("mtplx_model") or "").strip()
+            if model_arg and Path(model_arg).is_dir() and not _is_complete_safetensors_dir(Path(model_arg)):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"El modelo configurado para MTPLX está incompleto (falta config.json o shards): {model_arg}",
+                )
             if not model_arg:
                 dl_dir = Path(cfg.get("download_dir") or (ENGINES_DIR / "models"))
                 cands = []
                 if dl_dir.exists():
                     for sub in dl_dir.iterdir():
-                        if not sub.is_dir():
+                        if not _is_complete_safetensors_dir(sub):
                             continue
-                        has_wt = any(p.suffix.lower() == ".safetensors" for p in sub.iterdir() if p.is_file())
-                        if not has_wt:
-                            continue
-                        has_cfg = (sub / "config.json").is_file()
                         is_native_mtplx = "mtplx" in sub.name.lower() or "youssofal" in sub.name.lower()
                         has_mtp = is_native_mtplx or (sub / "mtp.safetensors").is_file()
                         sz = sum(p.stat().st_size for p in sub.iterdir() if p.is_file())
-                        # Prefer native MTPLX folders, then config.json + mtp.safetensors, then smallest size (fits 16 GB better)
-                        cands.append((0 if is_native_mtplx else 1, 0 if has_cfg else 1, 0 if has_mtp else 1, sz, str(sub)))
+                        # Prefer native MTPLX folders, then mtp.safetensors, then smallest size (fits 16 GB better)
+                        cands.append((0 if is_native_mtplx else 1, 0 if has_mtp else 1, sz, str(sub)))
                 if cands:
                     cands.sort()
-                    model_arg = cands[0][4]
-            use_mtp = bool(cfg.get("mtplx_mtp")) or ("mtplx" in model_arg.lower() or "youssofal" in model_arg.lower())
+                    model_arg = cands[0][3]
+            use_mtp = (
+                bool(cfg.get("mtplx_mtp"))
+                or ("mtplx" in model_arg.lower() or "youssofal" in model_arg.lower())
+                or (bool(model_arg) and (Path(model_arg) / "mtp.safetensors").is_file())
+            )
             mtp_flag = ["--generation-mode", "auto"] if use_mtp else ["--no-mtp"]
             cmd = (
                 [exe, "serve", "--model", model_arg, "--host", "127.0.0.1", "--port", "8006", *mtp_flag, "--yes"]
@@ -2482,11 +2519,20 @@ async def engine_start(eid: str) -> dict[str, Any]:
             port = "8082" if eid == "mlx-lm" else "8084"
             cfg = load_config()
             model_arg = str(cfg.get("mlx_lm_model" if eid == "mlx-lm" else "mlx_vlm_model") or "").strip()
-            cmd = [sys.executable, "-m", mod, "--host", "127.0.0.1", "--port", port]
+            if model_arg and Path(model_arg).is_dir() and not _is_complete_safetensors_dir(Path(model_arg)):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"El modelo configurado para {eid} está incompleto (falta config.json o shards): {model_arg}",
+                )
+            exe = _find_engine_path(eid)
+            if exe and Path(exe).is_file() and not exe.endswith(".py"):
+                cmd = [exe, "--host", "127.0.0.1", "--port", port]
+            else:
+                cmd = [sys.executable, "-m", mod, "--host", "127.0.0.1", "--port", port]
             if model_arg:
                 cmd += ["--model", model_arg]
             log_f = open(DB_DIR / f"{eid}.log", "w", encoding="utf-8", errors="replace")
-            proc = subprocess.Popen(cmd, stdout=log_f, stderr=subprocess.STDOUT)
+            proc = subprocess.Popen(cmd, stdout=log_f, stderr=subprocess.STDOUT, start_new_session=True)
             _managed_procs[eid] = proc
         elif eid == "hermes":
             exe = _find_engine_path("hermes")
@@ -2874,6 +2920,7 @@ async def delete_local_model(req: DeleteModelRequest) -> dict[str, Any]:
         try:
             child.relative_to(root)
             return True
+
         except ValueError:
             return False
 
@@ -3338,6 +3385,7 @@ def _tcp_open(port: int, host: str = "127.0.0.1", timeout: float = 0.15) -> bool
     try:
         with socket.create_connection((host, port), timeout=timeout):
             return True
+
     except OSError:
         return False
 
@@ -4356,6 +4404,7 @@ async def _startup_swarm_beacon() -> None:
 def _proxy_allowed(req: Request) -> bool:
     if _is_local_request(req):
         return True
+
     auth = req.headers.get("authorization", "")
     token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
     return swarm.verify_token(token)
@@ -7813,6 +7862,7 @@ def _is_magnet_or_infohash(value: str) -> bool:
     v = value.strip()
     if v.lower().startswith("magnet:?"):
         return True
+
     return bool(re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", v))
 
 
