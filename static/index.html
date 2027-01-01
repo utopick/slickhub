@@ -1576,8 +1576,11 @@
               <label for="cfgPaths" data-i18n="settings.scan_paths">Rutas escaneadas (una por línea)</label>
               <textarea id="cfgPaths" rows="8" style="width:100%;font-family:var(--mono)"></textarea>
             </div>
-            <div class="row" style="margin-top:12px">
+            <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap;align-items:center">
               <button class="primary" id="btnSaveConfig" data-i18n="settings.save">Guardar configuración</button>
+              <button class="sm" id="btnExportConfig" type="button" data-i18n="settings.export_backup">Exportar backup (.json)</button>
+              <button class="sm" id="btnImportConfig" type="button" data-i18n="settings.import_backup">Importar backup (.json)</button>
+              <input id="importConfigFile" type="file" accept=".json,application/json" style="display:none" />
             </div>
           </div>
         </div>
@@ -5973,6 +5976,56 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         loadSecurityTasks();
       }
     }, 3000);
+
+    if ($('btnExportConfig')) {
+      $('btnExportConfig').addEventListener('click', async () => {
+        try {
+          const res = await fetch('/api/config/export');
+          const d = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+          const blob = new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          const day = new Date().toISOString().slice(0, 10);
+          a.href = url;
+          a.download = `slickhub-backup-${day}.json`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(url);
+          showInfoToast(t('settings.export_ok'));
+        } catch (e) {
+          showErrorToast(e.message);
+        }
+      });
+    }
+
+    if ($('btnImportConfig') && $('importConfigFile')) {
+      $('btnImportConfig').addEventListener('click', () => $('importConfigFile').click());
+      $('importConfigFile').addEventListener('change', async (ev) => {
+        const file = ev.target.files?.[0];
+        ev.target.value = '';
+        if (!file) return;
+        if (!confirm(t('settings.import_confirm', { name: file.name }))) return;
+        try {
+          const text = await file.text();
+          const payload = JSON.parse(text);
+          const res = await fetch('/api/config/import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const d = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+          showInfoToast(t('settings.import_ok', { files: (d.restored || []).join(', ') }));
+          loadConfig();
+          pollNetwork();
+          loadSecurityConfig();
+        } catch (e) {
+          showErrorToast(t('settings.import_error', { msg: e.message }));
+        }
+      });
+    }
 
     $('btnSaveConfig').addEventListener('click', async () => {
       let endpoints;

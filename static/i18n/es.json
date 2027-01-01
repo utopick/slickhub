@@ -1275,7 +1275,13 @@
     "tasks_empty": "No se detectaron tasks activas de Hermes o motores.",
     "tasks_kill": "Matar",
     "tasks_kill_confirm": "¿Terminar el proceso {name} (PID {pid}) y todos sus procesos hijos?",
-    "tasks_killed": "Terminado: {name} (PID {pid})"
+    "tasks_killed": "Terminado: {name} (PID {pid})",
+    "export_backup": "Exportar backup (.json)",
+    "import_backup": "Importar backup (.json)",
+    "export_ok": "Backup descargado.",
+    "import_confirm": "¿Restaurar configuración desde {name}? Sobrescribirá config.json, peers y descargas incluidos en el backup.",
+    "import_ok": "Restaurado: {files}. Reinicia el Hub si cambiaron puertos o rutas.",
+    "import_error": "Error al importar: {msg}"
   },
   "traffic": {
     "title": "Monitor gráfico de conexiones en vivo",

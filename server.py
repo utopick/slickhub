@@ -3169,6 +3169,68 @@ async def save_basalt_config(req: BasaltConfigUpdate) -> dict[str, Any]:
     }
 
 
+@app.get("/api/config/export")
+async def export_config_backup(req: Request) -> dict[str, Any]:
+    """Export local config bundle (config.json, swarm_peers.json, downloads.json) for backup/migration."""
+    if not _is_local_request(req):
+        raise HTTPException(status_code=403, detail="Solo disponible desde localhost.")
+    bundle: dict[str, Any] = {
+        "version": 1,
+        "exported_at": time.time(),
+        "config": load_config(),
+    }
+    peers_path = swarm.PEERS_PATH
+    if peers_path.is_file():
+        try:
+            bundle["swarm_peers"] = json.loads(peers_path.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    dl_path = CONFIG_PATH.parent / "downloads.json"
+    if dl_path.is_file():
+        try:
+            bundle["downloads"] = json.loads(dl_path.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return bundle
+
+
+@app.post("/api/config/import")
+async def import_config_backup(req: Request) -> dict[str, Any]:
+    """Restore a previously exported config bundle (localhost only)."""
+    if not _is_local_request(req):
+        raise HTTPException(status_code=403, detail="Solo disponible desde localhost.")
+    try:
+        bundle = await req.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="JSON inválido.")
+    if not isinstance(bundle, dict):
+        raise HTTPException(status_code=400, detail="El backup debe ser un objeto JSON.")
+    restored: list[str] = []
+    cfg_data = bundle.get("config") if isinstance(bundle.get("config"), dict) else (bundle if "scan_paths" in bundle or "endpoints" in bundle else None)
+    if isinstance(cfg_data, dict):
+        if cfg_data.get("hub_host") is not None:
+            cfg_data["hub_host"] = normalize_hub_host(str(cfg_data.get("hub_host")))
+        if cfg_data.get("hub_port") is not None:
+            cfg_data["hub_port"] = _valid_port(cfg_data.get("hub_port"), 8765)
+        if cfg_data.get("basalt_port") is not None:
+            cfg_data["basalt_port"] = _valid_port(cfg_data.get("basalt_port"), 8080)
+        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        save_config(cfg_data)
+        restored.append("config.json")
+    if isinstance(bundle.get("swarm_peers"), dict):
+        swarm.PEERS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        swarm.PEERS_PATH.write_text(json.dumps(bundle["swarm_peers"], indent=2, ensure_ascii=False), encoding="utf-8")
+        restored.append("swarm_peers.json")
+    if isinstance(bundle.get("downloads"), (dict, list)):
+        dl_path = CONFIG_PATH.parent / "downloads.json"
+        dl_path.parent.mkdir(parents=True, exist_ok=True)
+        dl_path.write_text(json.dumps(bundle["downloads"], indent=2, ensure_ascii=False), encoding="utf-8")
+        restored.append("downloads.json")
+    if not restored:
+        raise HTTPException(status_code=400, detail="El archivo no contiene datos de configuración válidos.")
+    return {"ok": True, "restored": restored}
+
+
 @app.get("/api/config")
 async def get_config() -> dict[str, Any]:
     cfg = load_config()

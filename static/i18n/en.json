@@ -1275,7 +1275,13 @@
     "tasks_empty": "No active Hermes or engine tasks detected.",
     "tasks_kill": "Kill",
     "tasks_kill_confirm": "Terminate process {name} (PID {pid}) and all child processes?",
-    "tasks_killed": "Terminated: {name} (PID {pid})"
+    "tasks_killed": "Terminated: {name} (PID {pid})",
+    "export_backup": "Export backup (.json)",
+    "import_backup": "Import backup (.json)",
+    "export_ok": "Backup downloaded.",
+    "import_confirm": "Restore configuration from {name}? This will overwrite config.json, peers and downloads included in the backup.",
+    "import_ok": "Restored: {files}. Restart the Hub if ports or paths changed.",
+    "import_error": "Import failed: {msg}"
   },
   "traffic": {
     "title": "Live graphical connection monitor",
