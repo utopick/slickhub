@@ -11,9 +11,29 @@ import argparse
 import json
 import os
 import socket
+import subprocess
 import threading
 import webbrowser
 from pathlib import Path
+
+# Evita que nvidia-smi / powershell / cmd abran ventanas negras flash al correr
+# como sidecar compilado con PyInstaller --noconsole en Windows.
+if os.name == "nt" and not getattr(subprocess.Popen, "_slickhub_no_window", False):
+    _orig_popen = subprocess.Popen
+    _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    _CREATE_NEW_CONSOLE = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010)
+    _DETACHED_PROCESS = getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+
+    class _NoWindowPopen(_orig_popen):  # type: ignore[misc,valid-type]
+        _slickhub_no_window = True
+
+        def __init__(self, *args, **kwargs):
+            flags = int(kwargs.get("creationflags") or 0)
+            if not (flags & (_CREATE_NEW_CONSOLE | _DETACHED_PROCESS)):
+                kwargs["creationflags"] = flags | _CREATE_NO_WINDOW
+            super().__init__(*args, **kwargs)
+
+    subprocess.Popen = _NoWindowPopen  # type: ignore[misc]
 
 from core.adapters.os._posix import ALLOWED_HUB_HOSTS, normalize_hub_host
 

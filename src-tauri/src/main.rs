@@ -26,6 +26,16 @@ fn kill_sidecar(app: &tauri::AppHandle) {
     }
 }
 
+fn spawn_sidecar(app: &tauri::AppHandle) {
+    if let Ok(sidecar) = app.shell().sidecar("slickhub-server") {
+        if let Ok((_rx, child)) = sidecar.args(["--headless"]).spawn() {
+            if let Ok(mut guard) = app.state::<ServerState>().0.lock() {
+                *guard = Some(child);
+            }
+        }
+    }
+}
+
 fn detect_hub_port() -> u16 {
     if let Ok(p) = std::env::var("HUB_PORT") {
         if let Ok(port) = p.trim().parse::<u16>() {
@@ -83,13 +93,7 @@ fn main() {
         .setup(move |app| {
             // Arrancar el backend Python (sidecar) en segundo plano.
             // Respeta hub_host / hub_port de config/config.json (default seguro 127.0.0.1:8765).
-            if let Ok(sidecar) = app.shell().sidecar("slickhub-server") {
-                if let Ok((_rx, child)) = sidecar.args(["--headless"]).spawn() {
-                    if let Ok(mut guard) = app.state::<ServerState>().0.lock() {
-                        *guard = Some(child);
-                    }
-                }
-            }
+            spawn_sidecar(app.handle());
 
             // Si se lanzó desde el arranque de Windows (--tray), ocultar la ventana al inicio
             if start_in_tray {
@@ -101,9 +105,10 @@ fn main() {
             // Menú del tray icon (click derecho)
             let open_tauri = MenuItem::with_id(app, "open_tauri", "Abrir SlickHub (Tauri)", true, None::<&str>)?;
             let open_browser = MenuItem::with_id(app, "open_browser", "Abrir en navegador", true, None::<&str>)?;
+            let restart_srv = MenuItem::with_id(app, "restart_srv", "Reiniciar servidor", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let quit_i = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_tauri, &open_browser, &sep, &quit_i])?;
+            let menu = Menu::with_items(app, &[&open_tauri, &open_browser, &restart_srv, &sep, &quit_i])?;
 
             let mut tray = TrayIconBuilder::new()
                 .menu(&menu)
@@ -124,6 +129,14 @@ fn main() {
                     "open_browser" => {
                         let url = format!("http://127.0.0.1:{}", detect_hub_port());
                         open_in_browser(&url);
+                    }
+                    "restart_srv" => {
+                        let handle = app.clone();
+                        std::thread::spawn(move || {
+                            kill_sidecar(&handle);
+                            std::thread::sleep(std::time::Duration::from_millis(600));
+                            spawn_sidecar(&handle);
+                        });
                     }
                     "quit" => {
                         kill_sidecar(app);
