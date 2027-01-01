@@ -1,0 +1,34 @@
+services:
+  slickhub-hub:
+    build:
+      context: ../..
+      dockerfile: deploy/central-hub/Dockerfile
+    image: ${SLICKHUB_HUB_IMAGE:-ghcr.io/utopick/slickhub-hub:latest}
+    container_name: slickhub-hub
+    restart: unless-stopped
+    ports:
+      - "${HUB_PORT:-8765}:8765"
+    environment:
+      HUB_NODE_TOKEN: ${HUB_NODE_TOKEN:?Set HUB_NODE_TOKEN in .env}
+      HUB_API_KEY: ${HUB_API_KEY:?Set HUB_API_KEY in .env}
+      HUB_INFER_TIMEOUT_S: ${HUB_INFER_TIMEOUT_S:-180}
+
+  # Opcional: Hermes centralizado apuntando al Hub (sin GPU local)
+  # Levantar con: docker compose --profile hermes up -d
+  hermes-central:
+    profiles: ["hermes"]
+    image: ${HERMES_IMAGE:-ghcr.io/utopick/hermes-agent:latest}
+    container_name: hermes-central
+    restart: unless-stopped
+    depends_on:
+      - slickhub-hub
+    environment:
+      OPENAI_BASE_URL: http://slickhub-hub:8765/v1
+      OPENAI_API_KEY: ${HUB_API_KEY}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
+    volumes:
+      - hermes_data:/root/.hermes
+
+volumes:
+  hermes_data:
