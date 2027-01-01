@@ -1,6 +1,6 @@
 [package]
 name = "slickhub"
-version = "0.2.2"
+version = "0.2.3"
 description = "SlickHub Desktop wrapper (Tauri v2 + Python FastAPI sidecar)"
 edition = "2021"
 

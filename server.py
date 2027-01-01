@@ -26,6 +26,7 @@ from core.adapters.agent_sync import (
     upsert_pi_mcp_server,
 )
 from core.adapters.hub_swarm_bridge import HubSwarmBridge
+from core.adapters.hub_ws_client import CentralHubClient
 from core.adapters.mcp_http import create_mcp_router
 from core.adapters.os import get_os_adapter
 from core.adapters.os._posix import ALLOWED_HUB_HOSTS, normalize_hub_host
@@ -3950,6 +3951,64 @@ def _get_swarm_mode_cfg(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     }
 
 
+async def _swarm_local_snapshot() -> dict[str, Any]:
+    cfg = load_config()
+    ep_results = await asyncio.gather(*(probe_endpoint(ep) for ep in cfg.get("endpoints", [])))
+    models = []
+    for ep in ep_results:
+        if ep["online"]:
+            loaded_set = {str(m).lower() for m in (ep.get("loaded_models") or [])}
+            for mid in ep["models"]:
+                models.append({
+                    "id": mid,
+                    "engine": ep.get("name"),
+                    "loaded": str(mid).lower() in loaded_set,
+                    "max_context": None,
+                })
+    models.sort(key=lambda m: (0 if m["loaded"] else 1))
+    gpu: dict[str, Any] | None = None
+    try:
+        with _telemetry_conn() as conn:
+            cur = conn.execute("SELECT draw_w, vram_used_mb, vram_total_mb FROM gpu_samples ORDER BY ts DESC LIMIT 1")
+            if (r := cur.fetchone()):
+                gpu = {"name": _gpu_name_cache, "used_gb": round((r[1] or 0) / 1024, 1), "total_gb": round((r[2] or 0) / 1024, 1)}
+    except Exception:
+        pass
+    return {"models": models, "gpu": gpu}
+
+
+def _save_central_hub_token(new_tok: str) -> None:
+    cfg = load_config()
+    cfg["central_hub_token"] = new_tok
+    save_config(cfg)
+
+
+async def _hub_node_meta() -> dict[str, Any]:
+    me = swarm.self_info()
+    snap = await _swarm_local_snapshot()
+    return {
+        "id": me["id"],
+        "name": me["name"],
+        "os": me["os"],
+        "models": snap.get("models") or [],
+        "gpu": snap.get("gpu"),
+    }
+
+
+_CENTRAL_HUB_CLIENT = CentralHubClient(
+    get_node_meta=_hub_node_meta,
+    get_local_chat_url=lambda: f"http://127.0.0.1:{_get_hub_port()}/v1/chat/completions",
+    get_cfg=lambda: _get_swarm_mode_cfg(),
+    save_token=_save_central_hub_token,
+    log=_log_gpu,
+)
+
+
+@app.on_event("startup")
+async def _startup_central_hub_client() -> None:
+    _CENTRAL_HUB_CLIENT.restart()
+
+
 @app.get("/api/swarm/mode")
 async def get_swarm_mode() -> dict[str, Any]:
     sm = _get_swarm_mode_cfg()
@@ -3959,6 +4018,7 @@ async def get_swarm_mode() -> dict[str, Any]:
         "central_hub_url": sm["central_hub_url"],
         "has_token": bool(sm["central_hub_token"]),
         "branch_mode": sm["swarm_mode"] == "hub",
+        **_CENTRAL_HUB_CLIENT.snapshot(),
     }
 
 
@@ -3979,12 +4039,14 @@ async def set_swarm_mode(req: Request) -> dict[str, Any]:
     if "central_hub_token" in body and body.get("central_hub_token") is not None:
         cfg["central_hub_token"] = str(body.get("central_hub_token") or "").strip()
     save_config(cfg)
+    _CENTRAL_HUB_CLIENT.restart()
     return {
         "ok": True,
         "swarm_mode": mode,
         "central_hub_url": cfg.get("central_hub_url", ""),
         "has_token": bool(cfg.get("central_hub_token")),
         "branch_mode": mode == "hub",
+        **_CENTRAL_HUB_CLIENT.snapshot(),
     }
 
 
@@ -4095,28 +4157,9 @@ async def swarm_info(req: Request) -> dict[str, Any]:
     if not swarm.verify_token(token):
         raise HTTPException(status_code=403, detail="Token de peer inválido")
     me = swarm.self_info()
-    cfg = load_config()
-    ep_results = await asyncio.gather(*(probe_endpoint(ep) for ep in cfg.get("endpoints", [])))
-    models = []
-    for ep in ep_results:
-        if ep["online"]:
-            loaded_set = {str(m).lower() for m in (ep.get("loaded_models") or [])}
-            for mid in ep["models"]:
-                models.append({
-                    "id": mid,
-                    "engine": ep.get("name"),
-                    "loaded": str(mid).lower() in loaded_set,
-                    "max_context": None,
-                })
-    models.sort(key=lambda m: (0 if m["loaded"] else 1))
-    gpu: dict[str, Any] | None = None
-    try:
-        with _telemetry_conn() as conn:
-            cur = conn.execute("SELECT draw_w, vram_used_mb, vram_total_mb FROM gpu_samples ORDER BY ts DESC LIMIT 1")
-            if (r := cur.fetchone()):
-                gpu = {"name": _gpu_name_cache, "used_gb": round((r[1] or 0) / 1024, 1), "total_gb": round((r[2] or 0) / 1024, 1)}
-    except Exception:
-        pass
+    snap = await _swarm_local_snapshot()
+    models = snap["models"]
+    gpu = snap["gpu"]
     return {
         "id": me["id"],
         "name": me["name"],

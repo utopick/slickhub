@@ -5805,6 +5805,11 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         const d = await res.json();
         if ($('swHubUrl') && document.activeElement !== $('swHubUrl')) $('swHubUrl').value = d.central_hub_url || '';
         _renderSwarmModeUi(d.swarm_mode || 'adhoc');
+        if (d.swarm_mode === 'hub' && $('swModeMsg')) {
+          const st = d.hub_status || 'disconnected';
+          const err = d.hub_error ? ` · ${d.hub_error}` : '';
+          setText('swModeMsg', `Hub: ${st}${err}`);
+        }
       } catch (_) {}
     }
 
