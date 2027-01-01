@@ -1,19 +1,23 @@
 """SlickHub Central Hub (sin GPU, Hub & Spoke sobre WebSocket saliente).
 
-Los nodos rama (Windows / Mac / Linux) abren únicamente una conexión saliente
-hacia `WS /ws/node` — cero puertos abiertos en los equipos domésticos.
-
-Clientes como Hermes Central, Pi o Antigravity hablan con:
-  - GET  /health
-  - GET  /api/nodes              (Bearer HUB_API_KEY)
-  - GET  /v1/models              (Bearer HUB_API_KEY)
-  - POST /v1/chat/completions    (Bearer HUB_API_KEY, streaming SSE y sync)
+Características:
+  - Frontal web integrado en `GET /` (mismo estilo flat dark de SlickHub):
+      * Solicitudes de adhesión pendientes -> Aprobar / Rechazar en 1 clic.
+      * Nodos aprobados (online/offline), GPU, modelos, latencia y Revocar.
+      * Registro de auditoría en tiempo real.
+  - Dos modos de conexión para nodos rama (`WS /ws/node`):
+      1) Con token válido (`HUB_NODE_TOKEN` maestro o token individual ya aprobado) -> online directo.
+      2) Sin token -> entra en cola `pending` y espera a que el admin pulse Aprobar en `GET /`.
+         Al aprobar, el Hub genera un token único, se lo envía por el mismo WS y lo persiste.
+  - API compatible con OpenAI para Hermes Central / Pi / Antigravity:
+      * GET  /v1/models
+      * POST /v1/chat/completions (sync y streaming SSE)
 
 Variables de entorno:
-  HUB_NODE_TOKEN   Token obligatorio para que los nodos se registren en /ws/node.
-  HUB_API_KEY      Token obligatorio para clientes de /v1/* y /api/nodes.
-                   Si se deja vacío, se permite acceso solo sin auth (útil en LAN/dev).
-  HUB_INFER_TIMEOUT_S  Timeout por petición de inferencia en segundos (default 180).
+  HUB_NODE_TOKEN       Token maestro opcional (si coincide, auto-aprueba al nodo).
+  HUB_API_KEY          Token para /v1/* y panel admin (si vacío, sin auth).
+  HUB_DATA_DIR         Carpeta persistente para hub_state.json (default ./data).
+  HUB_INFER_TIMEOUT_S  Timeout de inferencia en segundos (default 180).
 """
 from __future__ import annotations
 
@@ -24,16 +28,47 @@ import secrets
 import time
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 HUB_NODE_TOKEN = (os.environ.get("HUB_NODE_TOKEN") or "").strip()
 HUB_API_KEY = (os.environ.get("HUB_API_KEY") or "").strip()
 HUB_INFER_TIMEOUT_S = float(os.environ.get("HUB_INFER_TIMEOUT_S") or "180")
+HUB_DATA_DIR = Path(os.environ.get("HUB_DATA_DIR") or "./data")
+STATE_PATH = HUB_DATA_DIR / "hub_state.json"
 
 app = FastAPI(title="SlickHub Central Hub", version="0.2.2")
+
+
+# ---------------------------------------------------------------------------
+# Persistencia de nodos aprobados (hub_state.json)
+# ---------------------------------------------------------------------------
+
+def _load_approved() -> dict[str, dict[str, Any]]:
+    try:
+        if STATE_PATH.is_file():
+            raw = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and isinstance(raw.get("approved"), dict):
+                return raw["approved"]
+    except Exception:
+        pass
+    return {}
+
+
+def _save_approved() -> None:
+    try:
+        STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = STATE_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"approved": _approved}, indent=2), encoding="utf-8")
+        tmp.replace(STATE_PATH)
+    except Exception:
+        pass
+
+
+_approved: dict[str, dict[str, Any]] = _load_approved()
 
 
 @dataclass
@@ -42,6 +77,7 @@ class ConnectedNode:
     name: str
     os_name: str
     ws: WebSocket
+    ip: str = ""
     models: list[dict[str, Any]] = field(default_factory=list)
     gpu: dict[str, Any] | None = None
     connected_at: float = field(default_factory=time.time)
@@ -58,6 +94,7 @@ class ConnectedNode:
             "id": self.node_id,
             "name": self.name,
             "os": self.os_name,
+            "ip": self.ip,
             "models": self.models,
             "gpu": self.gpu,
             "connected_at": self.connected_at,
@@ -67,8 +104,33 @@ class ConnectedNode:
         }
 
 
+@dataclass
+class PendingNode:
+    node_id: str
+    name: str
+    os_name: str
+    ws: WebSocket
+    ip: str = ""
+    models: list[dict[str, Any]] = field(default_factory=list)
+    gpu: dict[str, Any] | None = None
+    requested_at: float = field(default_factory=time.time)
+    decision: asyncio.Queue[dict[str, Any]] = field(default_factory=asyncio.Queue)
+
+    def public(self) -> dict[str, Any]:
+        return {
+            "id": self.node_id,
+            "name": self.name,
+            "os": self.os_name,
+            "ip": self.ip,
+            "models_count": len(self.models),
+            "gpu": self.gpu,
+            "requested_at": self.requested_at,
+        }
+
+
 _nodes: dict[str, ConnectedNode] = {}
-_pending: dict[str, asyncio.Queue[dict[str, Any]]] = {}
+_pending_nodes: dict[str, PendingNode] = {}
+_pending_reqs: dict[str, asyncio.Queue[dict[str, Any]]] = {}
 _audit_log: list[dict[str, Any]] = []
 _AUDIT_MAX = 200
 
@@ -94,14 +156,18 @@ def _check_api_key(req: Request) -> None:
         raise HTTPException(status_code=401, detail="Invalid or missing HUB_API_KEY")
 
 
-def _check_node_token(token: str) -> bool:
-    if not HUB_NODE_TOKEN:
+def _is_valid_node_token(node_id: str, token: str) -> bool:
+    if not token:
+        return False
+    if HUB_NODE_TOKEN and secrets.compare_digest(token, HUB_NODE_TOKEN):
         return True
-    return bool(token) and secrets.compare_digest(token, HUB_NODE_TOKEN)
+    rec = _approved.get(node_id)
+    if rec and rec.get("token"):
+        return secrets.compare_digest(token, str(rec["token"]))
+    return False
 
 
 def _resolve_target(model: str) -> tuple[ConnectedNode | None, str]:
-    """Enruta 'node_name/model_id' o busca el primer nodo online que tenga `model`."""
     nodes = list(_nodes.values())
     if "/" in model:
         prefix, rest = model.split("/", 1)
@@ -115,12 +181,213 @@ def _resolve_target(model: str) -> tuple[ConnectedNode | None, str]:
     return None, model
 
 
+# ---------------------------------------------------------------------------
+# Frontal Web integrado (GET /)
+# ---------------------------------------------------------------------------
+
+_DASHBOARD_HTML = """<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>SlickHub Central Hub</title>
+<style>
+  :root {
+    --bg: #0b0b0c; --panel: #141416; --deep: #0e0e10;
+    --border: rgba(255,255,255,0.08); --text: #ededed; --muted: #8e8e93;
+    --mint: #3ce5b4; --amber: #e5a93b; --red: #f87171;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--text); }
+  header {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--border);
+  }
+  h1 { font-size: 15px; margin: 0; font-weight: 600; display: flex; align-items: center; gap: 10px; }
+  .pill { font-family: var(--mono); font-size: 11px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--mint); background: rgba(60,229,180,0.08); }
+  .pill.warn { color: var(--amber); background: rgba(229,169,59,0.1); border-color: rgba(229,169,59,0.35); }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 18px 20px; display: grid; gap: 14px; }
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  @media (max-width: 720px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+  .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .kpi span { display: block; font-size: 11px; color: var(--muted); }
+  .kpi b { display: block; font-family: var(--mono); font-size: 20px; margin-top: 4px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .card-title { font-size: 12.5px; font-weight: 600; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+  th { font-size: 11px; color: var(--muted); font-weight: 500; }
+  tr:last-child td { border-bottom: none; }
+  .mono { font-family: var(--mono); }
+  .muted { color: var(--muted); }
+  .badge { font-family: var(--mono); font-size: 10px; padding: 2px 7px; border-radius: 5px; border: 1px solid var(--border); display: inline-block; }
+  .badge.ok { color: var(--mint); border-color: rgba(60,229,180,0.35); background: rgba(60,229,180,0.08); }
+  .badge.off { color: var(--muted); background: var(--deep); }
+  .badge.warn { color: var(--amber); border-color: rgba(229,169,59,0.35); background: rgba(229,169,59,0.08); }
+  .badge.err { color: var(--red); border-color: rgba(248,113,113,0.35); background: rgba(248,113,113,0.08); }
+  button {
+    font-size: 12px; padding: 5px 10px; border-radius: 6px; cursor: pointer;
+    background: #1f1f23; color: var(--text); border: 1px solid var(--border);
+  }
+  button.ok { color: var(--mint); border-color: rgba(60,229,180,0.4); background: rgba(60,229,180,0.1); }
+  button.danger { color: var(--red); border-color: rgba(248,113,113,0.4); background: rgba(248,113,113,0.08); }
+  input {
+    background: var(--deep); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 5px 9px; font-family: var(--mono); font-size: 12px;
+  }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .err-box { color: var(--red); font-size: 12px; font-family: var(--mono); display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SlickHub Central Hub <span class="pill" id="hdrStatus">online</span></h1>
+  <div class="row">
+    <input id="apiKeyInput" type="password" placeholder="HUB_API_KEY (si aplica)" style="width:220px" />
+    <button onclick="saveKey()">Guardar key</button>
+    <button onclick="refresh()">↻</button>
+  </div>
+</header>
+<div class="wrap">
+  <div class="err-box" id="errBox"></div>
+  <div class="kpis">
+    <div class="kpi"><span>Nodos online</span><b id="kOnline">0</b></div>
+    <div class="kpi"><span>Pendientes</span><b id="kPending" style="color:var(--amber)">0</b></div>
+    <div class="kpi"><span>Modelos</span><b id="kModels">0</b></div>
+    <div class="kpi"><span>Peticiones</span><b id="kReqs">0</b></div>
+  </div>
+
+  <div class="card">
+    <div class="card-title"><span>Solicitudes pendientes de adhesión</span><span class="badge warn" id="pendBadge">0</span></div>
+    <table>
+      <thead><tr><th>Nodo</th><th>OS</th><th>IP</th><th>GPU</th><th>Modelos</th><th style="text-align:right">Decisión</th></tr></thead>
+      <tbody id="pendingBody"><tr><td colspan="6" class="muted">Sin solicitudes pendientes.</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <div class="card-title"><span>Nodos del enjambre</span><span class="mono muted" id="nodesMeta" style="font-size:11px">WS /ws/node</span></div>
+    <table>
+      <thead><tr><th>Nodo</th><th>Estado</th><th>OS / IP</th><th>GPU</th><th>Modelos</th><th>Reqs</th><th style="text-align:right">Acción</th></tr></thead>
+      <tbody id="nodesBody"><tr><td colspan="7" class="muted">Ningún nodo conectado todavía.</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <div class="card-title"><span>Auditoría reciente</span><span class="mono muted" id="auditMeta" style="font-size:11px">--</span></div>
+    <table>
+      <thead><tr><th>Hora</th><th>Evento</th><th>Detalle</th></tr></thead>
+      <tbody id="auditBody"><tr><td colspan="3" class="muted">Sin eventos.</td></tr></tbody>
+    </table>
+  </div>
+</div>
+<script>
+  const keyEl = document.getElementById('apiKeyInput');
+  keyEl.value = localStorage.getItem('slickhub_hub_api_key') || '';
+  function saveKey() { localStorage.setItem('slickhub_hub_api_key', keyEl.value.trim()); refresh(); }
+  function hdrs() {
+    const k = (localStorage.getItem('slickhub_hub_api_key') || '').trim();
+    return k ? { 'Authorization': 'Bearer ' + k, 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json' };
+  }
+  function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+  async function decide(id, action) {
+    const r = await fetch(`/api/nodes/${encodeURIComponent(id)}/${action}`, { method: 'POST', headers: hdrs() });
+    if (!r.ok) showErr(`Error ${r.status}`);
+    refresh();
+  }
+  function showErr(m) {
+    const b = document.getElementById('errBox');
+    b.style.display = m ? 'block' : 'none';
+    b.textContent = m || '';
+  }
+  async function refresh() {
+    try {
+      const [nRes, aRes] = await Promise.all([
+        fetch('/api/nodes', { headers: hdrs() }),
+        fetch('/api/audit?limit=40', { headers: hdrs() }),
+      ]);
+      if (nRes.status === 401) { showErr('Introduce una HUB_API_KEY válida arriba para ver y gestionar nodos.'); return; }
+      if (!nRes.ok) { showErr(`HTTP ${nRes.status}`); return; }
+      showErr('');
+      const nd = await nRes.json();
+      const ad = aRes.ok ? await aRes.json() : { events: [] };
+      const online = (nd.nodes || []).filter(n => n.online);
+      const pending = nd.pending || [];
+      const modelsCount = online.reduce((a, n) => a + (n.models || []).length, 0);
+      const reqsCount = online.reduce((a, n) => a + (n.requests_served || 0), 0);
+      document.getElementById('kOnline').textContent = online.length;
+      document.getElementById('kPending').textContent = pending.length;
+      document.getElementById('kModels').textContent = modelsCount;
+      document.getElementById('kReqs').textContent = reqsCount;
+      document.getElementById('pendBadge').textContent = pending.length;
+      const hdr = document.getElementById('hdrStatus');
+      hdr.textContent = pending.length ? `${pending.length} pendiente(s)` : `${online.length} online`;
+      hdr.className = 'pill' + (pending.length ? ' warn' : '');
+
+      const pb = document.getElementById('pendingBody');
+      pb.innerHTML = pending.length ? pending.map(p => `<tr>
+        <td class="mono"><b>${esc(p.name)}</b><div class="muted" style="font-size:10px">${esc(p.id)}</div></td>
+        <td>${esc(p.os)}</td>
+        <td class="mono muted">${esc(p.ip || '--')}</td>
+        <td class="mono muted">${esc(p.gpu?.name || '--')}</td>
+        <td class="mono">${p.models_count || 0}</td>
+        <td style="text-align:right">
+          <button class="ok" onclick="decide(${JSON.stringify(p.id)},'approve')">Aprobar</button>
+          <button class="danger" onclick="decide(${JSON.stringify(p.id)},'reject')">Rechazar</button>
+        </td>
+      </tr>`).join('') : '<tr><td colspan="6" class="muted">Sin solicitudes pendientes.</td></tr>';
+
+      const allNodes = nd.nodes || [];
+      const nb = document.getElementById('nodesBody');
+      nb.innerHTML = allNodes.length ? allNodes.map(n => {
+        const mlist = (n.models || []).map(m => m.id).slice(0, 3).join(', ') + ((n.models || []).length > 3 ? '…' : '');
+        return `<tr>
+          <td class="mono"><b>${esc(n.name)}</b><div class="muted" style="font-size:10px">${esc(n.id)}</div></td>
+          <td><span class="badge ${n.online ? 'ok' : 'off'}">${n.online ? 'ONLINE' : 'OFFLINE'}</span></td>
+          <td class="mono muted">${esc(n.os)} · ${esc(n.ip || '--')}</td>
+          <td class="mono muted">${esc(n.gpu?.name || '--')}</td>
+          <td class="mono" title="${esc((n.models || []).map(m => m.id).join(', '))}">${esc(mlist || '--')}</td>
+          <td class="mono">${n.requests_served || 0}</td>
+          <td style="text-align:right"><button class="danger" onclick="decide(${JSON.stringify(n.id)},'revoke')">Revocar</button></td>
+        </tr>`;
+      }).join('') : '<tr><td colspan="7" class="muted">Ningún nodo conectado todavía.</td></tr>';
+
+      const ab = document.getElementById('auditBody');
+      const evts = ad.events || [];
+      document.getElementById('auditMeta').textContent = new Date().toLocaleTimeString();
+      ab.innerHTML = evts.length ? evts.map(e => {
+        const ts = e.ts ? new Date(e.ts * 1000).toLocaleTimeString() : '--';
+        const { ts: _t, event, ...rest } = e;
+        const cls = event.includes('fail') || event.includes('reject') || event.includes('revoke') ? 'err' : (event.includes('pending') ? 'warn' : 'ok');
+        return `<tr><td class="mono muted">${esc(ts)}</td><td><span class="badge ${cls}">${esc(event)}</span></td><td class="mono muted" style="font-size:11px">${esc(JSON.stringify(rest))}</td></tr>`;
+      }).join('') : '<tr><td colspan="3" class="muted">Sin eventos.</td></tr>';
+    } catch (e) { showErr(e.message); }
+  }
+  refresh();
+  setInterval(refresh, 2000);
+</script>
+</body>
+</html>
+"""
+
+
+@app.get("/", response_class=HTMLResponse)
+async def dashboard() -> HTMLResponse:
+    return HTMLResponse(_DASHBOARD_HTML)
+
+
+# ---------------------------------------------------------------------------
+# API de salud, nodos, aprobación/rechazo y auditoría
+# ---------------------------------------------------------------------------
+
 @app.get("/health")
 async def health() -> dict[str, Any]:
     return {
         "ok": True,
         "role": "central-hub",
         "nodes_online": len(_nodes),
+        "pending_count": len(_pending_nodes),
         "auth_node_required": bool(HUB_NODE_TOKEN),
         "auth_api_required": bool(HUB_API_KEY),
     }
@@ -129,11 +396,74 @@ async def health() -> dict[str, Any]:
 @app.get("/api/nodes")
 async def api_nodes(req: Request) -> dict[str, Any]:
     _check_api_key(req)
+    online_ids = set(_nodes.keys())
+    all_list = [n.public() for n in sorted(_nodes.values(), key=lambda x: x.name)]
+    for nid, rec in sorted(_approved.items(), key=lambda kv: str(kv[1].get("name") or kv[0])):
+        if nid not in online_ids:
+            all_list.append({
+                "id": nid,
+                "name": str(rec.get("name") or nid),
+                "os": str(rec.get("os") or "unknown"),
+                "ip": str(rec.get("last_ip") or ""),
+                "models": [],
+                "gpu": None,
+                "online": False,
+                "requests_served": 0,
+            })
     return {
         "ok": True,
         "count": len(_nodes),
-        "nodes": [n.public() for n in sorted(_nodes.values(), key=lambda x: x.name)],
+        "nodes": all_list,
+        "pending": [p.public() for p in sorted(_pending_nodes.values(), key=lambda x: x.requested_at)],
     }
+
+
+@app.post("/api/nodes/{node_id}/approve")
+async def approve_node(node_id: str, req: Request) -> dict[str, Any]:
+    _check_api_key(req)
+    pend = _pending_nodes.get(node_id)
+    if pend is None:
+        raise HTTPException(status_code=404, detail="No hay solicitud pendiente con ese ID")
+    new_token = secrets.token_hex(24)
+    _approved[node_id] = {
+        "name": pend.name,
+        "os": pend.os_name,
+        "last_ip": pend.ip,
+        "token": new_token,
+        "approved_at": time.time(),
+    }
+    _save_approved()
+    await pend.decision.put({"action": "approve", "token": new_token})
+    _record_audit("node_approved", node=pend.name, node_id=node_id, ip=pend.ip)
+    return {"ok": True, "node_id": node_id, "name": pend.name}
+
+
+@app.post("/api/nodes/{node_id}/reject")
+async def reject_node(node_id: str, req: Request) -> dict[str, Any]:
+    _check_api_key(req)
+    pend = _pending_nodes.get(node_id)
+    if pend is None:
+        raise HTTPException(status_code=404, detail="No hay solicitud pendiente con ese ID")
+    await pend.decision.put({"action": "reject"})
+    _record_audit("node_rejected", node=pend.name, node_id=node_id, ip=pend.ip)
+    return {"ok": True, "node_id": node_id, "name": pend.name}
+
+
+@app.post("/api/nodes/{node_id}/revoke")
+async def revoke_node(node_id: str, req: Request) -> dict[str, Any]:
+    _check_api_key(req)
+    removed = _approved.pop(node_id, None) is not None
+    _save_approved()
+    live = _nodes.pop(node_id, None)
+    if live is not None:
+        try:
+            await live.ws.close(code=4003, reason="Node revoked by admin")
+        except Exception:
+            pass
+    if not removed and live is None:
+        raise HTTPException(status_code=404, detail="Nodo no encontrado")
+    _record_audit("node_revoked", node_id=node_id)
+    return {"ok": True, "node_id": node_id, "revoked": True}
 
 
 @app.get("/api/audit")
@@ -141,6 +471,10 @@ async def api_audit(req: Request, limit: int = 50) -> dict[str, Any]:
     _check_api_key(req)
     return {"ok": True, "events": _audit_log[: max(1, min(_AUDIT_MAX, int(limit or 50)))]}
 
+
+# ---------------------------------------------------------------------------
+# API compatible con OpenAI (/v1/*)
+# ---------------------------------------------------------------------------
 
 @app.get("/v1/models")
 async def v1_models(req: Request) -> dict[str, Any]:
@@ -177,7 +511,7 @@ async def v1_chat_completions(req: Request):
 
     req_id = uuid.uuid4().hex
     q: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
-    _pending[req_id] = q
+    _pending_reqs[req_id] = q
     node.requests_served += 1
     fwd_body = {**body, "model": real_model}
     _record_audit(
@@ -192,7 +526,7 @@ async def v1_chat_completions(req: Request):
     try:
         await node.send_json({"type": "infer", "req_id": req_id, "stream": stream, "body": fwd_body})
     except Exception as exc:
-        _pending.pop(req_id, None)
+        _pending_reqs.pop(req_id, None)
         raise HTTPException(status_code=502, detail=f"Failed to reach node '{node.name}': {exc}")
 
     if stream:
@@ -223,7 +557,7 @@ async def v1_chat_completions(req: Request):
                         yield "data: [DONE]\n\n"
                         break
             finally:
-                _pending.pop(req_id, None)
+                _pending_reqs.pop(req_id, None)
 
         return StreamingResponse(sse_gen(), media_type="text/event-stream")
 
@@ -241,34 +575,67 @@ async def v1_chat_completions(req: Request):
             if mtype == "infer_done":
                 return JSONResponse(msg.get("data") or {})
     finally:
-        _pending.pop(req_id, None)
+        _pending_reqs.pop(req_id, None)
 
+
+# ---------------------------------------------------------------------------
+# WebSocket saliente desde nodos rama (/ws/node)
+# ---------------------------------------------------------------------------
 
 @app.websocket("/ws/node")
 async def ws_node(ws: WebSocket) -> None:
     await ws.accept()
+    ip = ws.client.host if ws.client else ""
     node: ConnectedNode | None = None
+    pend: PendingNode | None = None
     try:
-        # El primer mensaje debe ser `register`
         reg = await asyncio.wait_for(ws.receive_json(), timeout=15.0)
         if not isinstance(reg, dict) or reg.get("type") != "register":
             await ws.close(code=4001, reason="Expected register message")
-            return
-        hdr_tok = _extract_bearer(ws.headers.get("authorization"))
-        tok = str(reg.get("token") or hdr_tok or "").strip()
-        if not _check_node_token(tok):
-            _record_audit("node_auth_failed", node=str(reg.get("name") or reg.get("node_id") or "?"))
-            await ws.close(code=4003, reason="Invalid HUB_NODE_TOKEN")
             return
         node_id = str(reg.get("node_id") or uuid.uuid4().hex[:8]).strip()
         name = str(reg.get("name") or node_id).strip()
         os_name = str(reg.get("os") or "unknown").strip()
         models = reg.get("models") if isinstance(reg.get("models"), list) else []
         gpu = reg.get("gpu") if isinstance(reg.get("gpu"), dict) else None
+        hdr_tok = _extract_bearer(ws.headers.get("authorization"))
+        tok = str(reg.get("token") or hdr_tok or "").strip()
 
-        node = ConnectedNode(node_id=node_id, name=name, os_name=os_name, ws=ws, models=models, gpu=gpu)
+        # Modo 1: ya tiene token válido (maestro HUB_NODE_TOKEN o previamente aprobado)
+        # Modo 2: solicitud de adhesión sin token -> espera aprobación en el frontal GET /
+        if not _is_valid_node_token(node_id, tok):
+            if tok and reg.get("require_approval") is not True:
+                # Si envió explícitamente un token inválido (y no pidió enrollment), rechazar directo
+                _record_audit("node_auth_failed", node=name, node_id=node_id, ip=ip)
+                await ws.close(code=4003, reason="Invalid token")
+                return
+            pend = PendingNode(node_id=node_id, name=name, os_name=os_name, ws=ws, ip=ip, models=models, gpu=gpu)
+            _pending_nodes[node_id] = pend
+            _record_audit("node_pending", node=name, node_id=node_id, os=os_name, ip=ip)
+            await ws.send_json({"type": "pending", "node_id": node_id, "message": "Esperando aprobación en el Hub central."})
+            try:
+                dec = await asyncio.wait_for(pend.decision.get(), timeout=300.0)
+            except asyncio.TimeoutError:
+                await ws.close(code=4008, reason="Approval timeout")
+                return
+            finally:
+                if _pending_nodes.get(node_id) is pend:
+                    del _pending_nodes[node_id]
+                pend = None
+            if dec.get("action") != "approve":
+                await ws.send_json({"type": "rejected", "reason": "Rejected by admin"})
+                await ws.close(code=4003, reason="Rejected by admin")
+                return
+            issued_token = str(dec.get("token") or "")
+            await ws.send_json({"type": "approved", "node_id": node_id, "token": issued_token})
+
+        node = ConnectedNode(node_id=node_id, name=name, os_name=os_name, ws=ws, ip=ip, models=models, gpu=gpu)
         _nodes[node_id] = node
-        _record_audit("node_connected", node=name, node_id=node_id, os=os_name, models=len(models))
+        if node_id in _approved:
+            _approved[node_id]["last_ip"] = ip
+            _approved[node_id]["name"] = name
+            _save_approved()
+        _record_audit("node_connected", node=name, node_id=node_id, os=os_name, ip=ip, models=len(models))
         await node.send_json({"type": "registered", "ok": True, "node_id": node_id})
 
         while True:
@@ -286,7 +653,7 @@ async def ws_node(ws: WebSocket) -> None:
                     node.gpu = msg["gpu"]
             elif mtype in ("infer_chunk", "infer_result", "infer_done", "infer_error"):
                 req_id = str(msg.get("req_id") or "")
-                q = _pending.get(req_id)
+                q = _pending_reqs.get(req_id)
                 if q is not None:
                     await q.put(msg)
     except (WebSocketDisconnect, asyncio.TimeoutError):
@@ -294,11 +661,12 @@ async def ws_node(ws: WebSocket) -> None:
     except Exception:
         pass
     finally:
+        if pend is not None and _pending_nodes.get(pend.node_id) is pend:
+            del _pending_nodes[pend.node_id]
         if node is not None and _nodes.get(node.node_id) is node:
             del _nodes[node.node_id]
             _record_audit("node_disconnected", node=node.name, node_id=node.node_id)
-            # Desbloquear cualquier petición pendiente de ese nodo
-            for req_id, q in list(_pending.items()):
+            for req_id, q in list(_pending_reqs.items()):
                 try:
                     q.put_nowait({"type": "infer_error", "req_id": req_id, "error": f"Node '{node.name}' disconnected"})
                 except Exception:

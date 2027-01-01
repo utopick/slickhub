@@ -11,7 +11,10 @@ services:
     environment:
       HUB_NODE_TOKEN: ${HUB_NODE_TOKEN:?Set HUB_NODE_TOKEN in .env}
       HUB_API_KEY: ${HUB_API_KEY:?Set HUB_API_KEY in .env}
+      HUB_DATA_DIR: /app/data
       HUB_INFER_TIMEOUT_S: ${HUB_INFER_TIMEOUT_S:-180}
+    volumes:
+      - hub_data:/app/data
 
   # Opcional: Hermes centralizado apuntando al Hub (sin GPU local)
   # Levantar con: docker compose --profile hermes up -d
@@ -31,4 +34,5 @@ services:
       - hermes_data:/root/.hermes
 
 volumes:
+  hub_data:
   hermes_data:
