@@ -1,0 +1,73 @@
+name: Release SlickHub Desktop & Headless
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            sep: ":"
+            ext: ""
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            sep: ";"
+            ext: ".exe"
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build Python sidecar (PyInstaller)
+        shell: bash
+        run: |
+          mkdir -p src-tauri/binaries
+          uv sync
+          uv run --with pyinstaller pyinstaller \
+            --onefile --noconsole \
+            --name "slickhub-server-${{ matrix.target }}" \
+            --distpath src-tauri/binaries \
+            --workpath build/pyinstaller \
+            --specpath build \
+            --add-data "${{ github.workspace }}/static${{ matrix.sep }}static" \
+            --hidden-import server \
+            --hidden-import uvicorn.logging \
+            --hidden-import uvicorn.loops.auto \
+            --hidden-import uvicorn.protocols.http.auto \
+            --hidden-import uvicorn.protocols.websockets.auto \
+            --hidden-import uvicorn.lifespan.on \
+            run_server.py
+
+      - name: Build & publish Tauri installers
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "SlickHub ${{ github.ref_name }}"
+          releaseBody: "SlickHub Desktop (.app/.dmg for macOS Apple Silicon, .exe/.msi for Windows) + headless sidecar."
+          releaseDraft: true
+          prerelease: false
+          args: --target ${{ matrix.target }}

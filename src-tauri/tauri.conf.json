@@ -28,20 +28,14 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["app", "dmg", "nsis", "msi", "appimage", "deb"],
+    "targets": "all",
     "externalBin": ["binaries/slickhub-server"],
     "icon": [
-      "icons/icon.png"
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
     ]
-  },
-  "plugins": {
-    "updater": {
-      "active": true,
-      "dialog": true,
-      "endpoints": [
-        "https://github.com/<OWNER>/<REPO>/releases/latest/download/latest.json"
-      ],
-      "pubkey": "<REPLACE_WITH_TAURI_UPDATER_PUBLIC_KEY>"
-    }
   }
 }

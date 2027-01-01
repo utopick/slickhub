@@ -55,3 +55,6 @@ Plan de sprints para evolucionar SlickHub hacia un enjambre local plug-and-play 
 - **Empaquetado Desktop (Tauri v2) + Modo Headless**
   - **Modo Headless (`run_server.py --headless`):** ejecuta solo el backend Python + UI web sin ventana/systray, ideal para Mac mini M4 (`launchd`), Linux (`systemd`) o servidores Windows.
   - **Modo Desktop (`src-tauri/`):** wrapper ligero en Tauri v2 que lanza el mismo backend como *sidecar*, añade systray nativo multiplataforma, autostart y *auto-updater* firmado desde GitHub Releases (`.app`/`.dmg` en macOS, `.exe`/`.msi` en Windows).
+- **Traffic Monitor global del enjambre (Swarm)**
+  - Agregar en la pestaña **Monitor** el tráfico en tiempo real de **todos los nodos emparejados** (no solo las peticiones que pasan por este Hub), mediante endpoint autenticado por peer (p. ej. `/api/swarm/connections`).
+  - Topología completa cliente → nodo receptor → motor/modelo, con alertas centralizadas de comandos flageados/bloqueados (`proxy_guard`) y filtros por nodo/estado.

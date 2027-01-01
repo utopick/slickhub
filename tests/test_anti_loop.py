@@ -64,6 +64,27 @@ def test_inline_think_budget() -> None:
     assert mon.feed_content("y ahora sigo pensando demasiado rato más allá del límite permitido</think>hola") == "thinking_budget"
 
 
+def test_build_steer_retry_body() -> None:
+    orig = {
+        "model": "qwen4",
+        "presence_penalty": 0.4,
+        "messages": [{"role": "user", "content": "Explica algo"}],
+    }
+    s = anti_loop.get_settings({"anti_loop": {"enabled": True, "soft_steer": True, "presence_penalty": 0.6}})
+    retry = anti_loop.build_steer_retry_body(orig, s, reason="repetition_loop")
+    # No muta el original
+    assert len(orig["messages"]) == 1
+    assert "chat_template_kwargs" not in orig
+    # Reintento con steering
+    assert retry["presence_penalty"] >= 0.9
+    assert retry["chat_template_kwargs"]["enable_thinking"] is False
+    assert retry["messages"][-1]["role"] == "user"
+    assert anti_loop.STEER_RETRY_HINT in retry["messages"][-1]["content"]
+    # thinking_budget usa mensaje específico
+    retry2 = anti_loop.build_steer_retry_body(orig, s, reason="thinking_budget")
+    assert "presupuesto" in retry2["messages"][-1]["content"].lower()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

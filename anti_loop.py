@@ -19,8 +19,13 @@ CONCISE_SYSTEM_HINT = (
     "decisiones ya tomadas. Pasa rápido a la respuesta final."
 )
 
+STEER_RETRY_HINT = (
+    "Deja de repetir o sobre-analizar. Responde ahora directamente de forma clara y concisa."
+)
+
 DEFAULTS: dict[str, Any] = {
     "enabled": False,
+    "soft_steer": True,
     "presence_penalty": 0.6,
     "avoid_greedy": False,
     "default_temperature": 0.7,
@@ -107,6 +112,35 @@ def apply_request_guards(
         fwd["chat_template_kwargs"] = ctk
 
     return fwd
+
+
+def build_steer_retry_body(
+    fwd: dict[str, Any],
+    settings: dict[str, Any],
+    *,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    """Construye una petición de reintento (Soft-Steer) para sacar al modelo del bucle."""
+    retry = dict(fwd)
+    pp = float(fwd.get("presence_penalty") or 0.0)
+    base_pp = float(settings.get("presence_penalty") or 0.6)
+    retry["presence_penalty"] = min(1.5, max(pp, base_pp, 0.9))
+
+    ctk = dict(retry.get("chat_template_kwargs") or {}) if isinstance(retry.get("chat_template_kwargs"), dict) else {}
+    ctk["enable_thinking"] = False
+    retry["chat_template_kwargs"] = ctk
+
+    msgs = retry.get("messages")
+    if isinstance(msgs, list):
+        new_msgs = [dict(m) if isinstance(m, dict) else m for m in msgs]
+        hint = STEER_RETRY_HINT
+        if reason == "thinking_budget":
+            hint = "Se agotó el presupuesto de razonamiento. Omite el análisis interno y da directamente la respuesta final concisa."
+        if not (new_msgs and isinstance(new_msgs[-1], dict) and new_msgs[-1].get("content") == hint):
+            new_msgs.append({"role": "user", "content": hint})
+        retry["messages"] = new_msgs
+
+    return retry
 
 
 def detect_repetition(text: str, min_chunk: int = 48, min_repeats: int = 3) -> bool:

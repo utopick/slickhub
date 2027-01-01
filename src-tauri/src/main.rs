@@ -3,17 +3,34 @@
 use std::sync::Mutex;
 use tauri::{
     menu::{Menu, MenuItem},
-    tray::TrayIconBuilder,
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Manager, RunEvent,
 };
 use tauri_plugin_shell::{process::CommandChild, ShellExt};
 
 struct ServerState(Mutex<Option<CommandChild>>);
 
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+fn kill_sidecar(app: &tauri::AppHandle) {
+    if let Ok(mut guard) = app.state::<ServerState>().0.lock() {
+        if let Some(child) = guard.take() {
+            let _ = child.kill();
+        }
+    }
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        // Updater se activa al configurar TAURI_SIGNING_PRIVATE_KEY + pubkey real en tauri.conf.json
+        // .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![]),
@@ -30,31 +47,38 @@ fn main() {
                 }
             }
 
-            // Systray nativo mínimo (Win / macOS / Linux)
+            // Systray nativo (Windows / macOS / Linux)
             let open_i = MenuItem::with_id(app, "open", "Abrir SlickHub", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open_i, &quit_i])?;
 
-            TrayIconBuilder::new()
+            let mut tray = TrayIconBuilder::new()
                 .menu(&menu)
-                .on_menu_event(|app, event| match event.id().as_ref() {
-                    "open" => {
-                        if let Some(win) = app.get_webview_window("main") {
-                            let _ = win.show();
-                            let _ = win.set_focus();
-                        }
+                .tooltip("SlickHub")
+                .show_menu_on_left_click(false)
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_main_window(tray.app_handle());
                     }
+                })
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "open" => show_main_window(app),
                     "quit" => {
-                        if let Ok(mut guard) = app.state::<ServerState>().0.lock() {
-                            if let Some(child) = guard.take() {
-                                let _ = child.kill();
-                            }
-                        }
+                        kill_sidecar(app);
                         app.exit(0);
                     }
                     _ => {}
-                })
-                .build(app)?;
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray = tray.icon(icon);
+            }
+            tray.build(app)?;
 
             Ok(())
         })
@@ -70,11 +94,7 @@ fn main() {
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
-            if let Ok(mut guard) = app_handle.state::<ServerState>().0.lock() {
-                if let Some(child) = guard.take() {
-                    let _ = child.kill();
-                }
-            }
+            kill_sidecar(app_handle);
         }
     });
 }

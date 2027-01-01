@@ -39,6 +39,11 @@ db/*.db*
 swar_design.md
 prompts/
 
-# Packaged macOS app builds
+# Build / Desktop artifacts (untracked: macOS app + Windows Tauri)
 dist/
+build/
+*.spec
+src-tauri/target/
+src-tauri/binaries/
+src-tauri/gen/
 

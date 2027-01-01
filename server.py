@@ -30,6 +30,7 @@ from core.adapters.mcp_http import create_mcp_router
 from core.adapters.os import get_os_adapter
 from core.adapters.os._posix import ALLOWED_HUB_HOSTS, normalize_hub_host
 from core.domain import hardware as hw_domain
+from core.domain import proxy_guard
 from core.domain.swarm_mcp import build_swarm_sync_provider
 
 _os = get_os_adapter()
@@ -4424,9 +4425,199 @@ async def simulate_anti_loop(req: Request) -> dict[str, Any]:
     }
 
 
+_CONN_MONITOR = proxy_guard.ConnectionMonitor(maxlen=250)
+
+
+@app.get("/api/security/config")
+async def get_security_config() -> dict[str, Any]:
+    return {"settings": proxy_guard.get_settings(load_config()), "defaults": proxy_guard.DEFAULT_BLOCKED_PATTERNS}
+
+
+@app.post("/api/security/config")
+async def save_security_config(req: Request) -> dict[str, Any]:
+    if not _is_local_request(req):
+        raise HTTPException(status_code=403, detail="Solo disponible desde localhost.")
+    body = await req.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="JSON inválido")
+    cfg = load_config()
+    cur = proxy_guard.get_settings(cfg)
+    merged = proxy_guard.get_settings({"proxy_guard": {**cur, **body}})
+    cfg["proxy_guard"] = merged
+    save_config(cfg)
+    return {"ok": True, "settings": merged}
+
+
+@app.post("/api/security/test")
+async def test_security_patterns(req: Request) -> dict[str, Any]:
+    body = await req.json()
+    text = str(body.get("text") or "") if isinstance(body, dict) else ""
+    cfg_pg = proxy_guard.get_settings(load_config())
+    patterns = body.get("patterns") if isinstance(body, dict) and isinstance(body.get("patterns"), list) else cfg_pg["patterns"]
+    hits = proxy_guard.scan_text(text, [str(p) for p in patterns if str(p).strip()])
+    return {"ok": True, "flagged": bool(hits), "mode": cfg_pg["mode"], "matches": hits}
+
+
+@app.get("/api/security/connections")
+async def get_security_connections(req: Request, limit: int = 100) -> dict[str, Any]:
+    if not _is_local_request(req):
+        raise HTTPException(status_code=403, detail="Solo disponible desde localhost.")
+    return _CONN_MONITOR.snapshot(limit=limit)
+
+
+@app.post("/api/security/connections/clear")
+async def clear_security_connections(req: Request) -> dict[str, Any]:
+    if not _is_local_request(req):
+        raise HTTPException(status_code=403, detail="Solo disponible desde localhost.")
+    _CONN_MONITOR.clear()
+    return {"ok": True}
+
+
+_TASK_ENGINE_HINTS = (
+    "llama-server", "llama-cli", "basalt", "wizza", "qengine", "ollama",
+    "mlx_lm", "mtplx", "omlx", "unsloth", "rustup", "cargo",
+)
+
+
+def _list_managed_tasks() -> list[dict[str, Any]]:
+    my_pid = os.getpid()
+    try:
+        my_ppid = psutil.Process(my_pid).ppid()
+    except Exception:
+        my_ppid = -1
+    now = time.time()
+    proc_map: dict[int, dict[str, Any]] = {}
+    for p in psutil.process_iter(["pid", "ppid", "name", "exe", "cmdline", "create_time", "memory_info"]):
+        try:
+            info = p.info
+            pid = int(info["pid"])
+            proc_map[pid] = info
+        except (psutil.NoSuchProcess, psutil.AccessDenied, TypeError, ValueError):
+            continue
+
+    def _is_hermes_related(pid: int) -> bool:
+        seen: set[int] = set()
+        cur = pid
+        for _ in range(6):
+            if cur in seen or cur <= 0:
+                break
+            seen.add(cur)
+            info = proc_map.get(cur)
+            if not info:
+                break
+            exe = str(info.get("exe") or "").lower()
+            cmd = " ".join(str(x) for x in (info.get("cmdline") or [])).lower()
+            name = str(info.get("name") or "").lower()
+            if "hermes" in exe or "\\hermes\\" in exe or "/hermes/" in exe or "hermes" in name:
+                return True
+            if "hermes" in cmd and cur != pid:
+                return True
+            cur = int(info.get("ppid") or 0)
+        return False
+
+    out: list[dict[str, Any]] = []
+    for pid, info in proc_map.items():
+        if pid in (my_pid, my_ppid) or pid <= 4:
+            continue
+        name = str(info.get("name") or "")
+        low_name = name.lower()
+        exe = str(info.get("exe") or "")
+        cmd_list = info.get("cmdline") or []
+        cmdline = " ".join(str(x) for x in cmd_list).strip()
+        low_cmd = cmdline.lower()
+        ppid = int(info.get("ppid") or 0)
+        parent_name = str((proc_map.get(ppid) or {}).get("name") or "")
+
+        source = ""
+        if _is_hermes_related(pid):
+            source = "hermes"
+        elif any(h in low_name or h in low_cmd for h in _TASK_ENGINE_HINTS):
+            source = "engine"
+        else:
+            continue
+
+        # Evitar ruido de procesos internos vacíos de Windows
+        if not cmdline and not exe:
+            continue
+        cwd = ""
+        try:
+            cwd = psutil.Process(pid).cwd()
+        except Exception:
+            cwd = ""
+        mem_info = info.get("memory_info")
+        mem_mb = round((mem_info.rss / (1024 * 1024)), 1) if mem_info else 0.0
+        ctime = float(info.get("create_time") or now)
+        out.append({
+            "pid": pid,
+            "ppid": ppid,
+            "name": name,
+            "parent_name": parent_name,
+            "source": source,
+            "mem_mb": mem_mb,
+            "age_s": max(0, int(now - ctime)),
+            "cwd": cwd,
+            "cmdline": cmdline[:400] or exe[:400],
+        })
+
+    out.sort(key=lambda x: (0 if x["source"] == "hermes" else 1, -x["mem_mb"], x["pid"]))
+    return out[:80]
+
+
+@app.get("/api/security/tasks")
+async def get_security_tasks(req: Request) -> dict[str, Any]:
+    if not _is_local_request(req):
+        raise HTTPException(status_code=403, detail="Solo disponible desde localhost.")
+    tasks = await asyncio.to_thread(_list_managed_tasks)
+    return {"ok": True, "count": len(tasks), "tasks": tasks}
+
+
+@app.post("/api/security/tasks/{pid}/kill")
+async def kill_security_task(pid: int, req: Request) -> dict[str, Any]:
+    if not _is_local_request(req):
+        raise HTTPException(status_code=403, detail="Solo disponible desde localhost.")
+    if pid <= 4 or pid == os.getpid():
+        raise HTTPException(status_code=400, detail="No se puede matar ese proceso.")
+    try:
+        proc = psutil.Process(pid)
+        name = proc.name()
+        children = proc.children(recursive=True)
+        for ch in children:
+            try:
+                ch.terminate()
+            except Exception:
+                pass
+        proc.terminate()
+        _, alive = psutil.wait_procs([proc, *children], timeout=1.0)
+        for p in alive:
+            try:
+                p.kill()
+            except Exception:
+                pass
+        _CONN_MONITOR.record(
+            ip=req.client.host if req.client else "127.0.0.1",
+            method="POST",
+            path=f"/api/security/tasks/{pid}/kill",
+            model=name,
+            status=200,
+            action="block",
+            note=f"Task terminada: PID {pid} ({name}, +{len(children)} hijos)",
+        )
+        _log_gpu("warn", "security_tasks", f"Terminado PID {pid} ({name}) y {len(children)} hijo(s)")
+        return {"ok": True, "pid": pid, "name": name, "children_killed": len(children)}
+    except psutil.NoSuchProcess:
+        raise HTTPException(status_code=404, detail=f"PID {pid} no existe o ya terminó.")
+    except psutil.AccessDenied:
+        raise HTTPException(status_code=403, detail=f"Sin permisos para matar PID {pid}.")
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @app.post("/v1/chat/completions")
 async def v1_chat(req: Request):
+    client_ip = req.client.host if req.client else "unknown"
+    t_conn = time.perf_counter()
     if not _proxy_allowed(req):
+        _CONN_MONITOR.record(ip=client_ip, method="POST", path="/v1/chat/completions", status=403, latency_ms=(time.perf_counter() - t_conn) * 1000.0, action="block", note="Token de peer requerido")
         raise HTTPException(status_code=403, detail="Token de peer requerido fuera de localhost.")
     try:
         body = await req.json()
@@ -4434,7 +4625,33 @@ async def v1_chat(req: Request):
         raise HTTPException(status_code=400, detail="JSON inválido")
     model = str(body.get("model") or "")
     stream = bool(body.get("stream"))
-    al_settings = anti_loop.get_settings(load_config())
+    cfg_now = load_config()
+    pg_settings = proxy_guard.get_settings(cfg_now)
+    pg_matches = proxy_guard.scan_messages(body.get("messages"), pg_settings["patterns"]) if pg_settings["enabled"] else []
+    if pg_matches and pg_settings["mode"] == "block":
+        summary = ", ".join(m["match"] for m in pg_matches)
+        _CONN_MONITOR.record(
+            ip=client_ip, method="POST", path="/v1/chat/completions", model=model,
+            status=403, latency_ms=(time.perf_counter() - t_conn) * 1000.0,
+            action="block", matches=pg_matches, note=f"Comando bloqueado: {summary}",
+        )
+        _log_gpu("warn", "proxy_guard", f"Bloqueado comando peligroso desde {client_ip} ({model}): {summary}")
+        raise HTTPException(status_code=403, detail=f"Bloqueado por guard de comandos prohibidos: {summary}")
+    if pg_matches:
+        summary = ", ".join(m["match"] for m in pg_matches)
+        _CONN_MONITOR.record(
+            ip=client_ip, method="POST", path="/v1/chat/completions", model=model,
+            status=200, latency_ms=(time.perf_counter() - t_conn) * 1000.0,
+            action="flag", matches=pg_matches, note=f"Comando flageado: {summary}",
+        )
+        _log_gpu("warn", "proxy_guard", f"Flageado comando peligroso desde {client_ip} ({model}): {summary}")
+    else:
+        _CONN_MONITOR.record(
+            ip=client_ip, method="POST", path="/v1/chat/completions", model=model,
+            status=200, latency_ms=(time.perf_counter() - t_conn) * 1000.0,
+            action="allow", note="stream" if stream else "sync",
+        )
+    al_settings = anti_loop.get_settings(cfg_now)
     no_think_hdr = str(req.headers.get("x-hub-no-think") or "").strip().lower() in ("1", "true", "yes")
     peers = swarm.list_peers()
     peer, real_model = swarm.split_peer_prefix(model, peers)
@@ -4508,55 +4725,80 @@ async def v1_chat(req: Request):
             usage_comp = 0
             req_status = "OK"
             req_code = 200
+            allow_soft_steer = al_enabled and bool(al_settings.get("soft_steer", True))
+            cur_fwd = fwd
             try:
                 async with httpx.AsyncClient(timeout=_PROXY_TIMEOUT) as client:
-                    async with client.stream("POST", url, headers=headers, json=fwd) as resp:
-                        req_code = resp.status_code
-                        if resp.status_code != 200:
-                            req_status = "ERROR"
-                            err = (await resp.aread()).decode("utf-8", errors="replace")[:400]
-                            resp_parts.append(err)
-                            yield f"data: {json.dumps({'error': {'message': f'HTTP {resp.status_code}: {err}'}})}\n\n"
-                            yield "data: [DONE]\n\n"
-                            return
-                        async for chunk in resp.aiter_bytes():
-                            txt = chunk.decode("utf-8", errors="ignore")
-                            sse_buf += txt
-                            while "\n" in sse_buf:
-                                line, sse_buf = sse_buf.split("\n", 1)
-                                line = line.strip()
-                                if not line.startswith("data:") or line == "data: [DONE]":
-                                    continue
-                                try:
-                                    evt = json.loads(line[5:].strip())
-                                    u = evt.get("usage")
-                                    if isinstance(u, dict):
-                                        usage_prompt = int(u.get("prompt_tokens") or usage_prompt)
-                                        usage_comp = int(u.get("completion_tokens") or usage_comp)
-                                    for ch in evt.get("choices") or []:
-                                        delta = ch.get("delta") or {}
-                                        rc = delta.get("reasoning_content")
-                                        ct = delta.get("content")
-                                        if (isinstance(ct, str) and ct) or (isinstance(rc, str) and rc):
-                                            if ttft_ms is None:
-                                                ttft_ms = (time.perf_counter() - t_start) * 1000.0
-                                            chunk_count += 1
-                                            if isinstance(ct, str) and len("".join(resp_parts)) < 400:
-                                                resp_parts.append(ct)
-                                        if monitor is not None:
-                                            reason = monitor.feed_reasoning(rc) if isinstance(rc, str) else None
-                                            if not reason and isinstance(ct, str):
-                                                reason = monitor.feed_content(ct)
-                                            if reason:
-                                                req_status = "LOOP_CUT"
-                                                _log_gpu("warn", "anti_loop", f"Cortado '{real_model}' por {reason} ({monitor.reasoning_chars} chars thinking)")
-                                                note = f"\n\n[SlickHub: generación cortada — {reason}]\n"
-                                                yield f"data: {json.dumps({'id': evt.get('id', 'hub-antiloop'), 'object': 'chat.completion.chunk', 'model': real_model, 'choices': [{'index': 0, 'delta': {'content': note}, 'finish_reason': 'stop'}]})}\n\n"
-                                                yield "data: [DONE]\n\n"
-                                                return
-                                except Exception:
-                                    pass
-                            yield chunk
+                    for attempt in range(2 if allow_soft_steer else 1):
+                        steered_reason: str | None = None
+                        sse_buf = ""
+                        async with client.stream("POST", url, headers=headers, json=cur_fwd) as resp:
+                            req_code = resp.status_code
+                            if resp.status_code != 200:
+                                req_status = "ERROR"
+                                err = (await resp.aread()).decode("utf-8", errors="replace")[:400]
+                                resp_parts.append(err)
+                                yield f"data: {json.dumps({'error': {'message': f'HTTP {resp.status_code}: {err}'}})}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
+                            async for chunk in resp.aiter_bytes():
+                                txt = chunk.decode("utf-8", errors="ignore")
+                                sse_buf += txt
+                                while "\n" in sse_buf:
+                                    line, sse_buf = sse_buf.split("\n", 1)
+                                    line = line.strip()
+                                    if not line.startswith("data:") or line == "data: [DONE]":
+                                        continue
+                                    try:
+                                        evt = json.loads(line[5:].strip())
+                                        u = evt.get("usage")
+                                        if isinstance(u, dict):
+                                            usage_prompt = int(u.get("prompt_tokens") or usage_prompt)
+                                            usage_comp = int(u.get("completion_tokens") or usage_comp)
+                                        for ch in evt.get("choices") or []:
+                                            delta = ch.get("delta") or {}
+                                            rc = delta.get("reasoning_content")
+                                            ct = delta.get("content")
+                                            if (isinstance(ct, str) and ct) or (isinstance(rc, str) and rc):
+                                                if ttft_ms is None:
+                                                    ttft_ms = (time.perf_counter() - t_start) * 1000.0
+                                                chunk_count += 1
+                                                if isinstance(ct, str) and len("".join(resp_parts)) < 400:
+                                                    resp_parts.append(ct)
+                                            if monitor is not None:
+                                                reason = monitor.feed_reasoning(rc) if isinstance(rc, str) else None
+                                                if not reason and isinstance(ct, str):
+                                                    reason = monitor.feed_content(ct)
+                                                if reason:
+                                                    if allow_soft_steer and attempt == 0:
+                                                        steered_reason = reason
+                                                        req_status = "STEERED"
+                                                        _log_gpu("info", "anti_loop", f"Soft-steer en '{real_model}' por {reason} — reintentando sin <think>")
+                                                        note = f"\n\n[SlickHub: bucle detectado ({reason}) — redirigiendo al modelo…]\n\n"
+                                                        yield f"data: {json.dumps({'id': evt.get('id', 'hub-antiloop'), 'object': 'chat.completion.chunk', 'model': real_model, 'choices': [{'index': 0, 'delta': {'content': note}, 'finish_reason': None}]})}\n\n"
+                                                        break
+                                                    req_status = "LOOP_CUT"
+                                                    _log_gpu("warn", "anti_loop", f"Cortado '{real_model}' por {reason} ({monitor.reasoning_chars} chars thinking)")
+                                                    note = f"\n\n[SlickHub: generación cortada — {reason}]\n"
+                                                    yield f"data: {json.dumps({'id': evt.get('id', 'hub-antiloop'), 'object': 'chat.completion.chunk', 'model': real_model, 'choices': [{'index': 0, 'delta': {'content': note}, 'finish_reason': 'stop'}]})}\n\n"
+                                                    yield "data: [DONE]\n\n"
+                                                    return
+                                        if steered_reason:
+                                            break
+                                    except Exception:
+                                        pass
+                                if steered_reason:
+                                    break
+                                yield chunk
+                        if not steered_reason:
+                            break
+                        cur_fwd = anti_loop.build_steer_retry_body(cur_fwd, al_settings, reason=steered_reason)
+                        monitor = anti_loop.LoopMonitor(
+                            max_thinking_chars=al_settings["max_thinking_chars"],
+                            window_chars=al_settings["loop_window_chars"],
+                            min_chunk=al_settings["loop_min_chunk"],
+                            min_repeats=al_settings["loop_min_repeats"],
+                        )
             except httpx.TimeoutException as exc:
                 req_status = "TIMEOUT"
                 req_code = 504
