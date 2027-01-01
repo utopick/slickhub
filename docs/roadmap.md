@@ -30,6 +30,12 @@ Plan de sprints para evolucionar SlickHub hacia un enjambre local plug-and-play 
     - Registro auditable de quién envió cada tarea y cuándo, sin persistir secretos en los logs.
 - **Gestión remota de nodos headless (prioridad: 2× Mac mini M4)**
   - SSH + Tailscale/LAN, `pmset` para Wake-on-LAN / `autorestart`, arranque como servicio (`launchd`) y actualización remota con `setup/setup.sh`.
+- **Asistente guiado paso a paso (Onboarding para cualquiera — objetivo: "chaval de 12 años")**
+  - Flujo de pantallas guiadas de principio a fin sin jerga técnica:
+    1. **Escaneo del equipo:** detecta GPU/VRAM, RAM unificada y espacio en disco, y mantiene un **resumen persistente** visible en la parte superior/lateral durante todo el asistente.
+    2. **Elección de perfil:** 3 tarjetas simples según sus recursos reales — **Velocidad**, **Equilibrio** o **Precisión** — recomendando automáticamente el motor y modelo óptimo.
+    3. **Descarga guiada:** descarga el modelo elegido (con barra de progreso clara y reanudación) y prepara el motor óptimo en segundo plano.
+    4. **Lanzar y probar:** arranca el modelo/agente en 1 clic y ofrece un chat/prueba rápida integrada para confirmar que la IA local ya responde.
 
 ---
 
