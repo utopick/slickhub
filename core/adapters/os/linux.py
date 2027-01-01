@@ -35,8 +35,8 @@ class LinuxAdapter:
             return {"ok": bool(chosen), "cancelled": not bool(chosen), "path": chosen}
         raise RuntimeError("No hay selector nativo de carpetas disponible en este sistema")
 
-    def restart_hub(self, pid: int, port: int, base_dir: Path, python_exe: str) -> dict[str, Any]:
-        return restart_hub_posix(pid, port, base_dir, python_exe)
+    def restart_hub(self, pid: int, port: int, base_dir: Path, python_exe: str, host: str = "127.0.0.1") -> dict[str, Any]:
+        return restart_hub_posix(pid, port, base_dir, python_exe, host=host)
 
     def shutdown(self, delay_s: int = 10) -> dict[str, Any]:
         mins = max(1, (int(delay_s) + 59) // 60)

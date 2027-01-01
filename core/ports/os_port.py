@@ -15,7 +15,7 @@ class OSAdapter(Protocol):
     def pick_folder(self, initial_dir: str = "", title: str = "Seleccionar carpeta") -> dict[str, Any]:
         ...
 
-    def restart_hub(self, pid: int, port: int, base_dir: Path, python_exe: str) -> dict[str, Any]:
+    def restart_hub(self, pid: int, port: int, base_dir: Path, python_exe: str, host: str = "127.0.0.1") -> dict[str, Any]:
         ...
 
     def shutdown(self, delay_s: int = 10) -> dict[str, Any]:

@@ -227,14 +227,60 @@
       #page-engines.active > .card:last-child { grid-column: 1 / -1; min-height: 260px; }
     }
     #page-models.active { grid-template-columns: minmax(0, 68fr) minmax(0, 32fr); }
-    #page-bench.active { grid-template-columns: minmax(0, 62fr) minmax(0, 38fr); }
-    #page-settings.active { grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr); align-items: stretch; overflow-y: hidden; min-height: 0; }
-    #page-settings > .card { display: flex; flex-direction: column; min-height: 0; height: 100%; overflow-y: auto; }
-    #page-settings .settings-grow { flex: 1 1 120px; display: flex; flex-direction: column; min-height: 112px; }
-    #page-settings .settings-grow.lg { flex: 1.4 1 168px; min-height: 152px; }
-    #page-settings .settings-grow textarea { flex: 1 1 auto; min-height: 88px; resize: none; }
-    #page-settings .col { display: flex; flex-direction: column; gap: 12px; min-height: 0; height: 100%; overflow-y: auto; padding-right: 4px; }
-    #page-settings .storage-card { flex: 1 0 auto; display: flex; flex-direction: column; gap: 8px; }
+    #page-bench.active { grid-template-columns: 62fr 38fr; }
+    #page-settings.active { grid-template-columns: 224px minmax(0, 1fr); align-items: stretch; overflow-y: hidden; min-height: 0; gap: 14px; }
+    .settings-sidebar {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      padding: 10px; display: flex; flex-direction: column; gap: 2px;
+      overflow-y: auto; min-height: 0; height: 100%;
+    }
+    .settings-sidebar-title {
+      font-size: 11px; font-weight: 600; color: var(--muted);
+      padding: 6px 10px 8px; letter-spacing: 0.02em;
+    }
+    .settings-nav-item {
+      display: flex; align-items: center; justify-content: flex-start; gap: 10px; width: 100%;
+      padding: 8px 10px; border-radius: 7px; border: 1px solid transparent;
+      background: transparent; color: var(--text-sec); font-size: 12.5px;
+      font-weight: 500; text-align: left; cursor: pointer;
+      transition: background-color 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease);
+    }
+    .settings-nav-item svg { width: 15px; height: 15px; flex: 0 0 15px; opacity: 0.8; }
+    .settings-nav-item:hover { background: var(--raised); color: var(--text); border-color: var(--border); }
+    .settings-nav-item.active {
+      background: var(--mint-dim); color: var(--mint);
+      border-color: rgba(60, 229, 180, 0.28);
+    }
+    .settings-nav-item.active svg { opacity: 1; }
+    .settings-content {
+      min-height: 0; height: 100%; overflow-y: auto; padding-right: 4px;
+    }
+    .settings-pane { display: none; flex-direction: column; gap: 12px; width: 100%; max-width: 960px; margin: 0 auto; padding-bottom: 16px; }
+    .settings-pane.active { display: flex; }
+    .settings-pane > .card { flex: 0 0 auto; }
+    #page-settings input:not([type="checkbox"]):not([type="range"]),
+    #page-settings select,
+    #page-settings textarea { padding: 9px 12px; font-size: 13px; }
+    #page-settings textarea { min-height: 180px; }
+    #page-settings label:has(> input[type="checkbox"]) {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: 13px; color: var(--text-sec); cursor: pointer; line-height: 1.3;
+    }
+    #page-settings label > input[type="checkbox"] { margin: 0; flex: 0 0 auto; width: 15px; height: 15px; }
+    .al-param-row { display: flex; align-items: center; gap: 10px; }
+    .al-param-row input[type="range"] { flex: 1 1 auto; min-width: 0; accent-color: var(--mint); cursor: pointer; }
+    .al-param-row input[type="number"] { width: 88px; flex: 0 0 88px; text-align: right; font-family: var(--mono); padding: 6px 8px !important; }
+    .al-help { font-size: 11px; color: var(--muted); line-height: 1.4; margin-top: 2px; }
+    .ep-list { display: flex; flex-direction: column; gap: 8px; }
+    .ep-row {
+      background: var(--bg-deep); border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px; display: grid; gap: 8px;
+      grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr) minmax(0, 1.4fr) minmax(0, 1.4fr) auto;
+      align-items: end;
+    }
+    @media (max-width: 860px) { .ep-row { grid-template-columns: 1fr 1fr; } .ep-row .ep-del { grid-column: span 2; justify-self: end; } }
+    .ep-row .field label { font-size: 10.5px; color: var(--muted); }
+    #page-settings .storage-card { display: flex; flex-direction: column; gap: 8px; }
     .drive-chips { display: flex; flex-wrap: wrap; gap: 8px; }
     .drive-chip {
       padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border-hi);
@@ -243,9 +289,15 @@
     }
     .drive-chip:hover { border-color: rgba(237, 237, 237, 0.24); color: var(--text); }
     .drive-chip.active { border-color: rgba(60, 229, 180, 0.45); background: var(--mint-dim); color: var(--mint); }
-    @media (max-width: 980px) {
-      #page-settings.active { grid-template-columns: 1fr; overflow-y: auto; }
-      #page-settings > .card, #page-settings .col { height: auto; overflow-y: visible; }
+    @media (max-width: 860px) {
+      #page-settings.active { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); overflow-y: auto; }
+      .settings-sidebar {
+        height: auto; flex-direction: row; overflow-x: auto; overflow-y: hidden;
+        padding: 6px; gap: 4px; align-items: center;
+      }
+      .settings-sidebar-title { display: none; }
+      .settings-nav-item { width: auto; white-space: nowrap; flex: 0 0 auto; padding: 7px 10px; }
+      .settings-content { height: auto; overflow-y: visible; padding-right: 0; }
     }
     #page-frontends.active { grid-template-columns: minmax(0, 1fr); align-content: start; overflow-y: auto; padding-right: 4px; }
     #page-gpu.active { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); align-items: stretch; overflow: hidden; min-height: 0; height: 100%; }
@@ -264,6 +316,8 @@
     }
 
     /* Tab 0: Primeros pasos */
+    #scat-start .start-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    @media (max-width: 720px) { #scat-start .start-grid { grid-template-columns: 1fr; } }
     #page-start.active { grid-template-columns: minmax(0, 1fr); align-content: start; overflow-y: auto; padding-right: 4px; gap: 12px; }
     .start-hero {
       display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
@@ -831,15 +885,12 @@
 
     <div class="header-nav">
       <nav class="navtabs" id="tabNav">
-        <button class="navtab active" data-tab="start"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg><span data-i18n="nav.start">Primeros pasos</span></button>
-        <button class="navtab" data-tab="panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg><span data-i18n="nav.panel">Panel de Control</span></button>
+        <button class="navtab active" data-tab="panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg><span data-i18n="nav.panel">Panel de Control</span></button>
         <button class="navtab" data-tab="engines"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg><span data-i18n="nav.engines">Motores</span></button>
         <button class="navtab" data-tab="models"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg><span data-i18n="nav.models_label">Modelos (</span><span id="navModelsCount">0</span>)</button>
         <button class="navtab" data-tab="swarm"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 19 6 19 14 12 18 5 14 5 6"/><circle cx="12" cy="10" r="2.2"/><path d="M12 18v4M5 14l-3 2M19 14l3 2"/></svg><span data-i18n="nav.swarm">Swarm</span></button>
-        <button class="navtab" data-tab="mcp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v6M12 16v6M4.93 4.93l4.24 4.24M14.83 14.83l4.24 4.24M2 12h6M16 12h6M4.93 19.07l4.24-4.24M14.83 9.17l4.24-4.24"/><circle cx="12" cy="12" r="3"/></svg><span>MCP</span></button>
         <button class="navtab" data-tab="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg><span data-i18n="nav.history">Historial</span></button>
         <button class="navtab" data-tab="bench"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg><span data-i18n="nav.bench">Benchmark &amp; Agentes</span></button>
-        <button class="navtab" data-tab="frontends"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span data-i18n="nav.frontends">Frontales</span></button>
         <button class="navtab" data-tab="gpu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="8" cy="12" r="2.5"/><circle cx="16" cy="12" r="2.5"/><path d="M6 18v2M10 18v2M14 18v2M18 18v2"/></svg><span data-i18n="nav.gpu">GPU</span></button>
         <button class="navtab" data-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span data-i18n="nav.settings">Ajustes</span></button>
       </nav>
@@ -847,83 +898,8 @@
   </header>
 
   <main>
-    <!-- ================= TAB 0 · PRIMEROS PASOS ================= -->
-    <section class="page active" id="page-start">
-      <div class="start-hero">
-        <img src="/static/slickhub-logo.png" alt="SlickHub" class="start-hero-logo" />
-        <div class="start-hero-main">
-          <div class="start-hero-title" id="startHeadline" data-i18n="start.headline">Comprobando tu entorno de IA local…</div>
-          <div class="start-hero-sub" id="startSub" data-i18n="start.sub">Sigue estos pasos en orden para tener un modelo local respondiendo por chat o agentes.</div>
-        </div>
-        <div class="start-progress-box">
-          <div class="row" style="justify-content:space-between;font-size:11.5px">
-            <span class="muted" data-i18n="start.progress_label">Progreso</span>
-            <span class="mono" id="startProgTxt">0 / 6 listos</span>
-          </div>
-          <div class="bar-track"><i class="seg-used" id="startProgBar" style="width:0%"></i></div>
-          <div class="row" style="justify-content:flex-end;gap:6px">
-            <button class="sm" id="btnStartRefresh" type="button" data-i18n="start.recheck">↻ Revisar todo</button>
-            <button class="sm mint-btn" type="button" onclick="switchTab('panel')" data-i18n="start.go_panel">Ir al Panel →</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="start-flow" id="startFlow">
-        <span class="node" data-flow="1" data-i18n="start.step1_title">01 GPU</span><span>→</span>
-        <span class="node" data-flow="2" data-i18n="start.step2_title">02 Disco</span><span>→</span>
-        <span class="node" data-flow="3" data-i18n="start.step3_title">03 Motor</span><span>→</span>
-        <span class="node" data-flow="4" data-i18n="start.step4_title">04 Modelo</span><span>→</span>
-        <span class="node" data-flow="5" data-i18n="start.step5_title">05 Servidor</span><span>→</span>
-        <span class="node" data-flow="6" data-i18n="start.step6_title">06 Chat / Agentes</span>
-      </div>
-
-      <div class="start-grid" id="startGrid">
-        <div class="step-card" id="stepCard1">
-          <div class="step-head"><div class="step-num" id="stepNum1">01</div><div><div class="step-title" data-i18n="start.card1_title">Hardware y GPU</div></div></div>
-          <div class="step-desc" data-i18n="start.step1_desc">Comprueba que el Hub detecta tu tarjeta NVIDIA y cuánta VRAM/RAM tienes disponible.</div>
-          <div class="step-detail" id="stepDetail1" data-i18n="start.step1_detail">Comprobando nvidia-smi…</div>
-          <div class="step-foot"><span class="badge standby" id="stepBadge1" data-i18n="start.checking">Comprobando…</span><button class="sm" type="button" onclick="switchTab('gpu')" data-i18n="start.step1_action">Ver GPU →</button></div>
-        </div>
-
-        <div class="step-card" id="stepCard2">
-          <div class="step-head"><div class="step-num" id="stepNum2">02</div><div><div class="step-title" data-i18n="start.card2_title">Almacenamiento</div></div></div>
-          <div class="step-desc" data-i18n="start.card2_desc">Asegúrate de tener espacio libre suficiente en un disco rápido (idealmente NVMe) para tus modelos.</div>
-          <div class="step-detail" id="stepDetail2" data-i18n="start.step2_detail">Comprobando discos…</div>
-          <div class="step-foot"><span class="badge standby" id="stepBadge2" data-i18n="start.checking">Comprobando…</span><button class="sm" type="button" onclick="switchTab('settings')" data-i18n="start.go_settings">Abrir Ajustes →</button></div>
-        </div>
-
-        <div class="step-card" id="stepCard3">
-          <div class="step-head"><div class="step-num" id="stepNum3">03</div><div><div class="step-title" data-i18n="start.card3_title">Instalar un motor</div></div></div>
-          <div class="step-desc" data-i18n="start.step3_desc">Instala al menos un motor de inferencia: Basalt-Ada, Wizza, QEngine (Blackwell), MLX (Mac), Ollama o Unsloth.</div>
-          <div class="step-detail" id="stepDetail3" data-i18n="start.step3_detail">Comprobando motores…</div>
-          <div class="step-foot"><span class="badge standby" id="stepBadge3" data-i18n="start.checking">Comprobando…</span><button class="sm" type="button" onclick="switchTab('engines')" data-i18n="start.go_engines">Ir a Motores →</button></div>
-        </div>
-
-        <div class="step-card" id="stepCard4">
-          <div class="step-head"><div class="step-num" id="stepNum4">04</div><div><div class="step-title" data-i18n="start.card4_title">Descargar un modelo</div></div></div>
-          <div class="step-desc" data-i18n="start.step4_desc">Descarga un modelo `.basalt` o `.gguf` desde el catálogo (o apunta a tu carpeta existente).</div>
-          <div class="step-detail" id="stepDetail4" data-i18n="start.step4_detail">Comprobando modelos locales…</div>
-          <div class="step-foot"><span class="badge standby" id="stepBadge4" data-i18n="start.checking">Comprobando…</span><button class="sm" type="button" onclick="switchTab('models')" data-i18n="start.go_models">Explorar Modelos →</button></div>
-        </div>
-
-        <div class="step-card" id="stepCard5">
-          <div class="step-head"><div class="step-num" id="stepNum5">05</div><div><div class="step-title" data-i18n="start.card5_title">Arrancar servidor /v1</div></div></div>
-          <div class="step-desc" data-i18n="start.step5_desc">Levanta un motor con API compatible con OpenAI (`:8080`, `:8090`, `:8004`, `:11434`, etc.).</div>
-          <div class="step-detail" id="stepDetail5" data-i18n="start.step5_detail">Comprobando endpoints…</div>
-          <div class="step-foot"><span class="badge standby" id="stepBadge5" data-i18n="start.checking">Comprobando…</span><button class="sm" type="button" onclick="switchTab('engines')" data-i18n="start.go_start">Arrancar motor →</button></div>
-        </div>
-
-        <div class="step-card" id="stepCard6">
-          <div class="step-head"><div class="step-num" id="stepNum6">06</div><div><div class="step-title" data-i18n="start.card6_title">Probar chat y agentes</div></div></div>
-          <div class="step-desc" data-i18n="start.step6_desc">Envía un prompt de prueba o sincroniza tus modelos con Hermes Agent / Pi en un clic.</div>
-          <div class="step-detail" id="stepDetail6" data-i18n="start.step6_detail">Comprobando agentes…</div>
-          <div class="step-foot"><span class="badge standby" id="stepBadge6" data-i18n="start.checking">Comprobando…</span><button class="sm mint-btn" type="button" onclick="switchTab('bench')" data-i18n="start.go_test">Probar / Conectar →</button></div>
-        </div>
-      </div>
-    </section>
-
     <!-- ================= TAB 1 · PANEL DE CONTROL ================= -->
-    <section class="page" id="page-panel">
+    <section class="page active" id="page-panel">
       <!-- Columna izquierda: Hardware & Memoria -->
       <div class="col">
         <div class="card">
@@ -1342,21 +1318,144 @@
 
     <!-- ================= TAB 5 · AJUSTES ================= -->
     <section class="page" id="page-settings">
-      <div class="card">
-        <div class="card-title"><span data-i18n="settings.config_json">config.json — Configuración global</span><span class="t-right mono muted" id="cfgMsg" style="font-size:10.5px"></span></div>
-        <div class="settings-grid2">
-          <div class="field">
-            <label for="cfgDownloadDir" data-i18n="settings.download_folder">Carpeta de descargas HuggingFace</label>
-            <div style="display:flex;gap:6px;align-items:center">
-              <input id="cfgDownloadDir" style="flex:1;min-width:0" placeholder="D:\AI\models" />
-              <button class="sm" id="btnCfgPickDownload" type="button" style="white-space:nowrap" data-i18n="settings.browse">Elegir…</button>
+      <aside class="settings-sidebar" aria-label="Categorías de configuración" data-i18n-aria-label="settings.categories_title">
+        <div class="settings-sidebar-title" data-i18n="settings.categories_title">Configuración</div>
+        <button type="button" class="settings-nav-item" data-scat="start">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>
+          <span data-i18n="nav.start">Primeros pasos</span>
+        </button>
+        <button type="button" class="settings-nav-item active" data-scat="general">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span data-i18n="settings.cat_general">General</span>
+        </button>
+        <button type="button" class="settings-nav-item" data-scat="network">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
+          <span data-i18n="settings.cat_network">Red y Swarm</span>
+        </button>
+        <button type="button" class="settings-nav-item" data-scat="storage">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+          <span data-i18n="settings.cat_storage">Almacenamiento</span>
+        </button>
+        <button type="button" class="settings-nav-item" data-scat="downloads">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span data-i18n="settings.cat_downloads">Descargas y Mirror</span>
+        </button>
+        <button type="button" class="settings-nav-item" data-scat="proxy">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span data-i18n="settings.cat_proxy">Proxy y Anti-bucle</span>
+        </button>
+        <button type="button" class="settings-nav-item" data-scat="agents">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/><line x1="8" y1="16" x2="8.01" y2="16"/><line x1="16" y1="16" x2="16.01" y2="16"/></svg>
+          <span data-i18n="settings.cat_agents">Agentes</span>
+        </button>
+        <button type="button" class="settings-nav-item" data-scat="frontends">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+          <span data-i18n="nav.frontends">Frontales</span>
+        </button>
+        <button type="button" class="settings-nav-item" data-scat="mcp">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v6M12 16v6M4.93 4.93l4.24 4.24M14.83 14.83l4.24 4.24M2 12h6M16 12h6M4.93 19.07l4.24-4.24M14.83 9.17l4.24-4.24"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>MCP</span>
+        </button>
+        <button type="button" class="settings-nav-item" data-scat="system">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          <span data-i18n="settings.cat_system">Endpoints y Sistema</span>
+        </button>
+      </aside>
+
+      <div class="settings-content">
+        <!-- Categoría: Primeros pasos -->
+        <div class="settings-pane" id="scat-start">
+          <div class="start-hero">
+            <img src="/static/slickhub-logo.png" alt="SlickHub" class="start-hero-logo" />
+            <div class="start-hero-main">
+              <div class="start-hero-title" id="startHeadline" data-i18n="start.headline">Comprobando tu entorno de IA local…</div>
+              <div class="start-hero-sub" id="startSub" data-i18n="start.sub">Sigue estos pasos en orden para tener un modelo local respondiendo por chat o agentes.</div>
+            </div>
+            <div class="start-progress-box">
+              <div class="row" style="justify-content:space-between;font-size:11.5px">
+                <span class="muted" data-i18n="start.progress_label">Progreso</span>
+                <span class="mono" id="startProgTxt">0 / 6 listos</span>
+              </div>
+              <div class="bar-track"><i class="seg-used" id="startProgBar" style="width:0%"></i></div>
+              <div class="row" style="justify-content:flex-end;gap:6px">
+                <button class="sm" id="btnStartRefresh" type="button" data-i18n="start.recheck">↻ Revisar todo</button>
+                <button class="sm mint-btn" type="button" onclick="switchTab('panel')" data-i18n="start.go_panel">Ir al Panel →</button>
+              </div>
             </div>
           </div>
-          <div class="field">
-            <label for="cfgHfToken" data-i18n="settings.hf_token">HF Token (opcional, repos privados/gated)</label>
-            <input id="cfgHfToken" type="password" style="width:100%" placeholder="hf_..." />
+
+          <div class="start-flow" id="startFlow">
+            <span class="node" data-flow="1" data-i18n="start.step1_title">01 GPU</span><span>→</span>
+            <span class="node" data-flow="2" data-i18n="start.step2_title">02 Disco</span><span>→</span>
+            <span class="node" data-flow="3" data-i18n="start.step3_title">03 Motor</span><span>→</span>
+            <span class="node" data-flow="4" data-i18n="start.step4_title">04 Modelo</span><span>→</span>
+            <span class="node" data-flow="5" data-i18n="start.step5_title">05 Servidor</span><span>→</span>
+            <span class="node" data-flow="6" data-i18n="start.step6_title">06 Chat / Agentes</span>
           </div>
-          <div class="field">
+
+          <div class="start-grid" id="startGrid">
+            <div class="step-card" id="stepCard1">
+              <div class="step-head"><div class="step-num" id="stepNum1">01</div><div><div class="step-title" data-i18n="start.card1_title">Hardware y GPU</div></div></div>
+              <div class="step-desc" data-i18n="start.step1_desc">Comprueba que el Hub detecta tu tarjeta NVIDIA y cuánta VRAM/RAM tienes disponible.</div>
+              <div class="step-detail" id="stepDetail1" data-i18n="start.step1_detail">Comprobando nvidia-smi…</div>
+              <div class="step-foot"><span class="badge standby" id="stepBadge1" data-i18n="start.checking">Comprobando…</span><button class="sm" type="button" onclick="switchTab('gpu')" data-i18n="start.step1_action">Ver GPU →</button></div>
+            </div>
+
+            <div class="step-card" id="stepCard2">
+              <div class="step-head"><div class="step-num" id="stepNum2">02</div><div><div class="step-title" data-i18n="start.card2_title">Almacenamiento</div></div></div>
+              <div class="step-desc" data-i18n="start.card2_desc">Asegúrate de tener espacio libre suficiente en un disco rápido (idealmente NVMe) para tus modelos.</div>
+              <div class="step-detail" id="stepDetail2" data-i18n="start.step2_detail">Comprobando discos…</div>
+              <div class="step-foot"><span class="badge standby" id="stepBadge2" data-i18n="start.checking">Comprobando…</span><button class="sm" type="button" onclick="switchSettingsCategory('storage')" data-i18n="start.go_settings">Abrir Ajustes →</button></div>
+            </div>
+
+            <div class="step-card" id="stepCard3">
+              <div class="step-head"><div class="step-num" id="stepNum3">03</div><div><div class="step-title" data-i18n="start.card3_title">Instalar un motor</div></div></div>
+              <div class="step-desc" data-i18n="start.step3_desc">Instala al menos un motor de inferencia: Basalt-Ada, Wizza, QEngine (Blackwell), MLX (Mac), Ollama o Unsloth.</div>
+              <div class="step-detail" id="stepDetail3" data-i18n="start.step3_detail">Comprobando motores…</div>
+              <div class="step-foot"><span class="badge standby" id="stepBadge3" data-i18n="start.checking">Comprobando…</span><button class="sm" type="button" onclick="switchTab('engines')" data-i18n="start.go_engines">Ir a Motores →</button></div>
+            </div>
+
+            <div class="step-card" id="stepCard4">
+              <div class="step-head"><div class="step-num" id="stepNum4">04</div><div><div class="step-title" data-i18n="start.card4_title">Descargar un modelo</div></div></div>
+              <div class="step-desc" data-i18n="start.step4_desc">Descarga un modelo `.basalt` o `.gguf` desde el catálogo (o apunta a tu carpeta existente).</div>
+              <div class="step-detail" id="stepDetail4" data-i18n="start.step4_detail">Comprobando modelos locales…</div>
+              <div class="step-foot"><span class="badge standby" id="stepBadge4" data-i18n="start.checking">Comprobando…</span><button class="sm" type="button" onclick="switchTab('models')" data-i18n="start.go_models">Explorar Modelos →</button></div>
+            </div>
+
+            <div class="step-card" id="stepCard5">
+              <div class="step-head"><div class="step-num" id="stepNum5">05</div><div><div class="step-title" data-i18n="start.card5_title">Arrancar servidor /v1</div></div></div>
+              <div class="step-desc" data-i18n="start.step5_desc">Levanta un motor con API compatible con OpenAI (`:8080`, `:8090`, `:8004`, `:11434`, etc.).</div>
+              <div class="step-detail" id="stepDetail5" data-i18n="start.step5_detail">Comprobando endpoints…</div>
+              <div class="step-foot"><span class="badge standby" id="stepBadge5" data-i18n="start.checking">Comprobando…</span><button class="sm" type="button" onclick="switchTab('engines')" data-i18n="start.go_start">Arrancar motor →</button></div>
+            </div>
+
+            <div class="step-card" id="stepCard6">
+              <div class="step-head"><div class="step-num" id="stepNum6">06</div><div><div class="step-title" data-i18n="start.card6_title">Probar chat y agentes</div></div></div>
+              <div class="step-desc" data-i18n="start.step6_desc">Envía un prompt de prueba o sincroniza tus modelos con Hermes Agent / Pi en un clic.</div>
+              <div class="step-detail" id="stepDetail6" data-i18n="start.step6_detail">Comprobando agentes…</div>
+              <div class="step-foot"><span class="badge standby" id="stepBadge6" data-i18n="start.checking">Comprobando…</span><button class="sm mint-btn" type="button" onclick="switchTab('bench')" data-i18n="start.go_test">Probar / Conectar →</button></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Categoría: General -->
+        <div class="settings-pane active" id="scat-general">
+          <div class="card">
+            <div class="card-title"><span data-i18n="settings.config_json">config.json — Configuración global</span><span class="t-right mono muted" id="cfgMsg" style="font-size:10.5px"></span></div>
+            <div class="settings-grid2">
+              <div class="field">
+                <label for="cfgDownloadDir" data-i18n="settings.download_folder">Carpeta de descargas HuggingFace</label>
+                <div style="display:flex;gap:6px;align-items:center">
+                  <input id="cfgDownloadDir" style="flex:1;min-width:0" placeholder="D:\AI\models" />
+                  <button class="sm" id="btnCfgPickDownload" type="button" style="white-space:nowrap" data-i18n="settings.browse">Elegir…</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="cfgHfToken" data-i18n="settings.hf_token">HF Token (opcional, repos privados/gated)</label>
+                <input id="cfgHfToken" type="password" style="width:100%" placeholder="hf_..." />
+              </div>
+            </div>
+            <div class="field">
             <label for="cfgEnginesDir">Carpeta base de motores (<code>HUB_ENGINES_DIR</code>)</label>
             <div style="display:flex;gap:6px;align-items:center">
               <input id="cfgEnginesDir" style="flex:1;min-width:0" placeholder="~/AI" />
@@ -1454,187 +1553,363 @@
             </div>
           </div>
         </details>
-        <div class="settings-subcard">
-          <div class="row" style="justify-content:space-between;margin-bottom:8px">
-            <span style="font-size:12px;font-weight:600" data-i18n-html="settings.al_title">Guard Anti-bucle (proxy <code>/v1/chat/completions</code>)</span>
-            <span class="mono muted" id="alMsg" style="font-size:10.5px"></span>
-          </div>
-          <div class="row" style="gap:14px;flex-wrap:wrap;margin-bottom:8px">
-            <label style="cursor:pointer"><input type="checkbox" id="alEnabled" /><span data-i18n="settings.al_enable"> Activar guard</span></label>
-            <label style="cursor:pointer"><input type="checkbox" id="alAvoidGreedy" /><span data-i18n="settings.al_avoid_greedy"> Evitar temp=0 (greedy)</span></label>
-            <label style="cursor:pointer"><input type="checkbox" id="alDisableThinking" /><span data-i18n="settings.al_disable_thinking"> Desactivar &lt;think&gt;</span></label>
-            <label style="cursor:pointer"><input type="checkbox" id="alConcisePrompt" /><span data-i18n="settings.al_concise_hint"> Hint razonamiento corto</span></label>
-          </div>
-          <div class="settings-grid2" style="margin-top:6px">
-            <div class="field">
-              <label for="alPresencePenalty">presence_penalty</label>
-              <input id="alPresencePenalty" type="number" min="0" max="2" step="0.1" value="0.6" style="width:100%" />
+            <div class="field" style="margin-top:10px">
+              <label for="cfgPaths" data-i18n="settings.scan_paths">Rutas escaneadas (una por línea)</label>
+              <textarea id="cfgPaths" rows="8" style="width:100%;font-family:var(--mono)"></textarea>
             </div>
-            <div class="field">
-              <label for="alDefaultTemp" data-i18n="settings.label_temp_greedy">default_temperature (si greedy)</label>
-              <input id="alDefaultTemp" type="number" min="0.1" max="2" step="0.1" value="0.7" style="width:100%" />
-            </div>
-            <div class="field">
-              <label for="alMaxThinking" data-i18n="settings.max_thinking">max_thinking_chars (0 = sin límite)</label>
-              <input id="alMaxThinking" type="number" min="0" step="500" value="0" style="width:100%" />
-            </div>
-            <div class="field">
-              <label for="alWindowChars">loop_window_chars</label>
-              <input id="alWindowChars" type="number" min="200" step="100" value="1600" style="width:100%" />
-            </div>
-            <div class="field">
-              <label for="alMinChunk">loop_min_chunk</label>
-              <input id="alMinChunk" type="number" min="16" step="4" value="120" style="width:100%" />
-            </div>
-            <div class="field">
-              <label for="alMinRepeats">loop_min_repeats</label>
-              <input id="alMinRepeats" type="number" min="2" step="1" value="4" style="width:100%" />
-            </div>
-          </div>
-          <div class="row" style="margin-top:10px;gap:8px;align-items:center">
-            <button class="sm mint-btn" id="btnSaveAntiLoop" type="button" data-i18n="settings.al_save">Guardar anti-bucle</button>
-            <span class="muted" style="font-size:10.5px" data-i18n-html="settings.al_note">Solo aplica a clientes que pasen por <code>:8765/v1</code>.</span>
-          </div>
-        </div>
-        <div class="settings-subcard">
-          <div class="row" style="justify-content:space-between;margin-bottom:8px">
-            <span style="font-size:12px;font-weight:600" data-i18n="settings.pf_label">Pirate Face (BitTorrent acelerado)</span>
-            <span class="badge standby" id="pfStatusBadge" data-i18n="common.checking">Comprobando...</span>
-          </div>
-          <div class="row" style="gap:14px;flex-wrap:wrap">
-            <label style="cursor:pointer"><input type="checkbox" id="cfgPfEnabled" checked /><span data-i18n="settings.pf_enable"> Activar torrent</span></label>
-            <label style="cursor:pointer"><input type="checkbox" id="cfgPfHfFirst" /><span data-i18n="settings.pf_hf_first"> HF primero (swarm de respaldo)</span></label>
-            <label style="cursor:pointer"><input type="checkbox" id="cfgPfNoUpload" /><span data-i18n="settings.pf_no_upload"> Sin subida (--no-upload)</span></label>
-          </div>
-          <div class="settings-grid2" style="margin-top:10px">
-            <div class="field">
-              <label for="cfgPfMaxUp" data-i18n="settings.upload_limit">Límite subida MB/s (0 = sin límite)</label>
-              <input id="cfgPfMaxUp" type="number" min="0" step="1" value="0" style="width:100%" />
-            </div>
-            <div class="field">
-              <label for="cfgPfMaxDown" data-i18n="settings.download_limit">Límite bajada MB/s (0 = sin límite)</label>
-              <input id="cfgPfMaxDown" type="number" min="0" step="1" value="0" style="width:100%" />
+            <div class="row" style="margin-top:12px">
+              <button class="primary" id="btnSaveConfig" data-i18n="settings.save">Guardar configuración</button>
             </div>
           </div>
         </div>
-        <div class="field settings-grow" style="margin-top:10px">
-          <label for="cfgPaths" data-i18n="settings.scan_paths">Rutas escaneadas (una por línea)</label>
-          <textarea id="cfgPaths" rows="4" style="width:100%;font-family:var(--mono)"></textarea>
-        </div>
-        <div class="field settings-grow lg" style="margin-top:10px">
-          <label for="cfgEndpoints" data-i18n="settings.endpoints_json">Endpoints JSON</label>
-          <textarea id="cfgEndpoints" rows="7" style="width:100%;font-family:var(--mono)"></textarea>
-        </div>
-        <div class="row" style="margin-top:12px">
-          <button class="primary" id="btnSaveConfig" data-i18n="settings.save">Guardar configuración</button>
-        </div>
-      </div>
 
-      <div class="col">
-        <div class="card">
-          <div class="card-title"><span data-i18n="settings.lan_title">Red LAN</span></div>
-          <table>
-            <tbody>
-              <tr><td class="muted" data-i18n="settings.lan_ip">IP LAN del hub</td><td class="mono" id="netLanIp">--</td></tr>
-              <tr><td class="muted" data-i18n="settings.hub_port">Puerto del hub (esta UI)</td><td class="mono" id="netHubPort">--</td></tr>
-              <tr><td class="muted" data-i18n="settings.basalt_port">Puerto Basalt-Ada (API /v1)</td><td class="mono" id="netBasaltPort">--</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <div class="card">
-          <div class="card-title"><span data-i18n="settings.system_power">Energía del sistema</span><span class="t-right muted" style="font-size:10.5px;text-transform:none" data-i18n="settings.power_margin">margen de 10s cancelable</span></div>
-          <div class="row">
-            <button id="btnSettingsRestart" data-i18n="settings.restart">↻ Reiniciar</button>
-            <button class="danger" id="btnSettingsShutdown" data-i18n="settings.shutdown">⏻ Apagar PC</button>
-            <button class="mint-btn" id="btnSettingsCancel" data-i18n="settings.cancel_shutdown">✕ Cancelar apagado</button>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card-title"><span data-i18n="settings.mirror_title">Mirror local de motores</span><span class="t-right muted">Win · Linux · macOS</span></div>
-          <div class="muted" style="font-size:12px;line-height:1.45;margin-bottom:8px" data-i18n-html="settings.mirror_desc">
-            Descarga los binarios y bundles Git de <strong data-i18n="settings.mirror_all">todos</strong> los motores (Windows, Linux y macOS) en una carpeta local y los sirve en <code class="mono">/api/mirror/engines</code> para otras instancias de SlickHub.
-          </div>
-          <div class="row" style="gap:8px;align-items:center">
-            <button class="primary" id="btnBackupAllEngines" type="button" data-i18n="settings.mirror_download">Descargar todos los motores (Mirror)</button>
-            <a class="sm" href="/api/mirror/engines" target="_blank" style="text-decoration:none" data-i18n="settings.mirror_index">Ver índice JSON ↗</a>
-          </div>
-          <div class="muted mono" id="backupEnginesStatus" style="font-size:12px;margin-top:6px"></div>
-        </div>
-        <div class="card storage-card">
-          <div class="card-title">
-            <span data-i18n="settings.storage_title">Almacenamiento de modelos</span>
-            <span class="t-right mono muted" id="stCurrentSize">-- GB</span>
-          </div>
-          <div class="muted" style="font-size:11.5px;line-height:1.4">
-            <span data-i18n="settings.current_dir_label">Carpeta actual: </span><code id="stCurrentDir" class="mono" style="word-break:break-all">--</code>
-          </div>
-          <div class="field">
-            <label data-i18n="settings.detected_drives">Discos detectados (clic para elegir destino)</label>
-            <div class="drive-chips" id="stDrivesList"><span class="muted" style="font-size:11px" data-i18n="start.checking">Comprobando…</span></div>
-          </div>
-          <div class="field">
-            <label for="stTargetDir" data-i18n="settings.target_folder">Carpeta destino (ej. E:\AI\models)</label>
-            <div style="display:flex;gap:6px;align-items:center">
-              <input id="stTargetDir" style="flex:1;min-width:0;font-family:var(--mono)" placeholder="E:\AI\models" />
-              <button class="sm" id="btnStPickTarget" type="button" style="white-space:nowrap" data-i18n="settings.browse">Elegir…</button>
+        <!-- Categoría: Red y Swarm -->
+        <div class="settings-pane" id="scat-network">
+          <div class="card">
+            <div class="card-title"><span data-i18n="settings.lan_title">Red LAN</span></div>
+            <table>
+              <tbody>
+                <tr><td class="muted" data-i18n="settings.lan_ip">IP LAN del hub</td><td class="mono" id="netLanIp">--</td></tr>
+                <tr>
+                  <td class="muted" data-i18n="settings.hub_port">Puerto del hub (esta UI)</td>
+                  <td><input id="netHubPort" type="number" min="1024" max="65535" step="1" class="mono" style="width:120px" value="8765" /></td>
+                </tr>
+                <tr>
+                  <td class="muted" data-i18n="settings.basalt_port">Puerto Basalt-Ada (API /v1)</td>
+                  <td><input id="netBasaltPort" type="number" min="1024" max="65535" step="1" class="mono" style="width:120px" value="8080" /></td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="field" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
+              <label for="netHubHost" data-i18n="settings.hub_bind">Escucha del hub (interfaz de red)</label>
+              <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
+                <select id="netHubHost" style="flex:1;min-width:210px">
+                  <option value="127.0.0.1" data-i18n="settings.bind_local">127.0.0.1 — Solo este equipo (más seguro)</option>
+                  <option value="0.0.0.0" data-i18n="settings.bind_lan">0.0.0.0 — Red local / LAN (Swarm)</option>
+                </select>
+                <button class="sm primary" id="btnApplyHubHost" type="button" data-i18n="settings.apply_restart">Aplicar y reiniciar</button>
+              </div>
+              <div class="muted" style="font-size:11px;line-height:1.4;margin-top:5px" data-i18n="settings.bind_note">Solo cambia la interfaz al reiniciar el hub. Usa 127.0.0.1 si no necesitas acceder desde otros equipos o usar el Swarm.</div>
+              <div class="muted mono" id="netHostStatus" style="font-size:11px;margin-top:4px;min-height:14px"></div>
             </div>
           </div>
-          <div class="field">
-            <label for="stMode" data-i18n="settings.migration_mode">Modo de migración</label>
-            <select id="stMode" style="width:100%">
-              <option value="copy" data-i18n="settings.mode_copy">Copiar (seguro, mantiene el original)</option>
-              <option value="move" data-i18n="settings.mode_move">Mover (copia verificada + borra original)</option>
-              <option value="link" data-i18n="settings.mode_junction">Mover + Junction NTFS (transparente para motores)</option>
-            </select>
-          </div>
-          <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;cursor:pointer">
-            <input type="checkbox" id="stUpdateBasalt" checked />
-            <span data-i18n="settings.update_basalt_paths">Actualizar rutas en basalt_config.json</span>
-          </label>
-          <div class="bar-track" style="margin-top:2px"><i class="seg-used" id="stProgBar" style="width:0%"></i></div>
-          <div class="muted mono" id="stProgMsg" style="font-size:10.5px;min-height:15px"></div>
-          <div class="row" style="margin-top:auto">
-            <button class="primary" id="btnMigrateStorage" type="button" data-i18n="settings.migrate_btn">⇄ Migrar almacenamiento</button>
-            <button class="sm" id="btnRefreshStorage" type="button" data-i18n="common.refresh">↻ Actualizar</button>
+        </div>
+
+        <!-- Categoría: Almacenamiento -->
+        <div class="settings-pane" id="scat-storage">
+          <div class="card storage-card">
+            <div class="card-title">
+              <span data-i18n="settings.storage_title">Almacenamiento de modelos</span>
+              <span class="t-right mono muted" id="stCurrentSize">-- GB</span>
+            </div>
+            <div class="muted" style="font-size:11.5px;line-height:1.4">
+              <span data-i18n="settings.current_dir_label">Carpeta actual: </span><code id="stCurrentDir" class="mono" style="word-break:break-all">--</code>
+            </div>
+            <div class="field">
+              <label data-i18n="settings.detected_drives">Discos detectados (clic para elegir destino)</label>
+              <div class="drive-chips" id="stDrivesList"><span class="muted" style="font-size:11px" data-i18n="start.checking">Comprobando…</span></div>
+            </div>
+            <div class="field">
+              <label for="stTargetDir" data-i18n="settings.target_folder">Carpeta destino (ej. E:\AI\models)</label>
+              <div style="display:flex;gap:6px;align-items:center">
+                <input id="stTargetDir" style="flex:1;min-width:0;font-family:var(--mono)" placeholder="E:\AI\models" />
+                <button class="sm" id="btnStPickTarget" type="button" style="white-space:nowrap" data-i18n="settings.browse">Elegir…</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="stMode" data-i18n="settings.migration_mode">Modo de migración</label>
+              <select id="stMode" style="width:100%">
+                <option value="copy" data-i18n="settings.mode_copy">Copiar (seguro, mantiene el original)</option>
+                <option value="move" data-i18n="settings.mode_move">Mover (copia verificada + borra original)</option>
+                <option value="link" data-i18n="settings.mode_junction">Mover + Junction NTFS (transparente para motores)</option>
+              </select>
+            </div>
+            <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;cursor:pointer">
+              <input type="checkbox" id="stUpdateBasalt" checked />
+              <span data-i18n="settings.update_basalt_paths">Actualizar rutas en basalt_config.json</span>
+            </label>
+            <div class="bar-track" style="margin-top:2px"><i class="seg-used" id="stProgBar" style="width:0%"></i></div>
+            <div class="muted mono" id="stProgMsg" style="font-size:10.5px;min-height:15px"></div>
+            <div class="row">
+              <button class="primary" id="btnMigrateStorage" type="button" data-i18n="settings.migrate_btn">⇄ Migrar almacenamiento</button>
+              <button class="sm" id="btnRefreshStorage" type="button" data-i18n="common.refresh">↻ Actualizar</button>
+            </div>
           </div>
         </div>
-        <div class="card" style="flex:0 0 auto">
-          <div class="card-title">
-            <span data-i18n="frontends.hermes_title">Hermes Agent · Telegram y VPN</span>
-            <span class="t-right"><button class="sm" onclick="switchTab('engines')" data-i18n="frontends.go_engines">Ir a Motores</button></span>
+
+        <!-- Categoría: Descargas y Mirror -->
+        <div class="settings-pane" id="scat-downloads">
+          <div class="card">
+            <div class="card-title">
+              <span data-i18n="settings.pf_label">Pirate Face (BitTorrent acelerado)</span>
+              <span class="t-right badge standby" id="pfStatusBadge" data-i18n="common.checking">Comprobando...</span>
+            </div>
+            <div class="row" style="gap:14px;flex-wrap:wrap">
+              <label style="cursor:pointer"><input type="checkbox" id="cfgPfEnabled" checked /><span data-i18n="settings.pf_enable"> Activar torrent</span></label>
+              <label style="cursor:pointer"><input type="checkbox" id="cfgPfHfFirst" /><span data-i18n="settings.pf_hf_first"> HF primero (swarm de respaldo)</span></label>
+              <label style="cursor:pointer"><input type="checkbox" id="cfgPfNoUpload" /><span data-i18n="settings.pf_no_upload"> Sin subida (--no-upload)</span></label>
+            </div>
+            <div class="settings-grid2" style="margin-top:10px">
+              <div class="field">
+                <label for="cfgPfMaxUp" data-i18n="settings.upload_limit">Límite subida MB/s (0 = sin límite)</label>
+                <input id="cfgPfMaxUp" type="number" min="0" step="1" value="0" style="width:100%" />
+              </div>
+              <div class="field">
+                <label for="cfgPfMaxDown" data-i18n="settings.download_limit">Límite bajada MB/s (0 = sin límite)</label>
+                <input id="cfgPfMaxDown" type="number" min="0" step="1" value="0" style="width:100%" />
+              </div>
+            </div>
+            <div class="row" style="margin-top:12px">
+              <button class="primary" type="button" onclick="document.getElementById('btnSaveConfig')?.click()" data-i18n="settings.save">Guardar configuración</button>
+            </div>
           </div>
-          <div class="muted" style="font-size:11.5px;line-height:1.45" data-i18n-html="settings.hermes_vpn_desc">
-            <b data-i18n="settings.over_vpn">Por VPN:</b> abre la webapp de Hermes (<code>:9120</code>) o cualquiera de los frontales usando el FQDN de tu VPN.<br>
-            <b data-i18n="settings.over_telegram">Por Telegram:</b> funciona sin abrir puertos ni usar VPN (el bot consulta hacia afuera). Puesta en marcha rápida:
+          <div class="card">
+            <div class="card-title">
+              <span data-i18n="settings.mirror_title">Mirror local de motores</span>
+              <span class="t-right mono muted" id="mirrorSummaryMeta" style="font-size:10.5px">Win · Linux · macOS</span>
+            </div>
+            <div class="muted" style="font-size:12px;line-height:1.45;margin-bottom:10px" data-i18n-html="settings.mirror_desc">
+              Descarga los binarios y bundles Git de <strong data-i18n="settings.mirror_all">todos</strong> los motores (Windows, Linux y macOS) en una carpeta local y los sirve en <code class="mono">/api/mirror/engines</code> para otras instancias de SlickHub.
+            </div>
+            <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
+              <button class="primary" id="btnBackupAllEngines" type="button" data-i18n="settings.mirror_download">Descargar todos los motores (Mirror)</button>
+              <button class="sm" id="btnMirrorOpenRoot" type="button" data-i18n="settings.mirror_open_folder">Abrir carpeta</button>
+              <button class="sm" id="btnMirrorRefresh" type="button" data-i18n="common.refresh">↻ Actualizar</button>
+              <a class="sm" href="/api/mirror/engines" target="_blank" style="text-decoration:none" data-i18n="settings.mirror_index">Ver índice JSON ↗</a>
+            </div>
+            <div class="muted mono" id="backupEnginesStatus" style="font-size:12px;margin-top:6px"></div>
+            <div style="margin-top:12px;overflow-x:auto">
+              <table id="mirrorFilesTable" style="width:100%;font-size:12px">
+                <thead>
+                  <tr>
+                    <th data-i18n="settings.mirror_col_name">Archivo</th>
+                    <th data-i18n="settings.mirror_col_type">Tipo</th>
+                    <th data-i18n="settings.mirror_col_date">Fecha</th>
+                    <th data-i18n="settings.mirror_col_path">Ruta</th>
+                    <th data-i18n="settings.mirror_col_size">Espacio</th>
+                    <th style="text-align:right" data-i18n="settings.mirror_col_actions">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="mirrorFilesBody">
+                  <tr><td colspan="6" class="muted" data-i18n="settings.mirror_empty">No hay archivos descargados en el mirror local.</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
-          <pre class="console" style="margin-top:8px;max-height:110px;font-size:11px" data-i18n-html="settings.hermes_pre">hermes setup            # elige Custom OpenAI-compatible endpoint (ej. http://127.0.0.1:8080/v1)
+        </div>
+
+        <!-- Categoría: Proxy y Anti-bucle -->
+        <div class="settings-pane" id="scat-proxy">
+          <div class="card">
+            <div class="card-title">
+              <span data-i18n-html="settings.al_title">Guard Anti-bucle (proxy <code>/v1/chat/completions</code>)</span>
+              <span class="t-right mono muted" id="alMsg" style="font-size:10.5px"></span>
+            </div>
+            <div class="row" style="gap:16px;flex-wrap:wrap;margin-bottom:12px">
+              <label><input type="checkbox" id="alEnabled" /><span data-i18n="settings.al_enable"> Activar guard</span></label>
+              <label><input type="checkbox" id="alAvoidGreedy" /><span data-i18n="settings.al_avoid_greedy"> Evitar temp=0 (greedy)</span></label>
+              <label><input type="checkbox" id="alDisableThinking" /><span data-i18n="settings.al_disable_thinking"> Desactivar &lt;think&gt;</span></label>
+              <label><input type="checkbox" id="alConcisePrompt" /><span data-i18n="settings.al_concise_hint"> Hint razonamiento corto</span></label>
+            </div>
+            <div class="settings-grid2" style="gap:14px 18px">
+              <div class="field">
+                <label for="alPresencePenalty">presence_penalty</label>
+                <div class="al-param-row">
+                  <input type="range" id="alPresencePenaltyRange" min="0" max="1.5" step="0.05" value="0.6" data-sync="alPresencePenalty" />
+                  <input id="alPresencePenalty" type="number" min="0" max="2" step="0.05" value="0.6" data-sync="alPresencePenaltyRange" />
+                </div>
+                <div class="al-help" data-i18n="settings.al_help_presence">Penaliza repetir temas/frases ya usados. Rango seguro: 0.4 – 0.8.</div>
+              </div>
+              <div class="field">
+                <label for="alDefaultTemp" data-i18n="settings.label_temp_greedy">default_temperature (si greedy)</label>
+                <div class="al-param-row">
+                  <input type="range" id="alDefaultTempRange" min="0.1" max="1.5" step="0.05" value="0.7" data-sync="alDefaultTemp" />
+                  <input id="alDefaultTemp" type="number" min="0.1" max="2" step="0.05" value="0.7" data-sync="alDefaultTempRange" />
+                </div>
+                <div class="al-help" data-i18n="settings.al_help_temp">Temperatura aplicada si el cliente pide 0. Rango seguro: 0.6 – 0.8.</div>
+              </div>
+              <div class="field">
+                <label for="alMaxThinking" data-i18n="settings.max_thinking">max_thinking_chars (0 = sin límite)</label>
+                <div class="al-param-row">
+                  <input type="range" id="alMaxThinkingRange" min="0" max="40000" step="1000" value="0" data-sync="alMaxThinking" />
+                  <input id="alMaxThinking" type="number" min="0" step="500" value="0" data-sync="alMaxThinkingRange" />
+                </div>
+                <div class="al-help" data-i18n="settings.al_help_thinking">Corta bloques &lt;think&gt; demasiado largos. Recomendado: 16000 – 24000 (0 desactiva).</div>
+              </div>
+              <div class="field">
+                <label for="alWindowChars">loop_window_chars</label>
+                <div class="al-param-row">
+                  <input type="range" id="alWindowCharsRange" min="400" max="4000" step="100" value="1600" data-sync="alWindowChars" />
+                  <input id="alWindowChars" type="number" min="200" step="100" value="1600" data-sync="alWindowCharsRange" />
+                </div>
+                <div class="al-help" data-i18n="settings.al_help_window">Últimos caracteres analizados para detectar bucles. Seguro: 1200 – 2000.</div>
+              </div>
+              <div class="field">
+                <label for="alMinChunk">loop_min_chunk</label>
+                <div class="al-param-row">
+                  <input type="range" id="alMinChunkRange" min="32" max="400" step="8" value="120" data-sync="alMinChunk" />
+                  <input id="alMinChunk" type="number" min="16" step="4" value="120" data-sync="alMinChunkRange" />
+                </div>
+                <div class="al-help" data-i18n="settings.al_help_chunk">Tamaño mínimo del fragmento repetido para considerarse bucle. Seguro: 80 – 160.</div>
+              </div>
+              <div class="field">
+                <label for="alMinRepeats">loop_min_repeats</label>
+                <div class="al-param-row">
+                  <input type="range" id="alMinRepeatsRange" min="2" max="8" step="1" value="4" data-sync="alMinRepeats" />
+                  <input id="alMinRepeats" type="number" min="2" step="1" value="4" data-sync="alMinRepeatsRange" />
+                </div>
+                <div class="al-help" data-i18n="settings.al_help_repeats">Repeticiones seguidas antes de cortar la respuesta. Seguro: 3 – 5.</div>
+              </div>
+            </div>
+            <div class="row" style="margin-top:14px;gap:8px;align-items:center;flex-wrap:wrap">
+              <button class="sm mint-btn" id="btnSaveAntiLoop" type="button" data-i18n="settings.al_save">Guardar anti-bucle</button>
+              <button class="sm" id="btnAlSafePreset" type="button" data-i18n="settings.al_safe_preset">Valores seguros</button>
+              <span class="muted" style="font-size:11px" data-i18n-html="settings.al_note">Solo aplica a clientes que pasen por <code>:8765/v1</code>.</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span data-i18n="settings.proxy_test_title">Test rápido del proxy (/v1)</span>
+              <span class="t-right mono muted" id="proxyTestMeta" style="font-size:10.5px">--</span>
+            </div>
+            <div class="settings-grid2" style="gap:10px;align-items:end">
+              <div class="field">
+                <label for="proxyTestModel" data-i18n="settings.proxy_test_model">Modelo disponible en /v1/models</label>
+                <select id="proxyTestModel" style="width:100%"></select>
+              </div>
+              <div class="field">
+                <label for="proxyTestPrompt" data-i18n="settings.proxy_test_prompt">Prompt de prueba</label>
+                <input id="proxyTestPrompt" value="Responde en una sola frase corta: ¿funciona el proxy?" style="width:100%" />
+              </div>
+            </div>
+            <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
+              <button class="sm primary" id="btnProxyTestRun" type="button" data-i18n="settings.proxy_test_run">Probar proxy (/v1)</button>
+              <button class="sm mint-btn" id="btnAlSimulate" type="button" data-i18n="settings.al_simulate">Simular bucle (anti-loop)</button>
+              <button class="sm" id="btnProxyTestModels" type="button" data-i18n="settings.proxy_test_refresh">↻ Cargar modelos</button>
+            </div>
+            <pre class="console" id="proxyTestOutput" style="margin-top:10px;min-height:84px;max-height:180px;font-size:11.5px;overflow:auto" data-i18n="settings.proxy_test_hint">Pulsa «Probar proxy» para validar /v1/models y /v1/chat/completions.</pre>
+          </div>
+        </div>
+
+        <!-- Categoría: Agentes -->
+        <div class="settings-pane" id="scat-agents">
+          <div class="card">
+            <div class="card-title">
+              <span data-i18n="frontends.hermes_title">Hermes Agent · Telegram y VPN</span>
+              <span class="t-right"><button class="sm" onclick="switchTab('engines')" data-i18n="frontends.go_engines">Ir a Motores</button></span>
+            </div>
+            <div class="muted" style="font-size:12px;line-height:1.5" data-i18n-html="settings.hermes_vpn_desc">
+              <b data-i18n="settings.over_vpn">Por VPN:</b> abre la webapp de Hermes (<code>:9120</code>) o cualquiera de los frontales usando el FQDN de tu VPN.<br>
+              <b data-i18n="settings.over_telegram">Por Telegram:</b> funciona sin abrir puertos ni usar VPN (el bot consulta hacia afuera). Puesta en marcha rápida:
+            </div>
+            <pre class="console" style="margin-top:10px;max-height:140px;font-size:11.5px" data-i18n-html="settings.hermes_pre">hermes setup            # elige Custom OpenAI-compatible endpoint (ej. http://127.0.0.1:8080/v1)
 hermes gateway setup    # introduce TELEGRAM_BOT_TOKEN (@BotFather) y TELEGRAM_ALLOWED_USERS (@userinfobot)
 hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
+          </div>
+          <div class="card">
+            <div class="card-title"><span data-i18n="settings.agents_more_title">Más agentes</span></div>
+            <div class="muted" style="font-size:12px;line-height:1.5" data-i18n="settings.agents_more_desc">Aquí se irán agrupando las opciones de otros agentes integrados (Pi, MCP, bots externos y sincronización).</div>
+          </div>
         </div>
-      </div>
-    </section>
 
-    <!-- ================= TAB 6 · FRONTALES & ACCESOS ================= -->
-    <section class="page" id="page-frontends">
-      <div class="card">
-        <div class="card-title">
-          <span data-i18n="frontends.title">Frontales y accesos rápidos</span>
-          <span class="t-right" style="display:flex;gap:8px;align-items:center">
-            <span class="badge ok" id="feHostBadge">--</span>
-            <button class="sm" id="btnRefreshFrontends" data-i18n="frontends.refresh">↻ Actualizar estado</button>
-          </span>
+        <!-- Categoría: Frontales -->
+        <div class="settings-pane" id="scat-frontends">
+          <div class="card">
+            <div class="card-title">
+              <span data-i18n="frontends.title">Frontales y accesos rápidos</span>
+              <span class="t-right" style="display:flex;gap:8px;align-items:center">
+                <span class="badge ok" id="feHostBadge">--</span>
+                <button class="sm" id="btnRefreshFrontends" data-i18n="frontends.refresh">↻ Actualizar estado</button>
+              </span>
+            </div>
+            <div class="muted" style="font-size:12px;margin-bottom:10px" data-i18n-html="frontends.host_hint">
+              Todos los enlaces usan automáticamente el <b>FQDN o IP</b> con el que estás abriendo este Hub (<code>localhost</code>, IP LAN o FQDN de tu VPN) más el puerto de cada servicio.
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+              <label class="muted" style="font-size:11.5px" for="feHostOverride" data-i18n="frontends.host_label">Host / FQDN:</label>
+              <input id="feHostOverride" type="text" placeholder="Auto (del navegador)" style="max-width:280px;font-family:var(--mono);font-size:12px">
+              <button class="sm" id="btnFeResetHost" title="Volver al FQDN actual del navegador" data-i18n="frontends.use_current">Usar actual</button>
+              <span class="muted" style="font-size:11px" id="feProtoHint"></span>
+            </div>
+            <div class="cards-grid" id="frontendsGrid">
+              <div class="empty" data-i18n="frontends.loading">Cargando frontales…</div>
+            </div>
+          </div>
         </div>
-        <div class="muted" style="font-size:12px;margin-bottom:10px" data-i18n-html="frontends.host_hint">
-          Todos los enlaces usan automáticamente el <b>FQDN o IP</b> con el que estás abriendo este Hub (<code>localhost</code>, IP LAN o FQDN de tu VPN) más el puerto de cada servicio.
+
+        <!-- Categoría: MCP -->
+        <div class="settings-pane" id="scat-mcp">
+          <div class="card">
+            <div class="card-title">
+              <span>Servidor MCP del Swarm (StreamableHTTP)</span>
+              <span class="t-right badge" id="mcpStatusBadge">--</span>
+            </div>
+            <div class="muted" style="font-size:12px;margin-bottom:10px">
+              Expone los modelos locales y de peers del enjambre en tiempo real para que <b>Hermes</b>, <b>Pi</b> u otros clientes MCP los descubran y deleguen tareas sin reiniciar.
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+              <code class="mono" id="mcpEndpointUrl" style="flex:1;padding:6px 10px;background:var(--bg-deep);border:1px solid var(--border);border-radius:6px;font-size:12px">http://127.0.0.1:8765/mcp</code>
+              <button class="sm" type="button" id="btnCopyMcpUrl" onclick="copyMcpEndpoint()">Copiar URL</button>
+              <button class="sm mint-btn" type="button" onclick="loadMcpTab()">Refrescar</button>
+            </div>
+            <div class="swarm-metrics-grid" style="margin-bottom:12px">
+              <div class="swarm-metric-box"><span class="muted">Protocolo</span><b class="mono" id="mcpProtoVer">--</b></div>
+              <div class="swarm-metric-box"><span class="muted">Transporte</span><b class="mono" id="mcpTransport">--</b></div>
+              <div class="swarm-metric-box"><span class="muted">Tools</span><b class="mono" id="mcpToolsCount">--</b></div>
+              <div class="swarm-metric-box"><span class="muted">Modelos vivos</span><b class="mono" id="mcpLiveModelsCount">--</b></div>
+            </div>
+            <div class="muted" style="font-size:12px;font-weight:500;margin-bottom:6px">Tools registradas (tools/list)</div>
+            <div id="mcpToolsList" style="display:grid;gap:6px;margin-bottom:12px"><span class="muted">Cargando…</span></div>
+            <div class="muted" style="font-size:12px;font-weight:500;margin-bottom:4px">Configuración rápida (se añade automáticamente al pulsar Sync)</div>
+            <pre class="mono" id="mcpConfigSnippet" style="margin:0;padding:10px 12px;background:var(--bg-deep);border:1px solid var(--border);border-radius:8px;font-size:12px;overflow-x:auto;white-space:pre-wrap"></pre>
+          </div>
+          <div class="card">
+            <div class="card-title">
+              <span>Inspector y prueba en vivo (JSON-RPC 2.0)</span>
+              <span class="t-right mono muted" id="mcpCallLatency">--</span>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+              <select id="mcpTestModel" style="flex:1;min-width:200px">
+                <option value="">Cargando modelos del swarm…</option>
+              </select>
+              <button class="sm" type="button" onclick="refreshMcpSwarmModels()">Modelos</button>
+            </div>
+            <textarea id="mcpTestPrompt" rows="4" placeholder="Escribe un prompt para probar swarm_ask contra el nodo seleccionado…" style="width:100%;resize:vertical;margin-bottom:8px;min-height:110px"></textarea>
+            <div style="display:flex;gap:8px;justify-content:flex-end;margin-bottom:10px">
+              <button class="primary" type="button" id="btnMcpTestAsk" onclick="testMcpAsk()">Ejecutar swarm_ask</button>
+            </div>
+            <div class="muted" style="font-size:12px;font-weight:500;margin-bottom:4px">Respuesta MCP</div>
+            <pre class="mono" id="mcpTestOutput" style="margin:0;padding:12px;min-height:160px;max-height:340px;overflow:auto;background:var(--bg-deep);border:1px solid var(--border);border-radius:8px;font-size:12px;white-space:pre-wrap">Pulsa "Modelos" o ejecuta una llamada para ver la respuesta JSON-RPC</pre>
+          </div>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
-          <label class="muted" style="font-size:11.5px" for="feHostOverride" data-i18n="frontends.host_label">Host / FQDN:</label>
-          <input id="feHostOverride" type="text" placeholder="Auto (del navegador)" style="max-width:280px;font-family:var(--mono);font-size:12px">
-          <button class="sm" id="btnFeResetHost" title="Volver al FQDN actual del navegador" data-i18n="frontends.use_current">Usar actual</button>
-          <span class="muted" style="font-size:11px" id="feProtoHint"></span>
-        </div>
-        <div class="cards-grid" id="frontendsGrid">
-          <div class="empty" data-i18n="frontends.loading">Cargando frontales…</div>
+
+        <!-- Categoría: Endpoints y Sistema -->
+        <div class="settings-pane" id="scat-system">
+          <div class="card">
+            <div class="card-title">
+              <span data-i18n="settings.endpoints_title">Endpoints de motores</span>
+              <span class="t-right"><button class="sm" type="button" id="btnEpAdd" data-i18n="settings.ep_add">+ Añadir endpoint</button></span>
+            </div>
+            <div class="ep-list" id="epList"></div>
+            <details style="margin-top:12px">
+              <summary class="muted" style="cursor:pointer;font-size:11.5px;user-select:none" data-i18n="settings.ep_raw_json">Ver / editar JSON avanzado</summary>
+              <div class="field" style="margin-top:8px">
+                <textarea id="cfgEndpoints" rows="10" style="width:100%;font-family:var(--mono);min-height:200px"></textarea>
+              </div>
+            </details>
+            <div class="row" style="margin-top:12px">
+              <button class="primary" type="button" onclick="document.getElementById('btnSaveConfig')?.click()" data-i18n="settings.save">Guardar configuración</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title"><span data-i18n="settings.system_power">Energía del sistema</span><span class="t-right muted" style="font-size:10.5px;text-transform:none" data-i18n="settings.power_margin">margen de 10s cancelable</span></div>
+            <div class="row">
+              <button id="btnSettingsRestart" data-i18n="settings.restart">↻ Reiniciar</button>
+              <button class="danger" id="btnSettingsShutdown" data-i18n="settings.shutdown">⏻ Apagar PC</button>
+              <button class="mint-btn" id="btnSettingsCancel" data-i18n="settings.cancel_shutdown">✕ Cancelar apagado</button>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -2206,54 +2481,6 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
         <button class="mint-btn" id="btnSwarmOpenPairModal" type="button" style="width:100%;padding:9px 12px;flex-shrink:0" data-i18n="swarm.pair_new">+ Emparejar nuevo equipo (PIN)</button>
       </div>
     </section>
-
-    <section class="page" id="page-mcp">
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:14px;align-items:start">
-        <div class="card">
-          <div class="card-title">
-            <span>Servidor MCP del Swarm (StreamableHTTP)</span>
-            <span class="t-right badge" id="mcpStatusBadge">--</span>
-          </div>
-          <div class="muted" style="font-size:12px;margin-bottom:10px">
-            Expone los modelos locales y de peers del enjambre en tiempo real para que <b>Hermes</b>, <b>Pi</b> u otros clientes MCP los descubran y deleguen tareas sin reiniciar.
-          </div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
-            <code class="mono" id="mcpEndpointUrl" style="flex:1;padding:6px 10px;background:var(--bg-deep);border:1px solid var(--border);border-radius:6px;font-size:12px">http://127.0.0.1:8765/mcp</code>
-            <button class="sm" type="button" id="btnCopyMcpUrl" onclick="copyMcpEndpoint()">Copiar URL</button>
-            <button class="sm mint-btn" type="button" onclick="loadMcpTab()">Refrescar</button>
-          </div>
-          <div class="swarm-metrics-grid" style="margin-bottom:12px">
-            <div class="swarm-metric-box"><span class="muted">Protocolo</span><b class="mono" id="mcpProtoVer">--</b></div>
-            <div class="swarm-metric-box"><span class="muted">Transporte</span><b class="mono" id="mcpTransport">--</b></div>
-            <div class="swarm-metric-box"><span class="muted">Tools</span><b class="mono" id="mcpToolsCount">--</b></div>
-            <div class="swarm-metric-box"><span class="muted">Modelos vivos</span><b class="mono" id="mcpLiveModelsCount">--</b></div>
-          </div>
-          <div class="muted" style="font-size:12px;font-weight:500;margin-bottom:6px">Tools registradas (tools/list)</div>
-          <div id="mcpToolsList" style="display:grid;gap:6px;margin-bottom:12px"><span class="muted">Cargando…</span></div>
-          <div class="muted" style="font-size:12px;font-weight:500;margin-bottom:4px">Configuración rápida (se añade automáticamente al pulsar Sync)</div>
-          <pre class="mono" id="mcpConfigSnippet" style="margin:0;padding:10px 12px;background:var(--bg-deep);border:1px solid var(--border);border-radius:8px;font-size:12px;overflow-x:auto;white-space:pre-wrap"></pre>
-        </div>
-
-        <div class="card">
-          <div class="card-title">
-            <span>Inspector y prueba en vivo (JSON-RPC 2.0)</span>
-            <span class="t-right mono muted" id="mcpCallLatency">--</span>
-          </div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
-            <select id="mcpTestModel" style="flex:1;min-width:200px">
-              <option value="">Cargando modelos del swarm…</option>
-            </select>
-            <button class="sm" type="button" onclick="refreshMcpSwarmModels()">Modelos</button>
-          </div>
-          <textarea id="mcpTestPrompt" rows="3" placeholder="Escribe un prompt para probar swarm_ask contra el nodo seleccionado…" style="width:100%;resize:vertical;margin-bottom:8px"></textarea>
-          <div style="display:flex;gap:8px;justify-content:flex-end;margin-bottom:10px">
-            <button class="primary" type="button" id="btnMcpTestAsk" onclick="testMcpAsk()">Ejecutar swarm_ask</button>
-          </div>
-          <div class="muted" style="font-size:12px;font-weight:500;margin-bottom:4px">Respuesta MCP</div>
-          <pre class="mono" id="mcpTestOutput" style="margin:0;padding:12px;min-height:160px;max-height:340px;overflow:auto;background:var(--bg-deep);border:1px solid var(--border);border-radius:8px;font-size:12px;white-space:pre-wrap">Pulsa "Modelos" o ejecuta una llamada para ver la respuesta JSON-RPC</pre>
-        </div>
-      </div>
-    </section>
   </main>
 
   <!-- ================= MODALES & TOAST ================= -->
@@ -2513,18 +2740,18 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
     }
 
     /* ===== Navegación por pestañas (localStorage + Alt+1..8) ===== */
-    const TAB_ORDER = ['start', 'panel', 'engines', 'models', 'swarm', 'mcp', 'history', 'bench', 'frontends', 'gpu', 'settings'];
+    const TAB_ORDER = ['panel', 'engines', 'models', 'swarm', 'history', 'bench', 'gpu', 'settings'];
     let activeTab = 'panel';
     function switchTab(name) {
-      if (!TAB_ORDER.includes(name)) name = 'start';
+      if (!TAB_ORDER.includes(name)) name = 'panel';
       activeTab = name;
       document.querySelectorAll('.navtab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
       document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + name));
       try { localStorage.setItem('hub_active_tab', name); } catch (e) {}
-      if (name === 'frontends') pollFrontends();
-      if (name === 'start') pollFirstSteps();
+      if (name === 'frontends') { switchTab('settings'); switchSettingsCategory('frontends'); return; }
+      if (name === 'start') { switchTab('settings'); switchSettingsCategory('start'); return; }
       if (name === 'history') { if (typeof pollHistoryTab === 'function') pollHistoryTab(); }
-      if (name === 'mcp') { if (typeof loadMcpTab === 'function') loadMcpTab(); }
+      if (name === 'mcp') { switchTab('settings'); switchSettingsCategory('mcp'); return; }
       if (name === 'swarm') { if (typeof startSwarmPoll === 'function') startSwarmPoll(); }
       else { if (typeof stopSwarmPoll === 'function') stopSwarmPoll(); }
     }
@@ -4788,7 +5015,28 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       renderAgentSnippets();
     });
 
-    /* ===== Ajustes (Tab 5): config.json + red ===== */
+    /* ===== Ajustes (Tab 5): menú lateral por categorías + config.json + red ===== */
+    function switchSettingsCategory(cat) {
+      const target = document.getElementById(`scat-${cat}`) ? cat : 'general';
+      document.querySelectorAll('.settings-nav-item').forEach(b => {
+        b.classList.toggle('active', b.dataset.scat === target);
+      });
+      document.querySelectorAll('.settings-pane').forEach(p => {
+        p.classList.toggle('active', p.id === `scat-${target}`);
+      });
+      try { localStorage.setItem('slickhub.settingsCat', target); } catch (_) {}
+      if (target === 'frontends' && typeof pollFrontends === 'function') pollFrontends();
+      if (target === 'mcp' && typeof loadMcpTab === 'function') loadMcpTab();
+      if (target === 'start' && typeof pollFirstSteps === 'function') pollFirstSteps();
+    }
+    document.querySelectorAll('.settings-nav-item').forEach(btn => {
+      btn.addEventListener('click', () => switchSettingsCategory(btn.dataset.scat));
+    });
+    try {
+      const savedCat = localStorage.getItem('slickhub.settingsCat');
+      if (savedCat) switchSettingsCategory(savedCat);
+    } catch (_) {}
+
     async function pollNetwork() {
       try {
         const d = await (await fetch('/api/network')).json();
@@ -4796,14 +5044,74 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         window._hubPort = d.hub_port || window._hubPort;
         window._basaltPort = d.basalt_port || window._basaltPort;
         setText('netLanIp', window._lanIp);
-        setText('netHubPort', String(window._hubPort));
-        setText('netBasaltPort', String(window._basaltPort));
+        const hubPortEl = $('netHubPort');
+        if (hubPortEl && document.activeElement !== hubPortEl) {
+          if (hubPortEl.tagName === 'INPUT') hubPortEl.value = String(window._hubPort);
+          else hubPortEl.textContent = String(window._hubPort);
+        }
+        const basaltPortEl = $('netBasaltPort');
+        if (basaltPortEl && document.activeElement !== basaltPortEl) {
+          if (basaltPortEl.tagName === 'INPUT') basaltPortEl.value = String(window._basaltPort);
+          else basaltPortEl.textContent = String(window._basaltPort);
+        }
+        const hostSel = $('netHubHost');
+        if (hostSel && d.hub_host && document.activeElement !== hostSel) hostSel.value = d.hub_host;
         setText('lanPillText', t('settings.lan', { ip: `${window._lanIp}:${window._hubPort}` }));
         const portInput = $('connPort');
         const useProxy = !$('syncUseProxy') || $('syncUseProxy').checked;
         if (portInput && document.activeElement !== portInput) portInput.value = String(useProxy ? (window._hubPort || 8765) : window._basaltPort);
         renderAgentSnippets();
       } catch (e) { console.error('pollEngineMgr:', e); }
+    }
+
+    if ($('btnApplyHubHost')) {
+      $('btnApplyHubHost').addEventListener('click', async () => {
+        const sel = $('netHubHost');
+        const hpEl = $('netHubPort');
+        const bpEl = $('netBasaltPort');
+        const btn = $('btnApplyHubHost');
+        const host = sel ? sel.value : '127.0.0.1';
+        const hubPort = parseInt(hpEl ? hpEl.value : '8765', 10);
+        const basaltPort = parseInt(bpEl ? bpEl.value : '8080', 10);
+        if (!Number.isInteger(hubPort) || hubPort < 1024 || hubPort > 65535 || !Number.isInteger(basaltPort) || basaltPort < 1024 || basaltPort > 65535) {
+          setText('netHostStatus', t('settings.bind_ports_invalid'));
+          showErrorToast(t('settings.bind_ports_invalid'));
+          return;
+        }
+        if (hubPort === basaltPort) {
+          setText('netHostStatus', t('settings.bind_ports_same'));
+          showErrorToast(t('settings.bind_ports_same'));
+          return;
+        }
+        const prevPort = window._hubPort || 8765;
+        const msg = host === '0.0.0.0' ? t('settings.bind_confirm_lan') : t('settings.bind_confirm_local');
+        if (!confirm(msg)) return;
+        btn.disabled = true;
+        setText('netHostStatus', t('settings.bind_saving'));
+        try {
+          const res = await fetch('/api/network/host', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ hub_host: host, hub_port: hubPort, basalt_port: basaltPort, restart: true }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+          window._hubPort = hubPort;
+          window._basaltPort = basaltPort;
+          const okMsg = t('settings.bind_applied_port', { host, port: hubPort });
+          setText('netHostStatus', okMsg);
+          showInfoToast(okMsg);
+          if (hubPort !== prevPort) {
+            const targetHost = host === '127.0.0.1' ? '127.0.0.1' : window.location.hostname;
+            setTimeout(() => { window.location.href = `${window.location.protocol}//${targetHost}:${hubPort}/`; }, 3500);
+          }
+        } catch (e) {
+          setText('netHostStatus', t('settings.bind_error', { msg: e.message }));
+          showErrorToast(t('settings.bind_error', { msg: e.message }));
+        } finally {
+          btn.disabled = false;
+        }
+      });
     }
 
     async function loadAntiLoopConfig() {
@@ -4822,7 +5130,154 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         if ($('alWindowChars')) $('alWindowChars').value = s.loop_window_chars ?? 900;
         if ($('alMinChunk')) $('alMinChunk').value = s.loop_min_chunk ?? 48;
         if ($('alMinRepeats')) $('alMinRepeats').value = s.loop_min_repeats ?? 3;
+        syncAlRangesFromNumbers();
       } catch (e) { setText('alMsg', t('common.error') + e.message); }
+    }
+
+    function syncAlRangesFromNumbers() {
+      ['alPresencePenalty', 'alDefaultTemp', 'alMaxThinking', 'alWindowChars', 'alMinChunk', 'alMinRepeats'].forEach(id => {
+        const num = $(id);
+        const rng = $(id + 'Range');
+        if (num && rng) {
+          const v = parseFloat(num.value);
+          if (!Number.isNaN(v)) rng.value = String(Math.min(parseFloat(rng.max), Math.max(parseFloat(rng.min), v)));
+        }
+      });
+    }
+
+    document.querySelectorAll('#scat-proxy [data-sync]').forEach(el => {
+      el.addEventListener('input', () => {
+        const target = $(el.dataset.sync);
+        if (target) target.value = el.value;
+      });
+    });
+
+    if ($('btnAlSafePreset')) {
+      $('btnAlSafePreset').addEventListener('click', () => {
+        if ($('alEnabled')) $('alEnabled').checked = true;
+        if ($('alAvoidGreedy')) $('alAvoidGreedy').checked = true;
+        if ($('alDisableThinking')) $('alDisableThinking').checked = false;
+        if ($('alConcisePrompt')) $('alConcisePrompt').checked = true;
+        if ($('alPresencePenalty')) $('alPresencePenalty').value = '0.6';
+        if ($('alDefaultTemp')) $('alDefaultTemp').value = '0.7';
+        if ($('alMaxThinking')) $('alMaxThinking').value = '18000';
+        if ($('alWindowChars')) $('alWindowChars').value = '1600';
+        if ($('alMinChunk')) $('alMinChunk').value = '120';
+        if ($('alMinRepeats')) $('alMinRepeats').value = '4';
+        syncAlRangesFromNumbers();
+        setText('alMsg', t('settings.al_preset_applied'));
+      });
+    }
+
+    async function loadProxyTestModels() {
+      const sel = $('proxyTestModel');
+      const meta = $('proxyTestMeta');
+      if (!sel) return;
+      try {
+        const res = await fetch('/v1/models');
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+        const list = (d.data || []).map(m => m.id).filter(Boolean);
+        const prev = sel.value;
+        sel.innerHTML = list.length
+          ? list.map(id => `<option value="${esc(id)}">${esc(id)}</option>`).join('')
+          : `<option value="">${esc(t('settings.proxy_no_models'))}</option>`;
+        if (prev && list.includes(prev)) sel.value = prev;
+        if (meta) meta.textContent = `${list.length} modelos`;
+      } catch (e) {
+        if (meta) meta.textContent = `Error: ${e.message}`;
+      }
+    }
+
+    if ($('btnProxyTestModels')) $('btnProxyTestModels').addEventListener('click', loadProxyTestModels);
+
+    if ($('btnAlSimulate')) {
+      $('btnAlSimulate').addEventListener('click', async () => {
+        const btn = $('btnAlSimulate');
+        const out = $('proxyTestOutput');
+        const meta = $('proxyTestMeta');
+        const settings = {
+          enabled: !!$('alEnabled')?.checked,
+          avoid_greedy: !!$('alAvoidGreedy')?.checked,
+          disable_thinking: !!$('alDisableThinking')?.checked,
+          concise_prompt: !!$('alConcisePrompt')?.checked,
+          presence_penalty: parseFloat($('alPresencePenalty')?.value) || 0,
+          default_temperature: parseFloat($('alDefaultTemp')?.value) || 0.7,
+          max_thinking_chars: parseInt($('alMaxThinking')?.value || '0', 10) || 0,
+          loop_window_chars: parseInt($('alWindowChars')?.value || '1600', 10) || 1600,
+          loop_min_chunk: parseInt($('alMinChunk')?.value || '120', 10) || 120,
+          loop_min_repeats: parseInt($('alMinRepeats')?.value || '4', 10) || 4,
+        };
+        btn.disabled = true;
+        try {
+          const res = await fetch('/api/anti-loop/simulate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ settings }),
+          });
+          const d = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+          const rep = d.repetition_test || {};
+          const th = d.think_budget_test || {};
+          const inj = d.request_guards?.injected || {};
+          const lines = [
+            `[1] Request guards (${settings.enabled ? 'ON' : 'OFF'}): ${Object.keys(inj).length ? JSON.stringify(inj) : 'sin cambios'}`,
+            `[2] Repetición: ${rep.tripped ? `CORTE (${rep.reason}) en chunk ${rep.chunks_sent} (${rep.chars_sent} chars)` : `sin corte tras ${rep.chars_sent} chars`}`,
+            `[3] <think> budget: ${th.tripped ? `CORTE (${th.reason}) a los ${th.chars_sent} chars` : `sin límite / sin corte (${th.chars_sent} chars)`}`,
+          ];
+          if (meta) meta.textContent = rep.tripped ? `OK · ${rep.reason}` : 'Simulación';
+          if (out) out.textContent = lines.join('\n');
+        } catch (e) {
+          if (meta) meta.textContent = 'Error';
+          if (out) out.textContent = `Error: ${e.message}`;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    }
+
+    if ($('btnProxyTestRun')) {
+      $('btnProxyTestRun').addEventListener('click', async () => {
+        const btn = $('btnProxyTestRun');
+        const out = $('proxyTestOutput');
+        const meta = $('proxyTestMeta');
+        const sel = $('proxyTestModel');
+        if (sel && !sel.value) await loadProxyTestModels();
+        const model = sel ? sel.value : '';
+        const prompt = ($('proxyTestPrompt') && $('proxyTestPrompt').value.trim()) || 'Responde en una frase corta: ¿funciona el proxy?';
+        if (!model) {
+          if (out) out.textContent = t('settings.proxy_no_models');
+          return;
+        }
+        btn.disabled = true;
+        if (out) out.textContent = `POST /v1/chat/completions → ${model} …`;
+        const t0 = performance.now();
+        try {
+          const res = await fetch('/v1/chat/completions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              model,
+              messages: [{ role: 'user', content: prompt }],
+              max_tokens: 96,
+              temperature: 0,
+              stream: false,
+            }),
+          });
+          const ms = Math.round(performance.now() - t0);
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error?.message || data.detail || `HTTP ${res.status}`);
+          const msg = data.choices?.[0]?.message?.content || data.choices?.[0]?.message?.reasoning_content || JSON.stringify(data);
+          if (meta) meta.textContent = `HTTP ${res.status} · ${ms} ms`;
+          if (out) out.textContent = `OK (${ms} ms) · ${data.model || model}\n\n${msg}`;
+        } catch (e) {
+          const ms = Math.round(performance.now() - t0);
+          if (meta) meta.textContent = `Error · ${ms} ms`;
+          if (out) out.textContent = `Error (${ms} ms): ${e.message}`;
+        } finally {
+          btn.disabled = false;
+        }
+      });
     }
     if ($('btnSaveAntiLoop')) {
       $('btnSaveAntiLoop').addEventListener('click', async () => {
@@ -4879,11 +5334,199 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         $('cfgPfMaxDown').value = d.pirateface_max_download_mbs ?? 0;
         $('cfgPaths').value = (d.scan_paths || []).join('\n');
         $('cfgEndpoints').value = JSON.stringify(d.endpoints || [], null, 2);
+        renderEndpointsEditor(d.endpoints || []);
         if ($('syncUseProxy')) $('syncUseProxy').checked = !!d.sync_via_proxy;
         setText('cfgMsg', t('settings.config_loaded'));
         loadAntiLoopConfig();
+        refreshPfStatus();
       } catch (e) { setText('cfgMsg', t('common.error') + e.message); }
     }
+
+    async function refreshPfStatus() {
+      const badge = $('pfStatusBadge');
+      if (!badge) return;
+      try {
+        const res = await fetch('/api/pirateface/status');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const d = await res.json();
+        badge.classList.remove('ok', 'standby', 'off', 'err');
+        if (!d.enabled) {
+          badge.classList.add('off');
+          badge.textContent = t('settings.pf_status_off');
+        } else if (d.repos_checked > 0) {
+          badge.classList.add('ok');
+          badge.textContent = t('settings.pf_status_ok', { avail: d.repos_available, total: d.repos_checked });
+        } else {
+          badge.classList.add('ok');
+          badge.textContent = t('settings.pf_status_ready');
+        }
+      } catch (_) {
+        badge.classList.remove('ok', 'standby', 'off');
+        badge.classList.add('off');
+        badge.textContent = t('settings.pf_status_unavailable');
+      }
+    }
+
+    async function loadMirrorFiles() {
+      const tbody = $('mirrorFilesBody');
+      const meta = $('mirrorSummaryMeta');
+      if (!tbody) return;
+      try {
+        const res = await fetch('/api/mirror/engines');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const d = await res.json();
+        const files = d.files || [];
+        if (meta) {
+          meta.textContent = files.length
+            ? `${files.length} · ${d.total_gb ?? 0} GB`
+            : 'Win · Linux · macOS';
+        }
+        if (!files.length) {
+          tbody.innerHTML = `<tr><td colspan="6" class="muted">${esc(t('settings.mirror_empty'))}</td></tr>`;
+          return;
+        }
+        const fmtSize = (b) => {
+          const n = Number(b || 0);
+          if (n >= 1073741824) return `${(n / 1073741824).toFixed(2)} GB`;
+          if (n >= 1048576) return `${(n / 1048576).toFixed(1)} MB`;
+          if (n >= 1024) return `${(n / 1024).toFixed(0)} KB`;
+          return `${n} B`;
+        };
+        const fmtDate = (ts) => {
+          if (!ts) return '--';
+          try { return new Date(Number(ts) * 1000).toLocaleString(); } catch (_) { return '--'; }
+        };
+        tbody.innerHTML = files.map(f => {
+          const eid = esc(f.engine_id || '');
+          const fn = esc(f.filename || '');
+          const kind = esc(f.kind || 'file');
+          const path = esc(f.path || '');
+          const date = esc(fmtDate(f.mtime));
+          const size = esc(fmtSize(f.size_bytes));
+          const jsEid = JSON.stringify(f.engine_id || '');
+          const jsFn = JSON.stringify(f.filename || '');
+          return `<tr>
+            <td class="mono" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${fn}">${fn}<div class="muted" style="font-size:10.5px">${eid}</div></td>
+            <td><span class="badge standby">${kind}</span></td>
+            <td class="mono muted" style="white-space:nowrap;font-size:11px">${date}</td>
+            <td class="mono muted" style="max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px" title="${path}">${path}</td>
+            <td class="mono" style="white-space:nowrap">${size}</td>
+            <td style="text-align:right;white-space:nowrap">
+              <button class="sm" type="button" onclick='openMirrorPath(${jsEid},${jsFn})'>${esc(t('settings.mirror_open'))}</button>
+              <button class="sm danger" type="button" onclick='deleteMirrorFile(${jsEid},${jsFn})'>${esc(t('settings.mirror_delete'))}</button>
+            </td>
+          </tr>`;
+        }).join('');
+      } catch (e) {
+        tbody.innerHTML = `<tr><td colspan="6" class="muted">${esc(t('common.error') + e.message)}</td></tr>`;
+      }
+    }
+
+    async function openMirrorPath(engineId, filename) {
+      try {
+        const res = await fetch('/api/mirror/engines/open', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ engine_id: engineId || null, filename: filename || null }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+      } catch (e) {
+        showErrorToast(e.message);
+      }
+    }
+
+    async function deleteMirrorFile(engineId, filename) {
+      if (!confirm(t('settings.mirror_delete_confirm', { name: `${engineId}/${filename}` }))) return;
+      try {
+        const res = await fetch(`/api/mirror/engines/files/${encodeURIComponent(engineId)}/${encodeURIComponent(filename)}`, { method: 'DELETE' });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+        showInfoToast(t('settings.mirror_deleted', { name: filename }));
+        loadMirrorFiles();
+      } catch (e) {
+        showErrorToast(e.message);
+      }
+    }
+
+    const _EP_FORMULAS = ['basalt-ada', 'basalt-ampere', 'wizza', 'qengine', 'llama-server', 'unsloth', 'ollama', 'lmstudio', 'omlx', 'mtplx', 'custom'];
+
+    function _syncEndpointsJsonFromDom() {
+      const list = $('epList');
+      const ta = $('cfgEndpoints');
+      if (!list || !ta) return;
+      const items = [];
+      list.querySelectorAll('.ep-row').forEach(row => {
+        items.push({
+          name: row.querySelector('[data-ep="name"]')?.value.trim() || '',
+          formula: row.querySelector('[data-ep="formula"]')?.value.trim() || 'custom',
+          base_url: row.querySelector('[data-ep="base_url"]')?.value.trim() || '',
+          health_url: row.querySelector('[data-ep="health_url"]')?.value.trim() || '',
+        });
+      });
+      ta.value = JSON.stringify(items, null, 2);
+    }
+
+    function renderEndpointsEditor(endpoints) {
+      const list = $('epList');
+      if (!list) return;
+      const arr = Array.isArray(endpoints) ? endpoints : [];
+      if (!arr.length) {
+        list.innerHTML = `<div class="muted" style="font-size:12px;padding:6px 2px">${esc(t('settings.ep_empty'))}</div>`;
+        return;
+      }
+      list.innerHTML = arr.map((ep, idx) => {
+        const name = esc(ep.name || '');
+        const formula = String(ep.formula || 'custom');
+        const base = esc(ep.base_url || '');
+        const health = esc(ep.health_url || '');
+        const opts = (_EP_FORMULAS.includes(formula) ? _EP_FORMULAS : [formula, ..._EP_FORMULAS])
+          .map(f => `<option value="${esc(f)}"${f === formula ? ' selected' : ''}>${esc(f)}</option>`).join('');
+        return `<div class="ep-row" data-ep-idx="${idx}">
+          <div class="field"><label>${esc(t('settings.ep_name'))}</label><input data-ep="name" value="${name}" placeholder="Ollama" /></div>
+          <div class="field"><label>${esc(t('settings.ep_formula'))}</label><select data-ep="formula">${opts}</select></div>
+          <div class="field"><label>Base URL</label><input data-ep="base_url" class="mono" value="${base}" placeholder="http://127.0.0.1:8080/v1" /></div>
+          <div class="field"><label>Health URL</label><input data-ep="health_url" class="mono" value="${health}" placeholder="http://127.0.0.1:8080/v1/models" /></div>
+          <button type="button" class="sm danger ep-del" data-ep-del="${idx}" title="${esc(t('settings.ep_remove'))}">✕</button>
+        </div>`;
+      }).join('');
+    }
+
+    if ($('epList')) {
+      $('epList').addEventListener('input', _syncEndpointsJsonFromDom);
+      $('epList').addEventListener('change', _syncEndpointsJsonFromDom);
+      $('epList').addEventListener('click', (e) => {
+        const delBtn = e.target.closest('[data-ep-del]');
+        if (!delBtn) return;
+        const row = delBtn.closest('.ep-row');
+        if (row) row.remove();
+        _syncEndpointsJsonFromDom();
+        if (!$('epList').querySelector('.ep-row')) renderEndpointsEditor([]);
+      });
+    }
+
+    if ($('btnEpAdd')) {
+      $('btnEpAdd').addEventListener('click', () => {
+        let cur = [];
+        try { cur = JSON.parse($('cfgEndpoints')?.value || '[]'); } catch (_) { cur = []; }
+        if (!Array.isArray(cur)) cur = [];
+        cur.push({ name: '', formula: 'llama-server', base_url: 'http://127.0.0.1:8080/v1', health_url: 'http://127.0.0.1:8080/v1/models' });
+        if ($('cfgEndpoints')) $('cfgEndpoints').value = JSON.stringify(cur, null, 2);
+        renderEndpointsEditor(cur);
+      });
+    }
+
+    if ($('cfgEndpoints')) {
+      $('cfgEndpoints').addEventListener('change', () => {
+        try {
+          const parsed = JSON.parse($('cfgEndpoints').value || '[]');
+          if (Array.isArray(parsed)) renderEndpointsEditor(parsed);
+        } catch (_) {}
+      });
+    }
+
+    if ($('btnMirrorOpenRoot')) $('btnMirrorOpenRoot').addEventListener('click', () => openMirrorPath(null, null));
+    if ($('btnMirrorRefresh')) $('btnMirrorRefresh').addEventListener('click', loadMirrorFiles);
 
     $('btnSaveConfig').addEventListener('click', async () => {
       let endpoints;
@@ -7163,7 +7806,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       safePoll(pollBasaltConfig, 30000, ['engines']);
       safePoll(loadCatalog, 60000, ['models']);
       safePoll(pollNetwork, 30000, ['settings', 'bench']);
-      safePoll(pollFrontends, 10000, ['frontends']);
+      safePoll(pollFrontends, 10000, ['settings']);
       safePoll(pollGpuPower, 8000, ['panel', 'gpu']);
       safePoll(pollPiStatus, 20000, ['bench']);
       safePoll(pollHermesStatus, 20000, ['bench']);
@@ -7182,7 +7825,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
           else if (tabId === 'bench') { pollPiStatus(); pollHermesStatus(); pollHermesPluginsStatus(); refreshModels(); pollEfficiencyBoard(); }
           else if (tabId === 'history') { pollHistoryTab(); }
           else if (tabId === 'gpu') { pollGpuTab(); pollGpuPower(); }
-          else if (tabId === 'settings') { loadConfig(); pollNetwork(); pollStorageInfo(); }
+          else if (tabId === 'settings') { loadConfig(); pollNetwork(); pollStorageInfo(); loadMirrorFiles(); refreshPfStatus(); loadProxyTestModels(); pollFrontends(); if (typeof loadMcpTab === 'function') loadMcpTab(); if (typeof pollFirstSteps === 'function') pollFirstSteps(); }
         });
       }
     }

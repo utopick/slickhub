@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from ._posix import normalize_initial_dir
+from ._posix import normalize_hub_host, normalize_initial_dir
 
 
 class WindowsAdapter:
@@ -32,7 +32,8 @@ class WindowsAdapter:
         chosen = (r.stdout or "").strip()
         return {"ok": bool(chosen), "cancelled": not bool(chosen), "path": chosen}
 
-    def restart_hub(self, pid: int, port: int, base_dir: Path, python_exe: str) -> dict[str, Any]:
+    def restart_hub(self, pid: int, port: int, base_dir: Path, python_exe: str, host: str = "127.0.0.1") -> dict[str, Any]:
+        safe_host = normalize_hub_host(host)
         py_exe = str(python_exe).replace("'", "''")
         cwd = str(base_dir).replace("'", "''")
         ps_script = (
@@ -45,8 +46,9 @@ class WindowsAdapter:
             f"  if (-not (Get-NetTCPConnection -LocalPort {int(port)} -State Listen -ErrorAction SilentlyContinue)) {{ break }}; "
             f"  Start-Sleep -Milliseconds 250 "
             f"}}; "
+            f"$env:HUB_HOST='{safe_host}'; $env:HUB_PORT='{int(port)}'; "
             f"Start-Process -FilePath '{py_exe}' "
-            f"-ArgumentList '-m','uvicorn','server:app','--host','0.0.0.0','--port','{int(port)}' "
+            f"-ArgumentList '-m','uvicorn','server:app','--host','{safe_host}','--port','{int(port)}' "
             f"-WorkingDirectory '{cwd}' -WindowStyle Hidden"
         )
         flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
@@ -55,7 +57,7 @@ class WindowsAdapter:
             creationflags=flags,
             close_fds=True,
         )
-        return {"ok": True, "action": "hub_restart", "pid": pid}
+        return {"ok": True, "action": "hub_restart", "pid": pid, "host": safe_host}
 
     def shutdown(self, delay_s: int = 10) -> dict[str, Any]:
         subprocess.Popen(["shutdown", "/s", "/t", str(int(delay_s)), "/c", "Apagado solicitado desde SlickHub"])

@@ -6,11 +6,20 @@ from pathlib import Path
 from typing import Any
 
 
-def restart_hub_posix(pid: int, port: int, base_dir: Path, python_exe: str) -> dict[str, Any]:
+ALLOWED_HUB_HOSTS = ("127.0.0.1", "0.0.0.0")
+
+
+def normalize_hub_host(host: str | None) -> str:
+    val = (host or "").strip()
+    return val if val in ALLOWED_HUB_HOSTS else "127.0.0.1"
+
+
+def restart_hub_posix(pid: int, port: int, base_dir: Path, python_exe: str, host: str = "127.0.0.1") -> dict[str, Any]:
     """Detach a small Python supervisor that stops the current PID and restarts uvicorn."""
+    safe_host = normalize_hub_host(host)
     helper = (
         "import os, signal, socket, subprocess, time\n"
-        f"pid, port, cwd, py = {int(pid)}, {int(port)}, {str(base_dir)!r}, {str(python_exe)!r}\n"
+        f"pid, port, host, cwd, py = {int(pid)}, {int(port)}, {safe_host!r}, {str(base_dir)!r}, {str(python_exe)!r}\n"
         "time.sleep(0.6)\n"
         "for sig in (signal.SIGTERM, signal.SIGKILL):\n"
         "    try:\n"
@@ -30,11 +39,12 @@ def restart_hub_posix(pid: int, port: int, base_dir: Path, python_exe: str) -> d
         "    time.sleep(0.2)\n"
         "env = dict(os.environ)\n"
         "env['HUB_PORT'] = str(port)\n"
+        "env['HUB_HOST'] = host\n"
         "data_dir = os.path.expanduser(env.get('HUB_DATA_DIR') or cwd)\n"
         "os.makedirs(os.path.join(data_dir, 'db'), exist_ok=True)\n"
         "log = open(os.path.join(data_dir, 'db', 'hub.log'), 'a', encoding='utf-8', errors='replace')\n"
         "subprocess.Popen(\n"
-        "    [py, '-I', '-B', '-m', 'uvicorn', 'server:app', '--host', '0.0.0.0', '--port', str(port)],\n"
+        "    [py, '-I', '-B', '-m', 'uvicorn', 'server:app', '--host', host, '--port', str(port)],\n"
         "    cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,\n"
         ")\n"
     )
@@ -46,7 +56,7 @@ def restart_hub_posix(pid: int, port: int, base_dir: Path, python_exe: str) -> d
         start_new_session=True,
         close_fds=True,
     )
-    return {"ok": True, "action": "hub_restart", "pid": pid}
+    return {"ok": True, "action": "hub_restart", "pid": pid, "host": safe_host}
 
 
 def normalize_initial_dir(initial_dir: str) -> str:

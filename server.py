@@ -28,6 +28,7 @@ from core.adapters.agent_sync import (
 from core.adapters.hub_swarm_bridge import HubSwarmBridge
 from core.adapters.mcp_http import create_mcp_router
 from core.adapters.os import get_os_adapter
+from core.adapters.os._posix import ALLOWED_HUB_HOSTS, normalize_hub_host
 from core.domain import hardware as hw_domain
 from core.domain.swarm_mcp import build_swarm_sync_provider
 
@@ -159,12 +160,44 @@ def load_config() -> dict[str, Any]:
         "pirateface_max_upload_mbs": 0,
         "pirateface_max_download_mbs": 0,
         "max_concurrent_downloads": 2,
+        "hub_host": "127.0.0.1",
+        "hub_port": 8765,
+        "basalt_port": 8080,
     }
 
 
 def save_config(cfg: dict[str, Any]) -> None:
     with CONFIG_PATH.open("w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2, ensure_ascii=False)
+
+
+def _get_hub_host(cfg: dict[str, Any] | None = None) -> str:
+    cfg = cfg if cfg is not None else load_config()
+    raw = str(cfg.get("hub_host") or "").strip()
+    if raw in ALLOWED_HUB_HOSTS:
+        return raw
+    env_host = (os.environ.get("HUB_HOST") or "").strip()
+    return normalize_hub_host(env_host)
+
+
+def _valid_port(val: Any, default: int) -> int:
+    try:
+        p = int(val)
+        return p if 1024 <= p <= 65535 else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _get_hub_port(cfg: dict[str, Any] | None = None) -> int:
+    cfg = cfg if cfg is not None else load_config()
+    if cfg.get("hub_port") is not None:
+        return _valid_port(cfg.get("hub_port"), 8765)
+    return _valid_port(os.environ.get("HUB_PORT"), 8765)
+
+
+def _get_basalt_port(cfg: dict[str, Any] | None = None) -> int:
+    cfg = cfg if cfg is not None else load_config()
+    return _valid_port(cfg.get("basalt_port"), 8080)
 
 
 def _get_hf_token(cfg: dict[str, Any] | None = None) -> str:
@@ -1941,9 +1974,52 @@ async def engine_backup_status() -> dict[str, Any]:
 
 @app.get("/api/mirror/engines")
 async def list_mirrored_engines() -> dict[str, Any]:
-    """Serve the local engine mirror catalog so other SlickHub instances can download from this node."""
+    """Serve the local engine mirror catalog (manifest + live disk scan)."""
     manifest = _read_mirror_manifest()
-    files = manifest.get("files") or []
+    by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    for entry in manifest.get("files") or []:
+        eid = str(entry.get("engine_id") or "")
+        fname = str(entry.get("filename") or "")
+        if eid and fname:
+            by_key[(eid, fname)] = dict(entry)
+
+    files: list[dict[str, Any]] = []
+    if MIRROR_DIR.is_dir():
+        for p in sorted(MIRROR_DIR.rglob("*")):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(MIRROR_DIR)
+            parts = rel.parts
+            if len(parts) < 2 or parts[0] == "_git_bare" or "_git_bare" in parts:
+                continue
+            if p.name == "manifest.json":
+                continue
+            eid = parts[0]
+            fname = p.name
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            low = fname.lower()
+            if low.endswith(".bundle"):
+                kind = "git-bundle"
+            elif low.endswith((".zip", ".tar.gz", ".tgz", ".tar.xz", ".7z")):
+                kind = "archive"
+            elif low.endswith((".exe", ".dmg", ".appimage", ".whl")):
+                kind = "binary"
+            else:
+                kind = "file"
+            meta = by_key.get((eid, fname), {})
+            files.append({
+                "engine_id": eid,
+                "filename": fname,
+                "kind": meta.get("kind") or kind,
+                "size_bytes": st.st_size,
+                "mtime": st.st_mtime,
+                "path": str(p.resolve()),
+                "mirror_url": meta.get("mirror_url") or f"/api/mirror/engines/files/{eid}/{fname}",
+            })
+    files.sort(key=lambda x: (float(x.get("mtime") or 0), x["filename"]), reverse=True)
     total_gb = round(sum(int(f.get("size_bytes") or 0) for f in files) / (1024 ** 3), 2)
     return {
         "ok": True,
@@ -1953,6 +2029,72 @@ async def list_mirrored_engines() -> dict[str, Any]:
         "total_gb": total_gb,
         "files": files,
     }
+
+
+class MirrorOpenRequest(BaseModel):
+    engine_id: str | None = None
+    filename: str | None = None
+
+
+@app.post("/api/mirror/engines/open")
+async def open_mirrored_engine_path(payload: MirrorOpenRequest, req: Request) -> dict[str, Any]:
+    """Open the mirror folder or reveal a specific downloaded file in Explorer/Finder."""
+    if not _is_local_request(req):
+        raise HTTPException(status_code=403, detail="Solo disponible desde el equipo local (127.0.0.1).")
+    MIRROR_DIR.mkdir(parents=True, exist_ok=True)
+    mirror_root = MIRROR_DIR.resolve()
+    target = mirror_root
+    if payload.engine_id and payload.filename:
+        cand = (mirror_root / payload.engine_id / payload.filename).resolve()
+        if mirror_root not in cand.parents or not cand.exists():
+            raise HTTPException(status_code=404, detail="Archivo no encontrado en el mirror local.")
+        target = cand
+    elif payload.engine_id:
+        cand = (mirror_root / payload.engine_id).resolve()
+        if mirror_root not in cand.parents or not cand.exists():
+            raise HTTPException(status_code=404, detail="Carpeta no encontrada en el mirror local.")
+        target = cand
+    try:
+        if os.name == "nt":
+            if target.is_file():
+                subprocess.Popen(["explorer", "/select,", str(target)])
+            else:
+                subprocess.Popen(["explorer", str(target)])
+        elif platform.system() == "Darwin":
+            cmd = ["open", "-R", str(target)] if target.is_file() else ["open", str(target)]
+            subprocess.Popen(cmd)
+        else:
+            subprocess.Popen(["xdg-open", str(target.parent if target.is_file() else target)])
+        return {"ok": True, "path": str(target)}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.delete("/api/mirror/engines/files/{eid}/{filename}")
+async def delete_mirrored_engine_file(eid: str, filename: str, req: Request) -> dict[str, Any]:
+    """Delete a file from the local engine mirror and update manifest.json."""
+    if not _is_local_request(req):
+        raise HTTPException(status_code=403, detail="Solo disponible desde el equipo local (127.0.0.1).")
+    base = (MIRROR_DIR / eid).resolve()
+    mirror_root = MIRROR_DIR.resolve()
+    if mirror_root not in base.parents:
+        raise HTTPException(status_code=400, detail="Identificador de motor inválido.")
+    target = (base / filename).resolve()
+    if base not in target.parents or not target.is_file():
+        raise HTTPException(status_code=404, detail="Archivo no encontrado en el mirror local.")
+    try:
+        target.unlink()
+        if base.is_dir() and not any(base.iterdir()):
+            base.rmdir()
+        manifest = _read_mirror_manifest()
+        kept = [
+            f for f in (manifest.get("files") or [])
+            if not (str(f.get("engine_id") or "") == eid and str(f.get("filename") or "") == filename)
+        ]
+        _write_mirror_manifest(kept)
+        return {"ok": True, "deleted": f"{eid}/{filename}"}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @app.get("/api/mirror/engines/files/{eid}/{filename}")
@@ -3062,13 +3204,64 @@ def _detect_lan_ip() -> str:
         return "127.0.0.1"
 
 
+class HubHostUpdate(BaseModel):
+    hub_host: str
+    hub_port: int | None = None
+    basalt_port: int | None = None
+    restart: bool = False
+
+
 @app.get("/api/network")
 async def get_network() -> dict[str, Any]:
+    cfg = load_config()
+    hub_host = _get_hub_host(cfg)
+    hub_port = _get_hub_port(cfg)
+    basalt_port = _get_basalt_port(cfg)
     return {
         "lan_ip": _detect_lan_ip(),
-        "hub_port": 8765,
-        "basalt_port": 8080,
+        "hub_port": hub_port,
+        "hub_host": hub_host,
+        "lan_enabled": hub_host == "0.0.0.0",
+        "basalt_port": basalt_port,
     }
+
+
+@app.post("/api/network/host")
+async def update_hub_host(payload: HubHostUpdate, req: Request) -> dict[str, Any]:
+    if not _is_local_request(req):
+        raise HTTPException(
+            status_code=403,
+            detail="Solo se puede cambiar la interfaz o puertos desde el equipo local (127.0.0.1).",
+        )
+    raw = (payload.hub_host or "").strip()
+    if raw not in ALLOWED_HUB_HOSTS:
+        raise HTTPException(
+            status_code=400,
+            detail="Valor inválido para hub_host. Usa '127.0.0.1' (solo local) o '0.0.0.0' (LAN).",
+        )
+    cfg = load_config()
+    hub_port = _get_hub_port(cfg) if payload.hub_port is None else payload.hub_port
+    basalt_port = _get_basalt_port(cfg) if payload.basalt_port is None else payload.basalt_port
+    if not (1024 <= int(hub_port) <= 65535) or not (1024 <= int(basalt_port) <= 65535):
+        raise HTTPException(status_code=400, detail="Los puertos deben estar entre 1024 y 65535.")
+    if int(hub_port) == int(basalt_port):
+        raise HTTPException(status_code=400, detail="El puerto del hub y el puerto de Basalt-Ada no pueden ser iguales.")
+    cfg["hub_host"] = raw
+    cfg["hub_port"] = int(hub_port)
+    cfg["basalt_port"] = int(basalt_port)
+    save_config(cfg)
+    result: dict[str, Any] = {
+        "ok": True,
+        "hub_host": raw,
+        "hub_port": int(hub_port),
+        "basalt_port": int(basalt_port),
+        "lan_enabled": raw == "0.0.0.0",
+        "restarted": False,
+    }
+    if payload.restart:
+        result["restart"] = _os.restart_hub(os.getpid(), int(hub_port), BASE_DIR, sys.executable, host=raw)
+        result["restarted"] = True
+    return result
 
 
 def _tcp_open(port: int, host: str = "127.0.0.1", timeout: float = 0.15) -> bool:
@@ -3807,7 +4000,7 @@ async def swarm_control_inbound(payload: SwarmControlRequest, req: Request) -> d
         return await asyncio.to_thread(_os.sleep)
     if action == "restart_hub":
         _log_gpu("info", "swarm_control", "Reinicio de SlickHub solicitado por peer autorizado")
-        return _os.restart_hub(os.getpid(), swarm.HUB_PORT, BASE_DIR, sys.executable)
+        return _os.restart_hub(os.getpid(), _get_hub_port(), BASE_DIR, sys.executable, host=_get_hub_host())
     if action == "update_hub":
         def _git_update() -> dict[str, Any]:
             r = subprocess.run(["git", "pull", "--ff-only"], cwd=str(BASE_DIR), capture_output=True, text=True, timeout=60)
@@ -4144,6 +4337,91 @@ async def save_anti_loop_config(req: Request) -> dict[str, Any]:
     cfg["anti_loop"] = merged
     save_config(cfg)
     return {"ok": True, "settings": merged}
+
+
+@app.post("/api/anti-loop/simulate")
+async def simulate_anti_loop(req: Request) -> dict[str, Any]:
+    """Dry-run anti_loop request guards and LoopMonitor with the provided (or saved) settings."""
+    try:
+        raw = await req.json()
+    except Exception:
+        raw = {}
+    override = raw.get("settings") if isinstance(raw, dict) and isinstance(raw.get("settings"), dict) else None
+    cfg = load_config()
+    settings = anti_loop.get_settings({"anti_loop": override if override is not None else anti_loop.get_settings(cfg)})
+
+    sample_body = {
+        "model": "demo/model",
+        "temperature": 0.0,
+        "messages": [{"role": "user", "content": "Responde brevemente."}],
+    }
+    guarded = anti_loop.apply_request_guards(sample_body, settings)
+    injected: dict[str, Any] = {}
+    for k in ("presence_penalty", "temperature", "chat_template_kwargs"):
+        if guarded.get(k) != sample_body.get(k):
+            injected[k] = guarded.get(k)
+    if len(guarded.get("messages") or []) > len(sample_body["messages"]):
+        injected["system_hint"] = True
+
+    # 1) Simulate repetition loop
+    rep_mon = anti_loop.LoopMonitor(
+        max_thinking_chars=settings["max_thinking_chars"],
+        window_chars=settings["loop_window_chars"],
+        min_chunk=settings["loop_min_chunk"],
+        min_repeats=settings["loop_min_repeats"],
+    )
+    phrase = (
+        "Estoy verificando de nuevo si el archivo de configuración coincide con lo anterior "
+        "y voy a revisar otra vez cada parámetro antes de decidir la respuesta final. "
+    )
+    rep_reason: str | None = None
+    rep_chunks = 0
+    rep_chars = 0
+    for i in range(1, 16):
+        rep_chunks = i
+        rep_chars += len(phrase)
+        rep_reason = rep_mon.feed_content(phrase)
+        if rep_reason:
+            break
+
+    # 2) Simulate long <think> block
+    think_mon = anti_loop.LoopMonitor(
+        max_thinking_chars=settings["max_thinking_chars"],
+        window_chars=settings["loop_window_chars"],
+        min_chunk=settings["loop_min_chunk"],
+        min_repeats=settings["loop_min_repeats"],
+    )
+    think_reason: str | None = None
+    think_chars = 0
+    think_mon.feed_content("<think>")
+    max_probe = max(20, (settings["max_thinking_chars"] // 500) + 5) if settings["max_thinking_chars"] else 20
+    for i in range(1, min(max_probe, 200) + 1):
+        # Texto único por paso para probar solo el tope de <think> sin disparar repetición
+        think_chunk = " ".join(f"p{i}_{j}_{(i * 31 + j * 97) & 0xFFFF:04x}" for j in range(40)) + " "
+        think_chars += len(think_chunk)
+        think_reason = think_mon.feed_content(think_chunk)
+        if think_reason:
+            break
+
+    return {
+        "ok": True,
+        "settings": settings,
+        "request_guards": {
+            "injected": injected,
+            "messages_count": len(guarded.get("messages") or []),
+        },
+        "repetition_test": {
+            "tripped": bool(rep_reason),
+            "reason": rep_reason,
+            "chunks_sent": rep_chunks,
+            "chars_sent": rep_chars,
+        },
+        "think_budget_test": {
+            "tripped": bool(think_reason),
+            "reason": think_reason,
+            "chars_sent": think_chars,
+        },
+    }
 
 
 @app.post("/v1/chat/completions")
@@ -5162,8 +5440,7 @@ async def disable_hermes_plugin(plugin_id: str, req: HermesPluginDisableRequest)
 async def hub_restart() -> dict[str, Any]:
     """Restart the SlickHub uvicorn server cleanly in the background."""
     try:
-        port = int(os.environ.get("HUB_PORT") or "8765")
-        return _os.restart_hub(os.getpid(), port, BASE_DIR, sys.executable)
+        return _os.restart_hub(os.getpid(), _get_hub_port(), BASE_DIR, sys.executable, host=_get_hub_host())
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
@@ -5234,6 +5511,9 @@ class ConfigUpdate(BaseModel):
     pirateface_max_upload_mbs: float | None = None
     pirateface_max_download_mbs: float | None = None
     max_concurrent_downloads: int | None = None
+    hub_host: str | None = None
+    hub_port: int | None = None
+    basalt_port: int | None = None
 
 
 @app.post("/api/config")
@@ -5271,6 +5551,19 @@ async def update_config(payload: ConfigUpdate) -> dict[str, Any]:
         cfg["pirateface_max_download_mbs"] = max(0.0, float(payload.pirateface_max_download_mbs))
     if payload.max_concurrent_downloads is not None:
         cfg["max_concurrent_downloads"] = max(1, min(6, int(payload.max_concurrent_downloads)))
+    if payload.hub_host is not None:
+        raw_host = payload.hub_host.strip()
+        if raw_host not in ALLOWED_HUB_HOSTS:
+            raise HTTPException(status_code=400, detail="hub_host inválido: usa '127.0.0.1' o '0.0.0.0'.")
+        cfg["hub_host"] = raw_host
+    if payload.hub_port is not None:
+        if not (1024 <= int(payload.hub_port) <= 65535):
+            raise HTTPException(status_code=400, detail="hub_port inválido (1024–65535).")
+        cfg["hub_port"] = int(payload.hub_port)
+    if payload.basalt_port is not None:
+        if not (1024 <= int(payload.basalt_port) <= 65535):
+            raise HTTPException(status_code=400, detail="basalt_port inválido (1024–65535).")
+        cfg["basalt_port"] = int(payload.basalt_port)
     save_config(cfg)
     _pump_download_queue()
     return {"ok": True, "config": cfg, "restart_required": restart_required}
@@ -6855,6 +7148,21 @@ async def _startup_resume_downloads() -> None:
             _log_gpu("info", "downloads", f"Auto-reanudando cola de descargas ({pending} pendiente/s).")
 
     asyncio.create_task(_resume())
+
+
+@app.get("/api/pirateface/status")
+async def get_pirateface_status() -> dict[str, Any]:
+    cfg = load_config()
+    enabled = bool(cfg.get("pirateface_enabled", True))
+    checked = len(_PF_CATALOG_CACHE)
+    available = sum(1 for v in _PF_CATALOG_CACHE.values() if isinstance(v, dict) and v.get("available"))
+    return {
+        "ok": True,
+        "enabled": enabled,
+        "checked_at": _PF_CATALOG_CHECKED_AT,
+        "repos_checked": checked,
+        "repos_available": available,
+    }
 
 
 @app.post("/api/pirateface/check-catalog")
