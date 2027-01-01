@@ -238,6 +238,15 @@ _DASHBOARD_HTML = """<!doctype html>
   }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .err-box { color: var(--red); font-size: 12px; font-family: var(--mono); display: none; }
+  .tabs { display: flex; gap: 6px; padding: 10px 20px 0; max-width: 1120px; margin: 0 auto; }
+  .tab {
+    background: transparent; color: var(--muted); border: 1px solid transparent;
+    border-radius: 8px; padding: 7px 14px; font-size: 12.5px; font-weight: 500; cursor: pointer;
+  }
+  .tab:hover { color: var(--text); background: var(--panel); }
+  .tab.active { color: var(--mint); background: rgba(60,229,180,0.08); border-color: rgba(60,229,180,0.28); }
+  .pane { display: none; gap: 14px; }
+  .pane.active { display: grid; }
 </style>
 </head>
 <body>
@@ -250,6 +259,11 @@ _DASHBOARD_HTML = """<!doctype html>
     <button onclick="refresh()">↻</button>
   </div>
 </header>
+<nav class="tabs">
+  <button class="tab active" data-htab="nodes" onclick="setTab('nodes')" id="tabNodes">Nodes &amp; Network</button>
+  <button class="tab" data-htab="swarm" onclick="setTab('swarm')" id="tabSwarm">Swarm &amp; Models</button>
+  <button class="tab" data-htab="security" onclick="setTab('security')" id="tabSecurity">Flags &amp; Audit</button>
+</nav>
 <div class="wrap">
   <div class="err-box" id="errBox"></div>
   <div class="kpis">
@@ -259,33 +273,50 @@ _DASHBOARD_HTML = """<!doctype html>
     <div class="kpi"><span id="lblKReqs">Requests</span><b id="kReqs">0</b></div>
   </div>
 
-  <div class="card">
-    <div class="card-title"><span id="lblPendTitle">Pending join requests</span><span class="badge warn" id="pendBadge">0</span></div>
-    <table>
-      <thead><tr><th id="thPNode">Node</th><th>OS</th><th>IP</th><th>GPU</th><th id="thPModels">Models</th><th style="text-align:right" id="thPDec">Decision</th></tr></thead>
-      <tbody id="pendingBody"><tr><td colspan="6" class="muted" id="emptyPend">No pending requests.</td></tr></tbody>
-    </table>
+  <div class="pane active" id="hpane-nodes">
+    <div class="card">
+      <div class="card-title"><span id="lblPendTitle">Pending join requests</span><span class="badge warn" id="pendBadge">0</span></div>
+      <table>
+        <thead><tr><th id="thPNode">Node</th><th>OS</th><th>IP</th><th>GPU</th><th id="thPModels">Models</th><th style="text-align:right" id="thPDec">Decision</th></tr></thead>
+        <tbody id="pendingBody"><tr><td colspan="6" class="muted" id="emptyPend">No pending requests.</td></tr></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span id="lblNodesTitle">Swarm nodes</span><span class="mono muted" id="nodesMeta" style="font-size:11px">WS /ws/node</span></div>
+      <table>
+        <thead><tr><th id="thNNode">Node</th><th id="thNState">Status</th><th>OS / IP</th><th>GPU</th><th id="thNModels">Models</th><th>Reqs</th><th style="text-align:right" id="thNAction">Action</th></tr></thead>
+        <tbody id="nodesBody"><tr><td colspan="7" class="muted" id="emptyNodes">No nodes connected yet.</td></tr></tbody>
+      </table>
+    </div>
   </div>
 
-  <div class="card">
-    <div class="card-title"><span id="lblNodesTitle">Swarm nodes</span><span class="mono muted" id="nodesMeta" style="font-size:11px">WS /ws/node</span></div>
-    <table>
-      <thead><tr><th id="thNNode">Node</th><th id="thNState">Status</th><th>OS / IP</th><th>GPU</th><th id="thNModels">Models</th><th>Reqs</th><th style="text-align:right" id="thNAction">Action</th></tr></thead>
-      <tbody id="nodesBody"><tr><td colspan="7" class="muted" id="emptyNodes">No nodes connected yet.</td></tr></tbody>
-    </table>
+  <div class="pane" id="hpane-swarm">
+    <div class="card">
+      <div class="card-title"><span id="lblSwarmModels">Aggregated Swarm models (/v1/models)</span><span class="mono muted" id="swarmModelsCount" style="font-size:11px">0</span></div>
+      <table>
+        <thead><tr><th id="thSMId">Model ID</th><th id="thSMNode">Node</th><th>OS</th><th id="thSMState">State</th></tr></thead>
+        <tbody id="swarmModelsBody"><tr><td colspan="4" class="muted" id="emptySM">No models online.</td></tr></tbody>
+      </table>
+    </div>
   </div>
 
-  <div class="card">
-    <div class="card-title"><span id="lblAuditTitle">Recent audit</span><span class="mono muted" id="auditMeta" style="font-size:11px">--</span></div>
-    <table>
-      <thead><tr><th id="thATime">Time</th><th id="thAEvt">Event</th><th id="thADetail">Detail</th></tr></thead>
-      <tbody id="auditBody"><tr><td colspan="3" class="muted" id="emptyAudit">No events.</td></tr></tbody>
-    </table>
+  <div class="pane" id="hpane-security">
+    <div class="card">
+      <div class="card-title"><span id="lblAuditTitle">Recent audit &amp; flags</span><span class="mono muted" id="auditMeta" style="font-size:11px">--</span></div>
+      <table>
+        <thead><tr><th id="thATime">Time</th><th id="thAEvt">Event</th><th id="thADetail">Detail</th></tr></thead>
+        <tbody id="auditBody"><tr><td colspan="3" class="muted" id="emptyAudit">No events.</td></tr></tbody>
+      </table>
+    </div>
   </div>
 </div>
 <script>
   const I18N = {
     es: {
+      tab_nodes: 'Red y Nodos', tab_swarm: 'Swarm y Modelos', tab_security: 'Flags y Auditoría',
+      swarm_models: 'Modelos agregados del Swarm (/v1/models)', swarm_empty: 'Sin modelos online.',
+      th_sm_id: 'Model ID', th_sm_node: 'Nodo', th_sm_state: 'Estado', loaded: 'CARGADO', ready: 'DISPONIBLE',
       key_ph: 'HUB_API_KEY (si aplica)', save_key: 'Guardar key',
       k_online: 'Nodos online', k_pending: 'Pendientes', k_models: 'Modelos', k_reqs: 'Peticiones',
       pend_title: 'Solicitudes pendientes de adhesión', pend_empty: 'Sin solicitudes pendientes.',
@@ -299,6 +330,9 @@ _DASHBOARD_HTML = """<!doctype html>
       err_http: (s) => `Error ${s}`,
     },
     en: {
+      tab_nodes: 'Nodes & Network', tab_swarm: 'Swarm & Models', tab_security: 'Flags & Audit',
+      swarm_models: 'Aggregated Swarm models (/v1/models)', swarm_empty: 'No models online.',
+      th_sm_id: 'Model ID', th_sm_node: 'Node', th_sm_state: 'State', loaded: 'LOADED', ready: 'AVAILABLE',
       key_ph: 'HUB_API_KEY (if set)', save_key: 'Save key',
       k_online: 'Nodes online', k_pending: 'Pending', k_models: 'Models', k_reqs: 'Requests',
       pend_title: 'Pending join requests', pend_empty: 'No pending requests.',
@@ -314,9 +348,21 @@ _DASHBOARD_HTML = """<!doctype html>
   };
   let lang = localStorage.getItem('slickhub_hub_lang') || ((navigator.language || '').toLowerCase().startsWith('es') ? 'es' : 'en');
   function t() { return I18N[lang] || I18N.en; }
+  function setTab(id) {
+    document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.htab === id));
+    document.querySelectorAll('.pane').forEach(p => p.classList.toggle('active', p.id === 'hpane-' + id));
+    localStorage.setItem('slickhub_hub_tab', id);
+  }
   function applyLang() {
     const d = t();
     document.documentElement.lang = lang;
+    document.getElementById('tabNodes').textContent = d.tab_nodes;
+    document.getElementById('tabSwarm').textContent = d.tab_swarm;
+    document.getElementById('tabSecurity').textContent = d.tab_security;
+    document.getElementById('lblSwarmModels').textContent = d.swarm_models;
+    document.getElementById('thSMId').textContent = d.th_sm_id;
+    document.getElementById('thSMNode').textContent = d.th_sm_node;
+    document.getElementById('thSMState').textContent = d.th_sm_state;
     document.getElementById('btnLang').textContent = lang.toUpperCase();
     document.getElementById('apiKeyInput').placeholder = d.key_ph;
     document.getElementById('btnSaveKey').textContent = d.save_key;
@@ -347,6 +393,8 @@ _DASHBOARD_HTML = """<!doctype html>
   const keyEl = document.getElementById('apiKeyInput');
   keyEl.value = localStorage.getItem('slickhub_hub_api_key') || '';
   applyLang();
+  const savedTab = localStorage.getItem('slickhub_hub_tab');
+  if (savedTab && document.getElementById('hpane-' + savedTab)) setTab(savedTab);
   function saveKey() { localStorage.setItem('slickhub_hub_api_key', keyEl.value.trim()); refresh(); }
   function hdrs() {
     const k = (localStorage.getItem('slickhub_hub_api_key') || '').trim();
@@ -366,15 +414,26 @@ _DASHBOARD_HTML = """<!doctype html>
   async function refresh() {
     const d = t();
     try {
-      const [nRes, aRes] = await Promise.all([
+      const [nRes, aRes, mRes] = await Promise.all([
         fetch('/api/nodes', { headers: hdrs() }),
         fetch('/api/audit?limit=40', { headers: hdrs() }),
+        fetch('/v1/models', { headers: hdrs() }),
       ]);
       if (nRes.status === 401) { showErr(d.auth_err); return; }
       if (!nRes.ok) { showErr(d.err_http(nRes.status)); return; }
       showErr('');
       const nd = await nRes.json();
       const ad = aRes.ok ? await aRes.json() : { events: [] };
+      const md = mRes.ok ? await mRes.json() : { data: [] };
+      const smList = md.data || [];
+      document.getElementById('swarmModelsCount').textContent = smList.length;
+      const smb = document.getElementById('swarmModelsBody');
+      smb.innerHTML = smList.length ? smList.map(m => `<tr>
+        <td class="mono">${esc(m.id)}</td>
+        <td class="mono muted">${esc(m.owned_by || '--')}</td>
+        <td class="mono muted">${esc(m.node_os || '--')}</td>
+        <td><span class="badge ${m.loaded ? 'ok' : 'off'}">${esc(m.loaded ? d.loaded : d.ready)}</span></td>
+      </tr>`).join('') : `<tr><td colspan="4" class="muted">${esc(d.swarm_empty)}</td></tr>`;
       const online = (nd.nodes || []).filter(n => n.online);
       const pending = nd.pending || [];
       const modelsCount = online.reduce((a, n) => a + (n.models || []).length, 0);

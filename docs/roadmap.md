@@ -22,7 +22,9 @@ Plan de sprints para evolucionar SlickHub hacia un enjambre local plug-and-play 
   - Plugin o integración nativa en Hermes (y equivalente en Pi) para hablar con el Swarm y delegar tareas.
   - **Rol de reviewer (p. ej. Antigravity):** conectar agentes externos vía MCP (`/mcp`) para revisar, coordinar y conversar con otros nodos/agentes del Swarm como pares.
 - **Swarm multi-red y P2P vía Hub de control**
-  - Conectar equipos en redes distintas (no solo LAN) mediante un **Hub / servidor de control** que coordine el descubrimiento y el enlace P2P / relay.
+  - Conectar equipos en redes distintas (no solo LAN) mediante un **Hub / servidor de control** (`hub_central.py`, Docker sin GPU) que coordine el descubrimiento y el enlace WebSocket saliente (cero puertos abiertos en los nodos).
+  - **Modo `branch` (nodo rama):** al unirse al Hub central, el nodo oculta en su UI local las tabs que pasan a ser gestionadas por el Hub (Swarm, Monitor global, flags/auditoría central) y muestra solo su control local (Motores, Modelos, GPU y estado de conexión con botón *Salir del Swarm*).
+  - **Frontal del Hub central con tabs:** **Nodos / Red** (aprobar/rechazar/revocar), **Swarm / Modelos** (catálogo agregado `nodo/modelo` y mapa) y **Seguridad / Flags** (reglas centralizadas, alertas y auditoría).
   - **Cola de recepción de tareas y envío de resultados:** cada nodo anuncia su capacidad (modelo cargado, VRAM/RAM, latencia), recibe tareas firmadas/autorizadas, las ejecuta y devuelve el resultado al solicitante sin exponer puertos innecesarios.
   - **Sandboxing estricto de ejecución (anti-botnet):**
     - Aislamiento por defecto para cualquier tarea remota: los modelos **solo pueden devolver texto/JSON estructurado** (sin ejecución de shell, sin acceso al sistema de archivos del host, sin llamadas de red salientes desde el worker).
