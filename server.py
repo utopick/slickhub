@@ -1310,6 +1310,33 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
 }
 
 
+def _which_tool(name: str) -> str | None:
+    """Find an engine CLI across PATH, the active Python env, DATA_DIR/venv, and common macOS/Linux dirs."""
+    import shutil
+    hit = shutil.which(name)
+    if hit:
+        return hit
+    is_win = os.name == "nt"
+    cands: list[Path] = []
+    sub_bins = ("Scripts",) if is_win else ("bin",)
+    exe_names = (f"{name}.exe", name) if is_win else (name,)
+    roots = [
+        Path(sys.executable).parent,
+        *(DATA_DIR / "venv" / sb for sb in sub_bins),
+        *(BASE_DIR / ".venv" / sb for sb in sub_bins),
+        *(ENGINES_DIR / "venv" / sb for sb in sub_bins),
+        *(ENGINES_DIR / ".venv" / sb for sb in sub_bins),
+    ]
+    if not is_win:
+        roots += [Path.home() / ".local" / "bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
+    for root in roots:
+        for exe in exe_names:
+            p = root / exe
+            if p.is_file() and (is_win or os.access(p, os.X_OK)):
+                return str(p)
+    return None
+
+
 def _find_engine_path(eid: str) -> str | None:
     spec = ENGINE_SPECS[eid]
     for p in spec["check_paths"]:
@@ -1357,16 +1384,13 @@ def _find_engine_path(eid: str) -> str | None:
         if hit:
             return str(hit)
     if eid in ("ollama", "hermes", "omlx", "splash", "mtplx"):
-        import shutil
-        return shutil.which(eid)
+        return _which_tool(eid)
     if eid == "mlx-lm":
         import importlib.util
-        import shutil
-        return shutil.which("mlx_lm.server") or (str(Path(spec_path)) if (s := importlib.util.find_spec("mlx_lm")) and (spec_path := s.origin) else None)
+        return _which_tool("mlx_lm.server") or (str(Path(spec_path)) if (s := importlib.util.find_spec("mlx_lm")) and (spec_path := s.origin) else None)
     if eid == "mlx-vlm":
         import importlib.util
-        import shutil
-        return shutil.which("mlx_vlm.server") or (str(Path(spec_path)) if (s := importlib.util.find_spec("mlx_vlm")) and (spec_path := s.origin) else None)
+        return _which_tool("mlx_vlm.server") or (str(Path(spec_path)) if (s := importlib.util.find_spec("mlx_vlm")) and (spec_path := s.origin) else None)
     return None
 
 
