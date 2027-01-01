@@ -1285,7 +1285,11 @@
     "sec_hist_title": "Histórico de alertas (flag / block)",
     "sec_hist_col_content": "Contenido flageado",
     "sec_hist_empty": "Sin alertas registradas en el histórico.",
-    "sec_hist_clear_confirm": "¿Borrar todo el histórico persistido de alertas de seguridad?"
+    "sec_hist_clear_confirm": "¿Borrar todo el histórico persistido de alertas de seguridad?",
+    "tasks_ram_label": "Uso general de RAM del sistema",
+    "tasks_ram_engines": "Motores",
+    "tasks_ram_other": "Otros",
+    "tasks_ram_free": "Libre"
   },
   "traffic": {
     "title": "Monitor gráfico de conexiones en vivo",

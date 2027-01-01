@@ -4759,7 +4759,28 @@ async def get_security_tasks(req: Request) -> dict[str, Any]:
     if not _is_local_request(req):
         raise HTTPException(status_code=403, detail="Solo disponible desde localhost.")
     tasks = await asyncio.to_thread(_list_managed_tasks)
-    return {"ok": True, "count": len(tasks), "tasks": tasks}
+    vm = psutil.virtual_memory()
+    total_mb = round(vm.total / (1024 * 1024), 1)
+    used_mb = round(vm.used / (1024 * 1024), 1)
+    free_mb = round(vm.available / (1024 * 1024), 1)
+    engines_mb = round(sum(float(t.get("mem_mb") or 0) for t in tasks if t.get("source") == "engine"), 1)
+    hermes_mb = round(sum(float(t.get("mem_mb") or 0) for t in tasks if t.get("source") == "hermes"), 1)
+    managed_mb = round(min(total_mb, engines_mb + hermes_mb), 1)
+    other_mb = round(max(0.0, used_mb - managed_mb), 1)
+    return {
+        "ok": True,
+        "count": len(tasks),
+        "tasks": tasks,
+        "ram": {
+            "total_mb": total_mb,
+            "used_mb": used_mb,
+            "free_mb": free_mb,
+            "managed_mb": managed_mb,
+            "engines_mb": engines_mb,
+            "hermes_mb": hermes_mb,
+            "other_mb": other_mb,
+        },
+    }
 
 
 @app.post("/api/security/tasks/{pid}/kill")

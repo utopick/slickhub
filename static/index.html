@@ -1890,6 +1890,23 @@
                 <button class="sm" id="btnTasksRefresh" type="button" data-i18n="common.refresh">↻ Actualizar</button>
               </span>
             </div>
+            <div id="tasksRamWrap" style="margin-bottom:12px">
+              <div class="row" style="justify-content:space-between;font-size:11.5px;margin-bottom:5px;gap:8px;flex-wrap:wrap">
+                <span class="muted" data-i18n="settings.tasks_ram_label">Uso general de RAM del sistema</span>
+                <span class="mono" id="tasksRamTotal">--</span>
+              </div>
+              <div id="tasksRamBar" style="display:flex;width:100%;height:10px;border-radius:6px;overflow:hidden;background:var(--bg-deep);border:1px solid var(--border)">
+                <i id="tasksRamSegEngines" style="display:block;height:100%;width:0%;background:var(--mint);transition:width 220ms ease"></i>
+                <i id="tasksRamSegHermes" style="display:block;height:100%;width:0%;background:#38bdf8;transition:width 220ms ease"></i>
+                <i id="tasksRamSegOther" style="display:block;height:100%;width:0%;background:#64748b;transition:width 220ms ease"></i>
+              </div>
+              <div class="row mono muted" id="tasksRamLegend" style="gap:14px;font-size:11px;margin-top:6px;flex-wrap:wrap">
+                <span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--mint);margin-right:5px"></i><span id="tasksRamEngTxt">Motores: --</span></span>
+                <span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#38bdf8;margin-right:5px"></i><span id="tasksRamHerTxt">Hermes: --</span></span>
+                <span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#64748b;margin-right:5px"></i><span id="tasksRamOthTxt">Otros: --</span></span>
+                <span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--bg-deep);border:1px solid var(--border-hi);margin-right:5px"></i><span id="tasksRamFreeTxt">Libre: --</span></span>
+              </div>
+            </div>
             <div style="overflow-x:auto;max-height:340px;overflow-y:auto">
               <table style="width:100%;font-size:12px">
                 <thead>
@@ -5832,6 +5849,22 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         const d = await res.json();
         const tasks = d.tasks || [];
         if (meta) meta.textContent = `${tasks.length}`;
+        if (d.ram && d.ram.total_mb > 0) {
+          const r = d.ram;
+          const total = r.total_mb;
+          const fmtGb = (mb) => `${(Number(mb || 0) / 1024).toFixed(1)} GB`;
+          const pEng = Math.min(100, (r.engines_mb / total) * 100);
+          const pHer = Math.min(100 - pEng, (r.hermes_mb / total) * 100);
+          const pOth = Math.min(100 - pEng - pHer, (r.other_mb / total) * 100);
+          if ($('tasksRamSegEngines')) $('tasksRamSegEngines').style.width = `${pEng.toFixed(2)}%`;
+          if ($('tasksRamSegHermes')) $('tasksRamSegHermes').style.width = `${pHer.toFixed(2)}%`;
+          if ($('tasksRamSegOther')) $('tasksRamSegOther').style.width = `${pOth.toFixed(2)}%`;
+          setText('tasksRamTotal', `${fmtGb(r.used_mb)} / ${fmtGb(total)}`);
+          setText('tasksRamEngTxt', `${t('settings.tasks_ram_engines')}: ${fmtGb(r.engines_mb)}`);
+          setText('tasksRamHerTxt', `Hermes: ${fmtGb(r.hermes_mb)}`);
+          setText('tasksRamOthTxt', `${t('settings.tasks_ram_other')}: ${fmtGb(r.other_mb)}`);
+          setText('tasksRamFreeTxt', `${t('settings.tasks_ram_free')}: ${fmtGb(r.free_mb)}`);
+        }
         if (!tasks.length) {
           tbody.innerHTML = `<tr><td colspan="6" class="muted">${esc(t('settings.tasks_empty'))}</td></tr>`;
           return;

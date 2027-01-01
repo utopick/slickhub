@@ -1285,7 +1285,11 @@
     "sec_hist_title": "Alert history (flag / block)",
     "sec_hist_col_content": "Flagged content",
     "sec_hist_empty": "No alerts recorded in history yet.",
-    "sec_hist_clear_confirm": "Clear all persisted security alert history?"
+    "sec_hist_clear_confirm": "Clear all persisted security alert history?",
+    "tasks_ram_label": "System RAM overview",
+    "tasks_ram_engines": "Engines",
+    "tasks_ram_other": "Other",
+    "tasks_ram_free": "Free"
   },
   "traffic": {
     "title": "Live graphical connection monitor",
