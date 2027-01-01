@@ -2,7 +2,7 @@
 
 use std::sync::Mutex;
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Manager, RunEvent,
 };
@@ -26,17 +26,61 @@ fn kill_sidecar(app: &tauri::AppHandle) {
     }
 }
 
+fn detect_hub_port() -> u16 {
+    if let Ok(p) = std::env::var("HUB_PORT") {
+        if let Ok(port) = p.trim().parse::<u16>() {
+            if (1024..=65535).contains(&port) {
+                return port;
+            }
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let cfg_path = dir.join("config").join("config.json");
+            if let Ok(txt) = std::fs::read_to_string(cfg_path) {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&txt) {
+                    if let Some(port) = val.get("hub_port").and_then(|v| v.as_u64()) {
+                        if (1024..=65535).contains(&port) {
+                            return port as u16;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    8765
+}
+
+fn open_in_browser(url: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(url).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+}
+
 fn main() {
+    let start_in_tray = std::env::args().any(|a| a == "--tray" || a == "--minimized");
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         // Updater se activa al configurar TAURI_SIGNING_PRIVATE_KEY + pubkey real en tauri.conf.json
         // .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec![]),
+            Some(vec!["--tray"]),
         ))
         .manage(ServerState(Mutex::new(None)))
-        .setup(|app| {
+        .setup(move |app| {
             // Arrancar el backend Python (sidecar) en segundo plano.
             // Respeta hub_host / hub_port de config/config.json (default seguro 127.0.0.1:8765).
             if let Ok(sidecar) = app.shell().sidecar("slickhub-server") {
@@ -47,10 +91,19 @@ fn main() {
                 }
             }
 
-            // Systray nativo (Windows / macOS / Linux)
-            let open_i = MenuItem::with_id(app, "open", "Abrir SlickHub", true, None::<&str>)?;
+            // Si se lanzó desde el arranque de Windows (--tray), ocultar la ventana al inicio
+            if start_in_tray {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.hide();
+                }
+            }
+
+            // Menú del tray icon (click derecho)
+            let open_tauri = MenuItem::with_id(app, "open_tauri", "Abrir SlickHub (Tauri)", true, None::<&str>)?;
+            let open_browser = MenuItem::with_id(app, "open_browser", "Abrir en navegador", true, None::<&str>)?;
+            let sep = PredefinedMenuItem::separator(app)?;
             let quit_i = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_i, &quit_i])?;
+            let menu = Menu::with_items(app, &[&open_tauri, &open_browser, &sep, &quit_i])?;
 
             let mut tray = TrayIconBuilder::new()
                 .menu(&menu)
@@ -67,7 +120,11 @@ fn main() {
                     }
                 })
                 .on_menu_event(|app, event| match event.id().as_ref() {
-                    "open" => show_main_window(app),
+                    "open_tauri" => show_main_window(app),
+                    "open_browser" => {
+                        let url = format!("http://127.0.0.1:{}", detect_hub_port());
+                        open_in_browser(&url);
+                    }
                     "quit" => {
                         kill_sidecar(app);
                         app.exit(0);
