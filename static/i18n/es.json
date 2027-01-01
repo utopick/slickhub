@@ -1281,7 +1281,11 @@
     "export_ok": "Backup descargado.",
     "import_confirm": "¿Restaurar configuración desde {name}? Sobrescribirá config.json, peers y descargas incluidos en el backup.",
     "import_ok": "Restaurado: {files}. Reinicia el Hub si cambiaron puertos o rutas.",
-    "import_error": "Error al importar: {msg}"
+    "import_error": "Error al importar: {msg}",
+    "sec_hist_title": "Histórico de alertas (flag / block)",
+    "sec_hist_col_content": "Contenido flageado",
+    "sec_hist_empty": "Sin alertas registradas en el histórico.",
+    "sec_hist_clear_confirm": "¿Borrar todo el histórico persistido de alertas de seguridad?"
   },
   "traffic": {
     "title": "Monitor gráfico de conexiones en vivo",

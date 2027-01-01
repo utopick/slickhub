@@ -1281,7 +1281,11 @@
     "export_ok": "Backup downloaded.",
     "import_confirm": "Restore configuration from {name}? This will overwrite config.json, peers and downloads included in the backup.",
     "import_ok": "Restored: {files}. Restart the Hub if ports or paths changed.",
-    "import_error": "Import failed: {msg}"
+    "import_error": "Import failed: {msg}",
+    "sec_hist_title": "Alert history (flag / block)",
+    "sec_hist_col_content": "Flagged content",
+    "sec_hist_empty": "No alerts recorded in history yet.",
+    "sec_hist_clear_confirm": "Clear all persisted security alert history?"
   },
   "traffic": {
     "title": "Live graphical connection monitor",

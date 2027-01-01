@@ -282,10 +282,16 @@ def _init_telemetry_db() -> None:
                 prompt_preview TEXT, response_preview TEXT,
                 vram_used_mb REAL, vram_total_mb REAL, ram_used_gb REAL,
                 temp_c REAL, tok_per_w REAL);
+            CREATE TABLE IF NOT EXISTS security_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts REAL NOT NULL, ip TEXT, method TEXT, path TEXT,
+                model TEXT, status INTEGER, action TEXT NOT NULL,
+                matches_json TEXT, snippet TEXT, note TEXT);
             CREATE INDEX IF NOT EXISTS idx_gpu_samples_ts ON gpu_samples(ts);
             CREATE INDEX IF NOT EXISTS idx_token_events_ts ON token_events(ts);
             CREATE INDEX IF NOT EXISTS idx_gpu_logs_ts ON gpu_logs(ts);
             CREATE INDEX IF NOT EXISTS idx_request_events_ts ON request_events(ts);
+            CREATE INDEX IF NOT EXISTS idx_security_events_ts ON security_events(ts);
         """)
         _prune_telemetry(conn)
 
@@ -4527,6 +4533,80 @@ async def get_security_connections(req: Request, limit: int = 100) -> dict[str, 
     return _CONN_MONITOR.snapshot(limit=limit)
 
 
+def _persist_security_event(
+    *,
+    ts: float | None = None,
+    ip: str,
+    method: str,
+    path: str,
+    model: str = "",
+    status: int = 200,
+    action: str,
+    matches: list[dict[str, str]] | None = None,
+    snippet: str = "",
+    note: str = "",
+) -> None:
+    if action not in ("flag", "block"):
+        return
+    try:
+        hit_list = list(matches or [])
+        snip = str(snippet or (hit_list[0].get("snippet") if hit_list else "") or "")[:400]
+        with _telemetry_conn() as conn:
+            conn.execute(
+                """INSERT INTO security_events
+                   (ts, ip, method, path, model, status, action, matches_json, snippet, note)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    float(ts or time.time()),
+                    str(ip or "unknown"),
+                    str(method or "POST").upper(),
+                    str(path or ""),
+                    str(model or ""),
+                    int(status),
+                    str(action),
+                    json.dumps(hit_list, ensure_ascii=False),
+                    snip,
+                    str(note or "")[:200],
+                ),
+            )
+    except Exception:
+        pass
+
+
+@app.get("/api/security/history")
+async def get_security_history(req: Request, limit: int = 100) -> dict[str, Any]:
+    if not _is_local_request(req):
+        raise HTTPException(status_code=403, detail="Solo disponible desde localhost.")
+    lim = max(1, min(500, int(limit or 100)))
+    events: list[dict[str, Any]] = []
+    with _telemetry_conn() as conn:
+        rows = conn.execute(
+            """SELECT id, ts, ip, method, path, model, status, action, matches_json, snippet, note
+               FROM security_events ORDER BY ts DESC, id DESC LIMIT ?""",
+            (lim,),
+        ).fetchall()
+    for r in rows:
+        try:
+            matches = json.loads(r[8]) if r[8] else []
+        except Exception:
+            matches = []
+        events.append({
+            "id": r[0], "ts": r[1], "ip": r[2], "method": r[3], "path": r[4],
+            "model": r[5], "status": r[6], "action": r[7],
+            "matches": matches, "snippet": r[9] or "", "note": r[10] or "",
+        })
+    return {"ok": True, "count": len(events), "events": events}
+
+
+@app.post("/api/security/history/clear")
+async def clear_security_history(req: Request) -> dict[str, Any]:
+    if not _is_local_request(req):
+        raise HTTPException(status_code=403, detail="Solo disponible desde localhost.")
+    with _telemetry_conn() as conn:
+        conn.execute("DELETE FROM security_events")
+    return {"ok": True}
+
+
 @app.post("/api/security/connections/clear")
 async def clear_security_connections(req: Request) -> dict[str, Any]:
     if not _is_local_request(req):
@@ -4692,19 +4772,31 @@ async def v1_chat(req: Request):
     pg_matches = proxy_guard.scan_messages(body.get("messages"), pg_settings["patterns"]) if pg_settings["enabled"] else []
     if pg_matches and pg_settings["mode"] == "block":
         summary = ", ".join(m["match"] for m in pg_matches)
-        _CONN_MONITOR.record(
+        snip = str(pg_matches[0].get("snippet") or "")
+        evt = _CONN_MONITOR.record(
             ip=client_ip, method="POST", path="/v1/chat/completions", model=model,
             status=403, latency_ms=(time.perf_counter() - t_conn) * 1000.0,
-            action="block", matches=pg_matches, note=f"Comando bloqueado: {summary}",
+            action="block", matches=pg_matches, snippet=snip, note=f"Comando bloqueado: {summary}",
+        )
+        _persist_security_event(
+            ts=evt["ts"], ip=client_ip, method="POST", path="/v1/chat/completions",
+            model=model, status=403, action="block", matches=pg_matches,
+            snippet=snip, note=f"Comando bloqueado: {summary}",
         )
         _log_gpu("warn", "proxy_guard", f"Bloqueado comando peligroso desde {client_ip} ({model}): {summary}")
         raise HTTPException(status_code=403, detail=f"Bloqueado por guard de comandos prohibidos: {summary}")
     if pg_matches:
         summary = ", ".join(m["match"] for m in pg_matches)
-        _CONN_MONITOR.record(
+        snip = str(pg_matches[0].get("snippet") or "")
+        evt = _CONN_MONITOR.record(
             ip=client_ip, method="POST", path="/v1/chat/completions", model=model,
             status=200, latency_ms=(time.perf_counter() - t_conn) * 1000.0,
-            action="flag", matches=pg_matches, note=f"Comando flageado: {summary}",
+            action="flag", matches=pg_matches, snippet=snip, note=f"Comando flageado: {summary}",
+        )
+        _persist_security_event(
+            ts=evt["ts"], ip=client_ip, method="POST", path="/v1/chat/completions",
+            model=model, status=200, action="flag", matches=pg_matches,
+            snippet=snip, note=f"Comando flageado: {summary}",
         )
         _log_gpu("warn", "proxy_guard", f"Flageado comando peligroso desde {client_ip} ({model}): {summary}")
     else:

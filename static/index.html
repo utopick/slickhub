@@ -1908,6 +1908,33 @@
               </table>
             </div>
           </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span data-i18n="settings.sec_hist_title">Histórico de alertas (flag / block)</span>
+              <span class="t-right row" style="gap:8px;align-items:center">
+                <span class="mono muted" id="secHistCount" style="font-size:10.5px">0</span>
+                <button class="sm" id="btnSecHistRefresh" type="button" data-i18n="common.refresh">↻ Actualizar</button>
+                <button class="sm danger" id="btnSecHistClear" type="button" data-i18n="settings.conn_clear">Limpiar</button>
+              </span>
+            </div>
+            <div style="overflow-x:auto;max-height:360px;overflow-y:auto">
+              <table style="width:100%;font-size:12px">
+                <thead>
+                  <tr>
+                    <th data-i18n="settings.conn_col_time">Hora</th>
+                    <th>IP</th>
+                    <th data-i18n="settings.conn_col_model">Ruta / Modelo</th>
+                    <th data-i18n="settings.conn_col_action">Acción</th>
+                    <th data-i18n="settings.sec_hist_col_content">Contenido flageado</th>
+                  </tr>
+                </thead>
+                <tbody id="secHistBody">
+                  <tr><td colspan="5" class="muted" data-i18n="settings.sec_hist_empty">Sin alertas registradas en el histórico.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
 
         <!-- Categoría: Agentes -->
@@ -5186,7 +5213,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       if (target === 'frontends' && typeof pollFrontends === 'function') pollFrontends();
       if (target === 'mcp' && typeof loadMcpTab === 'function') loadMcpTab();
       if (target === 'start' && typeof pollFirstSteps === 'function') pollFirstSteps();
-      if (target === 'security') { loadSecurityConfig(); loadSecurityConnections(); loadSecurityTasks(); }
+      if (target === 'security') { loadSecurityConfig(); loadSecurityConnections(); loadSecurityTasks(); loadSecurityHistory(); }
     }
     document.querySelectorAll('.settings-nav-item').forEach(btn => {
       btn.addEventListener('click', () => switchSettingsCategory(btn.dataset.scat));
@@ -5726,9 +5753,9 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
           const ts = e.ts ? new Date(e.ts * 1000).toLocaleTimeString() : '--';
           const cls = e.action === 'block' ? 'err' : (e.action === 'flag' ? 'standby' : 'ok');
           const lbl = e.action === 'block' ? 'BLOCK' : (e.action === 'flag' ? 'FLAG' : 'OK');
-          const detail = (e.matches && e.matches.length)
-            ? e.matches.map(m => m.match).join(', ')
-            : (e.note || '--');
+          const detail = (e.snippet)
+            ? e.snippet
+            : ((e.matches && e.matches.length) ? e.matches.map(m => m.match).join(', ') : (e.note || '--'));
           return `<tr>
             <td class="mono muted" style="white-space:nowrap;font-size:11px">${esc(ts)}</td>
             <td class="mono" style="white-space:nowrap;font-size:11.5px">${esc(e.ip || '')}</td>
@@ -5842,6 +5869,46 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
 
     if ($('btnTasksRefresh')) $('btnTasksRefresh').addEventListener('click', loadSecurityTasks);
 
+    async function loadSecurityHistory() {
+      const tbody = $('secHistBody');
+      const meta = $('secHistCount');
+      if (!tbody) return;
+      try {
+        const res = await fetch('/api/security/history?limit=100');
+        if (!res.ok) return;
+        const d = await res.json();
+        const evts = d.events || [];
+        if (meta) meta.textContent = String(evts.length);
+        if (!evts.length) {
+          tbody.innerHTML = `<tr><td colspan="5" class="muted">${esc(t('settings.sec_hist_empty'))}</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = evts.map(e => {
+          const ts = e.ts ? new Date(e.ts * 1000).toLocaleString() : '--';
+          const cls = e.action === 'block' ? 'err' : 'standby';
+          const lbl = e.action === 'block' ? 'BLOCK' : 'FLAG';
+          const matched = (e.matches && e.matches.length) ? e.matches.map(m => m.match).join(', ') : '';
+          const snip = e.snippet || matched || e.note || '--';
+          return `<tr>
+            <td class="mono muted" style="white-space:nowrap;font-size:11px">${esc(ts)}</td>
+            <td class="mono" style="white-space:nowrap;font-size:11.5px">${esc(e.ip || '')}</td>
+            <td class="mono" style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px" title="${esc(e.model || e.path)}">${esc(e.model || e.path)}</td>
+            <td><span class="badge ${cls}">${lbl}</span></td>
+            <td class="mono" style="max-width:340px;white-space:pre-wrap;word-break:break-word;font-size:11px;color:${e.action === 'block' ? 'var(--red)' : 'var(--amber)'}">${matched ? `<strong>[${esc(matched)}]</strong> ` : ''}${esc(snip)}</td>
+          </tr>`;
+        }).join('');
+      } catch (_) {}
+    }
+
+    if ($('btnSecHistRefresh')) $('btnSecHistRefresh').addEventListener('click', loadSecurityHistory);
+    if ($('btnSecHistClear')) {
+      $('btnSecHistClear').addEventListener('click', async () => {
+        if (!confirm(t('settings.sec_hist_clear_confirm'))) return;
+        await fetch('/api/security/history/clear', { method: 'POST' });
+        loadSecurityHistory();
+      });
+    }
+
     /* ===== Monitor gráfico de conexiones en vivo (estilo knock-knock-tango) ===== */
     async function pollTrafficMonitor() {
       const svg = $('trafficGraphSvg');
@@ -5942,7 +6009,9 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
             const ts = e.ts ? new Date(e.ts * 1000).toLocaleTimeString() : '--';
             const cls = e.action === 'block' ? 'err' : (e.action === 'flag' ? 'standby' : 'ok');
             const lbl = e.action === 'block' ? 'BLOCK' : (e.action === 'flag' ? 'FLAG' : 'OK');
-            const detail = (e.matches && e.matches.length) ? e.matches.map(m => m.match).join(', ') : (e.note || '');
+            const detail = e.snippet
+              ? e.snippet
+              : ((e.matches && e.matches.length) ? e.matches.map(m => m.match).join(', ') : (e.note || ''));
             return `<div style="background:var(--bg-deep);border:1px solid var(--border);border-radius:7px;padding:7px 9px;font-size:11.5px">
               <div class="row" style="justify-content:space-between;align-items:center;gap:6px">
                 <span class="mono" style="font-weight:500">${esc(e.ip || '')}</span>
@@ -8323,7 +8392,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
           else if (tabId === 'bench') { pollPiStatus(); pollHermesStatus(); pollHermesPluginsStatus(); refreshModels(); pollEfficiencyBoard(); }
           else if (tabId === 'history') { pollHistoryTab(); }
           else if (tabId === 'gpu') { pollGpuTab(); pollGpuPower(); }
-          else if (tabId === 'settings') { loadConfig(); pollNetwork(); pollStorageInfo(); loadMirrorFiles(); refreshPfStatus(); loadProxyTestModels(); pollFrontends(); loadSecurityConfig(); loadSecurityConnections(); loadSecurityTasks(); if (typeof loadMcpTab === 'function') loadMcpTab(); if (typeof pollFirstSteps === 'function') pollFirstSteps(); }
+          else if (tabId === 'settings') { loadConfig(); pollNetwork(); pollStorageInfo(); loadMirrorFiles(); refreshPfStatus(); loadProxyTestModels(); pollFrontends(); loadSecurityConfig(); loadSecurityConnections(); loadSecurityTasks(); loadSecurityHistory(); if (typeof loadMcpTab === 'function') loadMcpTab(); if (typeof pollFirstSteps === 'function') pollFirstSteps(); }
         });
       }
     }

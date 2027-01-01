@@ -58,19 +58,27 @@ def get_settings(cfg: dict[str, Any] | None) -> dict[str, Any]:
     return out
 
 
-def _match_pattern(pattern: str, text: str) -> str | None:
+def _match_pattern(pattern: str, text: str) -> tuple[str, str] | None:
     try:
         m = re.search(pattern, text, re.IGNORECASE)
-        return m.group(0)[:80] if m else None
+        if not m:
+            return None
+        s, e = m.start(), m.end()
+        matched = m.group(0)[:80]
     except re.error:
         idx = text.lower().find(pattern.lower())
-        if idx >= 0:
-            return text[idx : idx + min(len(pattern), 80)]
-        return None
+        if idx < 0:
+            return None
+        s, e = idx, idx + len(pattern)
+        matched = text[s : s + min(len(pattern), 80)]
+    lo = max(0, s - 80)
+    hi = min(len(text), e + 120)
+    snippet = re.sub(r"\s+", " ", text[lo:hi]).strip()[:260]
+    return matched, snippet
 
 
 def scan_text(text: str | None, patterns: list[str] | None = None) -> list[dict[str, str]]:
-    """Devuelve lista de coincidencias [{pattern, match}] (máx. 5)."""
+    """Devuelve lista de coincidencias [{pattern, match, snippet}] (máx. 5)."""
     if not text:
         return []
     pats = patterns if patterns is not None else DEFAULT_BLOCKED_PATTERNS
@@ -80,10 +88,11 @@ def scan_text(text: str | None, patterns: list[str] | None = None) -> list[dict[
         p = str(pat or "").strip()
         if not p:
             continue
-        matched = _match_pattern(p, text)
-        if matched and p not in seen:
+        res = _match_pattern(p, text)
+        if res and p not in seen:
+            matched, snippet = res
             seen.add(p)
-            hits.append({"pattern": p, "match": matched})
+            hits.append({"pattern": p, "match": matched, "snippet": snippet})
             if len(hits) >= 5:
                 break
     return hits
@@ -136,10 +145,12 @@ class ConnectionMonitor:
         latency_ms: float | None = None,
         action: str = "allow",
         matches: list[dict[str, str]] | None = None,
+        snippet: str = "",
         note: str = "",
     ) -> dict[str, Any]:
         norm_action = action if action in ("allow", "flag", "block") else "allow"
         hit_list = list(matches or [])
+        snip = str(snippet or (hit_list[0].get("snippet") if hit_list else "") or "")[:300]
         with self._lock:
             self._seq += 1
             self._total += 1
@@ -158,6 +169,7 @@ class ConnectionMonitor:
                 "latency_ms": round(float(latency_ms), 1) if latency_ms is not None else None,
                 "action": norm_action,
                 "matches": hit_list,
+                "snippet": snip,
                 "note": str(note or "")[:200],
             }
             self._events.appendleft(evt)
