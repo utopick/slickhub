@@ -1587,6 +1587,41 @@
         <!-- Categoría: Red y Swarm -->
         <div class="settings-pane" id="scat-network">
           <div class="card">
+            <div class="card-title">
+              <span data-i18n="settings.swmode_title">Modo de operación (Swarm)</span>
+              <span class="t-right badge ok mono" id="swModeBadge">AD-HOC</span>
+            </div>
+            <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">
+              <button class="sm" type="button" id="btnSwStandalone" data-i18n="settings.swmode_standalone">Aislado (Standalone)</button>
+              <button class="sm" type="button" id="btnSwSwarm" data-i18n="settings.swmode_swarm">Enjambre (Swarm)</button>
+            </div>
+            <div id="swTypeWrap" style="display:none;padding-top:10px;border-top:1px solid var(--border);margin-bottom:10px">
+              <div class="muted" style="font-size:11.5px;margin-bottom:6px" data-i18n="settings.swmode_type_lbl">Topología del enjambre</div>
+              <div class="row" style="gap:8px;flex-wrap:wrap">
+                <button class="sm" type="button" id="btnSwAdhoc" data-i18n="settings.swmode_adhoc">Ad-hoc (LAN sin servidor)</button>
+                <button class="sm" type="button" id="btnSwHub" data-i18n="settings.swmode_hub">Con servidor (Hub central)</button>
+              </div>
+            </div>
+            <div id="swHubFields" style="display:none;padding-top:10px;border-top:1px solid var(--border)">
+              <div class="settings-grid2" style="gap:10px">
+                <div class="field">
+                  <label for="swHubUrl" data-i18n="settings.swmode_hub_url">URL del Hub central (WebSocket)</label>
+                  <input id="swHubUrl" class="mono" placeholder="ws://192.168.100.10:8765/ws/node" style="width:100%" />
+                </div>
+                <div class="field">
+                  <label for="swHubToken" data-i18n="settings.swmode_hub_token">Token del nodo (opcional)</label>
+                  <input id="swHubToken" type="password" class="mono" placeholder="Vacío = aprobar en la web del Hub" style="width:100%" />
+                </div>
+              </div>
+              <div class="muted" style="font-size:11px;margin-top:6px" data-i18n="settings.swmode_branch_note">En modo Hub central este equipo actúa como nodo rama (solo socket saliente) y oculta las tabs gestionadas por el Hub (Swarm y Monitor).</div>
+            </div>
+            <div class="row" style="margin-top:10px;gap:8px;align-items:center">
+              <button class="sm primary" type="button" id="btnSwModeSave" data-i18n="settings.swmode_save">Guardar modo</button>
+              <span class="mono muted" id="swModeMsg" style="font-size:11px"></span>
+            </div>
+          </div>
+
+          <div class="card">
             <div class="card-title"><span data-i18n="settings.lan_title">Red LAN</span></div>
             <table>
               <tbody>
@@ -5230,6 +5265,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       if (target === 'frontends' && typeof pollFrontends === 'function') pollFrontends();
       if (target === 'mcp' && typeof loadMcpTab === 'function') loadMcpTab();
       if (target === 'start' && typeof pollFirstSteps === 'function') pollFirstSteps();
+      if (target === 'network') { pollNetwork(); loadSwarmMode(); }
       if (target === 'security') { loadSecurityConfig(); loadSecurityConnections(); loadSecurityTasks(); loadSecurityHistory(); }
     }
     document.querySelectorAll('.settings-nav-item').forEach(btn => {
@@ -5733,6 +5769,73 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
 
     if ($('btnMirrorOpenRoot')) $('btnMirrorOpenRoot').addEventListener('click', () => openMirrorPath(null, null));
     if ($('btnMirrorRefresh')) $('btnMirrorRefresh').addEventListener('click', loadMirrorFiles);
+
+    /* ===== Modo de operación Swarm (Aislado / Ad-hoc / Hub central) ===== */
+    let _swModeVal = 'adhoc';
+    function _renderSwarmModeUi(mode) {
+      _swModeVal = ['standalone', 'adhoc', 'hub'].includes(mode) ? mode : 'adhoc';
+      const isSwarm = _swModeVal !== 'standalone';
+      const isHub = _swModeVal === 'hub';
+      const mark = (id, on) => {
+        const b = $(id);
+        if (!b) return;
+        b.classList.toggle('mint-btn', on);
+      };
+      mark('btnSwStandalone', !isSwarm);
+      mark('btnSwSwarm', isSwarm);
+      mark('btnSwAdhoc', _swModeVal === 'adhoc');
+      mark('btnSwHub', isHub);
+      if ($('swTypeWrap')) $('swTypeWrap').style.display = isSwarm ? 'block' : 'none';
+      if ($('swHubFields')) $('swHubFields').style.display = isHub ? 'block' : 'none';
+      const badge = $('swModeBadge');
+      if (badge) {
+        badge.textContent = isHub ? 'BRANCH (HUB)' : (_swModeVal === 'adhoc' ? 'AD-HOC' : 'STANDALONE');
+        badge.className = 't-right badge mono ' + (isHub ? 'standby' : (_swModeVal === 'adhoc' ? 'ok' : 'off'));
+      }
+      // Ocultar tabs gestionadas por el Hub central cuando este nodo está en modo branch
+      document.querySelectorAll('.navtab[data-tab="swarm"], .navtab[data-tab="traffic"]').forEach(el => {
+        el.style.display = (isHub || !isSwarm) ? 'none' : '';
+      });
+    }
+
+    async function loadSwarmMode() {
+      try {
+        const res = await fetch('/api/swarm/mode');
+        if (!res.ok) return;
+        const d = await res.json();
+        if ($('swHubUrl') && document.activeElement !== $('swHubUrl')) $('swHubUrl').value = d.central_hub_url || '';
+        _renderSwarmModeUi(d.swarm_mode || 'adhoc');
+      } catch (_) {}
+    }
+
+    if ($('btnSwStandalone')) $('btnSwStandalone').addEventListener('click', () => _renderSwarmModeUi('standalone'));
+    if ($('btnSwSwarm')) $('btnSwSwarm').addEventListener('click', () => _renderSwarmModeUi(_swModeVal === 'standalone' ? 'adhoc' : _swModeVal));
+    if ($('btnSwAdhoc')) $('btnSwAdhoc').addEventListener('click', () => _renderSwarmModeUi('adhoc'));
+    if ($('btnSwHub')) $('btnSwHub').addEventListener('click', () => _renderSwarmModeUi('hub'));
+    if ($('btnSwModeSave')) {
+      $('btnSwModeSave').addEventListener('click', async () => {
+        const body = {
+          swarm_mode: _swModeVal,
+          central_hub_url: ($('swHubUrl')?.value || '').trim(),
+        };
+        const tok = ($('swHubToken')?.value || '').trim();
+        if (tok) body.central_hub_token = tok;
+        try {
+          const res = await fetch('/api/swarm/mode', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+          });
+          const d = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+          _renderSwarmModeUi(d.swarm_mode);
+          setText('swModeMsg', t('settings.saved'));
+          showInfoToast(t('settings.saved'));
+        } catch (e) {
+          setText('swModeMsg', e.message);
+          showErrorToast(e.message);
+        }
+      });
+    }
+    loadSwarmMode();
 
     /* ===== Seguridad: guard de comandos prohibidos + monitor de conexiones ===== */
     let _pgDefaults = [];

@@ -3935,6 +3935,59 @@ def _public_peer(peer: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in peer.items() if k != "token"}
 
 
+_SWARM_MODES = ("standalone", "adhoc", "hub")
+
+
+def _get_swarm_mode_cfg(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+    c = cfg if cfg is not None else load_config()
+    mode = str(c.get("swarm_mode") or "adhoc").strip().lower()
+    if mode not in _SWARM_MODES:
+        mode = "adhoc"
+    return {
+        "swarm_mode": mode,
+        "central_hub_url": str(c.get("central_hub_url") or "").strip(),
+        "central_hub_token": str(c.get("central_hub_token") or "").strip(),
+    }
+
+
+@app.get("/api/swarm/mode")
+async def get_swarm_mode() -> dict[str, Any]:
+    sm = _get_swarm_mode_cfg()
+    return {
+        "ok": True,
+        "swarm_mode": sm["swarm_mode"],
+        "central_hub_url": sm["central_hub_url"],
+        "has_token": bool(sm["central_hub_token"]),
+        "branch_mode": sm["swarm_mode"] == "hub",
+    }
+
+
+@app.post("/api/swarm/mode")
+async def set_swarm_mode(req: Request) -> dict[str, Any]:
+    if not _is_local_request(req):
+        raise HTTPException(status_code=403, detail="Solo disponible desde localhost.")
+    body = await req.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="JSON inválido.")
+    mode = str(body.get("swarm_mode") or "adhoc").strip().lower()
+    if mode not in _SWARM_MODES:
+        raise HTTPException(status_code=400, detail="swarm_mode inválido (usa standalone, adhoc o hub).")
+    cfg = load_config()
+    cfg["swarm_mode"] = mode
+    if "central_hub_url" in body:
+        cfg["central_hub_url"] = str(body.get("central_hub_url") or "").strip()
+    if "central_hub_token" in body and body.get("central_hub_token") is not None:
+        cfg["central_hub_token"] = str(body.get("central_hub_token") or "").strip()
+    save_config(cfg)
+    return {
+        "ok": True,
+        "swarm_mode": mode,
+        "central_hub_url": cfg.get("central_hub_url", ""),
+        "has_token": bool(cfg.get("central_hub_token")),
+        "branch_mode": mode == "hub",
+    }
+
+
 @app.get("/api/swarm/status")
 async def swarm_status() -> dict[str, Any]:
     peers = swarm.list_peers()

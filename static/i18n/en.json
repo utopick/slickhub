@@ -1289,7 +1289,17 @@
     "tasks_ram_label": "System RAM overview",
     "tasks_ram_engines": "Engines",
     "tasks_ram_other": "Other",
-    "tasks_ram_free": "Free"
+    "tasks_ram_free": "Free",
+    "swmode_title": "Operating mode (Swarm)",
+    "swmode_standalone": "Standalone (isolated)",
+    "swmode_swarm": "Swarm mode",
+    "swmode_type_lbl": "Swarm topology",
+    "swmode_adhoc": "Ad-hoc (LAN, serverless)",
+    "swmode_hub": "Server-backed (Central Hub)",
+    "swmode_hub_url": "Central Hub URL (WebSocket)",
+    "swmode_hub_token": "Node token (optional)",
+    "swmode_branch_note": "In Central Hub mode this machine acts as a branch worker (outbound socket only) and hides Hub-managed tabs (Swarm & Traffic).",
+    "swmode_save": "Save mode"
   },
   "traffic": {
     "title": "Live graphical connection monitor",
