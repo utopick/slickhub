@@ -21,6 +21,7 @@
   <a href="#architecture">Architecture</a> &nbsp; · &nbsp;
   <a href="#swarm-lan--internode-testing">Swarm &amp; Testing</a> &nbsp; · &nbsp;
   <a href="#quick-start">Quick Start</a> &nbsp; · &nbsp;
+  <a href="#central-hub-docker">Central Hub</a> &nbsp; · &nbsp;
   <a href="#supported-engines--ports">Engines</a> &nbsp; · &nbsp;
   <a href="#configuration">Configuration</a>
 </p>
@@ -106,6 +107,37 @@ This installs dependencies via `uv sync` and creates a local `config/config.json
   ```
 
 Open **`http://127.0.0.1:8765`** in your browser.
+
+---
+
+## Central Hub (Docker)
+
+Run a lightweight, **GPU-less Central Hub** on any server/VPS/NAS so every worker node (Windows, macOS, Linux) connects **outbound only** via WebSocket (`WS /ws/node`) with **zero open ports** at home. Includes a built-in web dashboard (`GET /`) to **approve / reject / revoke** nodes and an optional **Hermes Central** profile.
+
+### Deploy
+
+```bash
+git clone https://github.com/utopick/slickhub.git
+cd slickhub/deploy/central-hub
+cp .env.example .env
+# Edit .env with strong random tokens (HUB_NODE_TOKEN and HUB_API_KEY)
+
+# Central Hub only
+docker compose up -d --build
+
+# Central Hub + optional Hermes Central
+docker compose --profile hermes up -d
+```
+
+### Update
+
+```bash
+cd slickhub && git pull && cd deploy/central-hub && docker compose up -d --build
+```
+
+Open **`http://<SERVER-IP>:8765/`** and enter your `HUB_API_KEY` at the top to view the dashboard and manage node enrollment.
+
+> Multi-arch Docker images (`linux/amd64`, `linux/arm64`) are also published to `ghcr.io/utopick/slickhub-hub:latest` via GitHub Actions. See [deploy/central-hub/README.md](deploy/central-hub/README.md) for details.
 
 ---
 
