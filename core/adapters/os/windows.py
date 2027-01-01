@@ -69,6 +69,10 @@ class WindowsAdapter:
         subprocess.run(["shutdown", "/a"], check=False, capture_output=True)
         return {"ok": True, "action": "canceled"}
 
+    def sleep(self) -> dict[str, Any]:
+        subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"])
+        return {"ok": True, "action": "sleep"}
+
     def sample_gpu(self) -> dict[str, Any] | None:
         cached = getattr(self, "_cached_gpu", _SENTINEL := object())
         if cached is not _SENTINEL:

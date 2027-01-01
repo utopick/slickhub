@@ -52,6 +52,12 @@ class LinuxAdapter:
         subprocess.run(["shutdown", "-c"], check=False, capture_output=True)
         return {"ok": True, "action": "canceled"}
 
+    def sleep(self) -> dict[str, Any]:
+        r = subprocess.run(["systemctl", "suspend"], capture_output=True, text=True, timeout=5)
+        if r.returncode != 0:
+            raise RuntimeError((r.stderr or r.stdout or "systemctl suspend falló").strip())
+        return {"ok": True, "action": "sleep"}
+
     def sample_gpu(self) -> dict[str, Any] | None:
         # Check sysfs for AMD/DRM discrete GPUs (fast, no subprocess)
         for vram_path in sorted(glob.glob("/sys/class/drm/card*/device/mem_info_vram_total")):

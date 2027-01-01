@@ -6508,15 +6508,69 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
             <button class="sm" type="button" onclick="switchTab('bench')">${esc(t('swarm.test_bench'))}</button>`;
         } else if (n.kind === 'peer' && n.peerIdx != null) {
           const peer = _swarmPaired[n.peerIdx];
+          const peerId = peer ? String(peer.id || '') : '';
+          const peerName = peer ? String(peer.name || peer.id || '') : '';
+          const peerMac = peer ? String(peer.mac || (peer.live && peer.live.mac) || '') : '';
           const peerModel = (peer && firstChip) ? `${peer.name || peer.id}/${firstChip}` : '';
           act.innerHTML = `${n.active && peerModel ? `<button class="sm mint-btn" type="button" onclick="openSwarmQuickTest('${esc(peerModel)}')">${esc(t('swarm.quick_test_btn'))}</button>` : ''}
-            <button class="sm danger" type="button" onclick="unpairSwarm(${n.peerIdx})">${esc(t('swarm.unpair_peer'))}</button>
-            <button class="sm" type="button" onclick="openSwarmModelInBench('${esc(peerModel)}')">${esc(t('swarm.test_bench'))}</button>`;
+            ${peerId ? `<button class="sm" type="button" onclick="wakeSwarmPeer('${esc(peerId)}', '${esc(peerName)}', '${esc(peerMac)}')">${esc(t('swarm.wake_peer'))}</button>` : ''}
+            ${peerId && n.active ? `<button class="sm" type="button" onclick="controlSwarmPeer('${esc(peerId)}', '${esc(peerName)}', 'update_hub')">${esc(t('swarm.update_peer'))}</button>` : ''}
+            ${peerId && n.active ? `<button class="sm" type="button" onclick="controlSwarmPeer('${esc(peerId)}', '${esc(peerName)}', 'sleep')">${esc(t('swarm.sleep_peer'))}</button>` : ''}
+            <button class="sm" type="button" onclick="openSwarmModelInBench('${esc(peerModel)}')">${esc(t('swarm.test_bench'))}</button>
+            <button class="sm danger" type="button" onclick="unpairSwarm(${n.peerIdx})">${esc(t('swarm.unpair_peer'))}</button>`;
         } else {
           act.innerHTML = `<button class="sm mint-btn" type="button" onclick="openSwarmQuickTest()">${esc(t('swarm.quick_test_btn'))}</button>
             <button class="sm" type="button" onclick="switchTab('engines')">${esc(t('swarm.manage_engines'))}</button>
             <button class="sm" type="button" onclick="switchTab('models')">${esc(t('swarm.view_models'))}</button>`;
         }
+      }
+    }
+
+    async function wakeSwarmPeer(peerId, peerName, savedMac) {
+      let mac = (savedMac || '').trim();
+      if (!mac) {
+        const entered = prompt(t('swarm.wake_mac_prompt', { name: peerName || peerId }), '');
+        if (!entered || !entered.trim()) return;
+        mac = entered.trim();
+      }
+      try {
+        const res = await fetch(`/api/swarm/peers/${encodeURIComponent(peerId)}/wake`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mac }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showErrorToast(data.detail || `HTTP ${res.status}`);
+          return;
+        }
+        showInfoToast(t('swarm.wake_sent', { name: peerName || peerId, mac: data.mac || mac }));
+        setTimeout(refreshSwarmStatus, 2500);
+      } catch (e) {
+        showErrorToast(String(e.message || e));
+      }
+    }
+
+    async function controlSwarmPeer(peerId, peerName, action) {
+      if (action === 'sleep' && !confirm(t('swarm.sleep_confirm', { name: peerName || peerId }))) return;
+      try {
+        const res = await fetch(`/api/swarm/peers/${encodeURIComponent(peerId)}/control`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showErrorToast(data.detail || `HTTP ${res.status}`);
+          return;
+        }
+        const msg = action === 'update_hub'
+          ? t('swarm.update_done', { name: peerName || peerId })
+          : t('swarm.control_sent', { action, name: peerName || peerId });
+        showInfoToast(msg);
+        setTimeout(refreshSwarmStatus, 1500);
+      } catch (e) {
+        showErrorToast(String(e.message || e));
       }
     }
 

@@ -127,10 +127,17 @@ def build_swarm_catalog_snapshot(
         if not ep.get("online"):
             continue
         ep_name = str(ep.get("name") or ep.get("formula") or "local")
+        loaded_set = {extract_model_id(m).lower() for m in (ep.get("loaded_models") or []) if extract_model_id(m)}
+        ep_models: list[dict[str, Any]] = []
         for raw_m in ep.get("models") or []:
             mid = extract_model_id(raw_m)
             if mid:
-                local_models.append({"id": mid, "engine": ep_name})
+                ep_models.append({"id": mid, "engine": ep_name, "loaded": mid.lower() in loaded_set})
+        # Put currently loaded models first
+        ep_models.sort(key=lambda item: (0 if item["loaded"] else 1))
+        local_models.extend(ep_models)
+    # Also prioritize loaded models across multiple active local engines
+    local_models.sort(key=lambda item: (0 if item.get("loaded") else 1))
 
     nodes: list[dict[str, Any]] = [
         {

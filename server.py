@@ -813,6 +813,7 @@ async def probe_endpoint(ep: dict[str, Any]) -> dict[str, Any]:
         "online": False,
         "latency_ms": None,
         "models": [],
+        "loaded_models": [],
         "error": None,
     }
     t0 = time.perf_counter()
@@ -824,10 +825,31 @@ async def probe_endpoint(ep: dict[str, Any]) -> dict[str, Any]:
             result["online"] = True
             data = r.json()
             if isinstance(data, dict) and isinstance(data.get("data"), list):
-                result["models"] = [m.get("id") for m in data["data"] if isinstance(m, dict) and m.get("id")]
+                loaded_ids: list[str] = []
+                other_ids: list[str] = []
+                for m in data["data"]:
+                    if not isinstance(m, dict):
+                        continue
+                    mid = m.get("id")
+                    if not mid:
+                        continue
+                    raw_status = m.get("status")
+                    status_val = (
+                        str(raw_status.get("value") or raw_status.get("state") or "")
+                        if isinstance(raw_status, dict)
+                        else str(raw_status or m.get("state") or "")
+                    ).strip().lower()
+                    if status_val == "loaded":
+                        loaded_ids.append(mid)
+                    else:
+                        other_ids.append(mid)
+                result["loaded_models"] = loaded_ids
+                result["models"] = loaded_ids + other_ids
             elif isinstance(data, dict) and isinstance(data.get("models"), list):
                 result["models"] = [
-                    m.get("name") or m.get("model") for m in data["models"] if isinstance(m, dict)
+                    m.get("name") or m.get("model")
+                    for m in data["models"]
+                    if isinstance(m, dict) and (m.get("name") or m.get("model"))
                 ]
         else:
             result["error"] = f"HTTP {r.status_code}"
@@ -3715,8 +3737,15 @@ async def swarm_info(req: Request) -> dict[str, Any]:
     models = []
     for ep in ep_results:
         if ep["online"]:
+            loaded_set = {str(m).lower() for m in (ep.get("loaded_models") or [])}
             for mid in ep["models"]:
-                models.append({"id": mid, "engine": ep.get("name"), "loaded": True, "max_context": None})
+                models.append({
+                    "id": mid,
+                    "engine": ep.get("name"),
+                    "loaded": str(mid).lower() in loaded_set,
+                    "max_context": None,
+                })
+    models.sort(key=lambda m: (0 if m["loaded"] else 1))
     gpu: dict[str, Any] | None = None
     try:
         with _telemetry_conn() as conn:
@@ -3725,7 +3754,129 @@ async def swarm_info(req: Request) -> dict[str, Any]:
                 gpu = {"name": _gpu_name_cache, "used_gb": round((r[1] or 0) / 1024, 1), "total_gb": round((r[2] or 0) / 1024, 1)}
     except Exception:
         pass
-    return {"id": me["id"], "name": me["name"], "os": me["os"], "online": True, "models": models, "gpu": gpu}
+    return {
+        "id": me["id"],
+        "name": me["name"],
+        "os": me["os"],
+        "online": True,
+        "mac": swarm.get_local_mac(),
+        "allow_remote_control": bool(cfg.get("allow_remote_control", False)),
+        "models": models,
+        "gpu": gpu,
+    }
+
+
+_SWARM_CONTROL_ACTIONS = frozenset({"status", "sleep", "restart_hub", "update_hub", "start_engine", "stop_engine"})
+
+
+class SwarmControlRequest(BaseModel):
+    action: str
+    engine_id: str = ""
+
+
+class SwarmWakeRequest(BaseModel):
+    mac: str = ""
+    broadcast: str = "255.255.255.255"
+    port: int = 9
+
+
+@app.post("/api/swarm/control")
+async def swarm_control_inbound(payload: SwarmControlRequest, req: Request) -> dict[str, Any]:
+    """Allowlisted remote management endpoint (strictly separate from /v1 inference).
+
+    Requires a valid paired peer token AND explicit local opt-in (`allow_remote_control: true`).
+    """
+    auth = req.headers.get("authorization", "")
+    token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    if not swarm.verify_token(token):
+        raise HTTPException(status_code=403, detail="Token de peer inválido")
+    action = (payload.action or "").strip().lower()
+    if action not in _SWARM_CONTROL_ACTIONS:
+        raise HTTPException(status_code=400, detail=f"Acción no permitida: {action}")
+    cfg = load_config()
+    if action != "status" and not bool(cfg.get("allow_remote_control", False)):
+        raise HTTPException(
+            status_code=403,
+            detail="Control remoto desactivado en este nodo (activa 'allow_remote_control': true en config/config.json).",
+        )
+    if action == "status":
+        me = swarm.self_info()
+        return {"ok": True, "node": me, "mac": swarm.get_local_mac(), "allow_remote_control": bool(cfg.get("allow_remote_control", False))}
+    if action == "sleep":
+        _log_gpu("warn", "swarm_control", "Suspensión solicitada por peer autorizado")
+        return await asyncio.to_thread(_os.sleep)
+    if action == "restart_hub":
+        _log_gpu("info", "swarm_control", "Reinicio de SlickHub solicitado por peer autorizado")
+        return _os.restart_hub(os.getpid(), swarm.HUB_PORT, BASE_DIR, sys.executable)
+    if action == "update_hub":
+        def _git_update() -> dict[str, Any]:
+            r = subprocess.run(["git", "pull", "--ff-only"], cwd=str(BASE_DIR), capture_output=True, text=True, timeout=60)
+            if r.returncode != 0:
+                raise RuntimeError((r.stderr or r.stdout or "git pull falló").strip())
+            return {"ok": True, "action": "update_hub", "output": (r.stdout or "").strip()}
+        res = await asyncio.to_thread(_git_update)
+        _log_gpu("info", "swarm_control", "Actualización git pull --ff-only completada por peer autorizado")
+        return res
+    if action in ("start_engine", "stop_engine"):
+        eid = (payload.engine_id or "").strip()
+        if not eid:
+            raise HTTPException(status_code=400, detail="engine_id requerido")
+        if action == "start_engine":
+            return await start_engine(eid)
+        return await stop_engine(eid)
+    raise HTTPException(status_code=400, detail=f"Acción no soportada: {action}")
+
+
+@app.post("/api/swarm/peers/{peer_id}/wake")
+async def swarm_peer_wake(peer_id: str, http_req: Request, payload: SwarmWakeRequest | None = None) -> dict[str, Any]:
+    if not _is_local_request(http_req):
+        raise HTTPException(status_code=403, detail="Solo disponible desde localhost.")
+    peer = next((p for p in swarm.list_peers() if p.get("id") == peer_id), None)
+    if not peer:
+        raise HTTPException(status_code=404, detail="Peer no encontrado.")
+    req = payload or SwarmWakeRequest()
+    mac = (req.mac or str(peer.get("mac") or "")).strip()
+    if not mac:
+        raise HTTPException(status_code=400, detail="Este peer no tiene dirección MAC registrada. Envíala en 'mac'.")
+    try:
+        res = swarm.send_wol(mac, broadcast=req.broadcast, port=req.port)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if req.mac:
+        swarm.update_peer(peer_id, {"mac": res["mac"]})
+    _log_gpu("info", "swarm_wol", f"Magic Packet enviado a {peer.get('name')} ({res['mac']})")
+    return res
+
+
+@app.post("/api/swarm/peers/{peer_id}/control")
+async def swarm_peer_control(peer_id: str, payload: SwarmControlRequest, http_req: Request) -> dict[str, Any]:
+    if not _is_local_request(http_req):
+        raise HTTPException(status_code=403, detail="Solo disponible desde localhost.")
+    peer = next((p for p in swarm.list_peers() if p.get("id") == peer_id), None)
+    if not peer:
+        raise HTTPException(status_code=404, detail="Peer no encontrado.")
+    action = (payload.action or "").strip().lower()
+    if action not in _SWARM_CONTROL_ACTIONS:
+        raise HTTPException(status_code=400, detail=f"Acción no permitida: {action}")
+    url = str(peer.get("base_url") or peer.get("url") or "").rstrip("/") + "/api/swarm/control"
+    token = str(peer.get("token") or "")
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            r = await client.post(
+                url,
+                headers={"Authorization": f"Bearer {token}"},
+                json={"action": action, "engine_id": payload.engine_id},
+            )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"No se pudo contactar con {peer.get('name')}: {exc}")
+    if r.status_code >= 400:
+        detail = r.text[:300]
+        try:
+            detail = r.json().get("detail", detail)
+        except Exception:
+            pass
+        raise HTTPException(status_code=r.status_code, detail=detail)
+    return r.json()
 
 
 _SWARM_MODELS_CACHE: dict[str, Any] = {"ts": 0.0, "items": []}
@@ -4304,6 +4455,7 @@ async def _collect_sync_providers(
     default_ctx: int = 131072,
     use_proxy: bool | None = None,
 ) -> dict[str, Any]:
+    """Collect ONLY live/online engines and their active models (loaded models first)."""
     cfg = load_config()
     via_proxy = bool(cfg.get("sync_via_proxy", True)) if use_proxy is None else bool(use_proxy)
     detected_lan = _detect_lan_ip()
@@ -4313,48 +4465,23 @@ async def _collect_sync_providers(
     proxy_base_url = f"http://{proxy_host}:{swarm.HUB_PORT}/v1"
     providers: dict[str, Any] = {}
 
-    basalt_models, basalt_port = _collect_basalt_models_for_sync()
-    if basalt_models:
-        providers["basalt-lan"] = {
-            "baseUrl": proxy_base_url if via_proxy else f"http://{lan_host}:{basalt_port}/v1",
-            "api": "openai-completions",
-            "apiKey": api_key or "local",
-            "models": basalt_models,
-        }
-
     endpoints = cfg.get("endpoints") or []
     probed = await asyncio.gather(*(probe_endpoint(ep) for ep in endpoints))
     for ep, res in zip(endpoints, probed):
         if not res.get("online"):
             continue
-        formula = str(ep.get("formula") or "local").lower()
-        if "basalt" in formula:
-            # Merge any live models reported by Basalt-Ada /v1/models that aren't in config yet
-            live_ids = [str(mid) for mid in (res.get("models") or []) if mid]
-            if live_ids:
-                bucket = providers.setdefault("basalt-lan", {
-                    "baseUrl": proxy_base_url if via_proxy else str(ep.get("base_url") or f"http://{lan_host}:{basalt_port}/v1"),
-                    "api": "openai-completions",
-                    "apiKey": api_key or "local",
-                    "models": [],
-                })
-                existing_ids = {str(m.get("id", "")).lower() for m in bucket["models"]}
-                for mid in live_ids:
-                    if mid.lower() not in existing_ids:
-                        bucket["models"].append({
-                            "id": mid,
-                            "name": f"{mid} (Basalt-Ada LAN)",
-                            "type": "chat",
-                            "maxContext": int(default_ctx),
-                        })
-                        existing_ids.add(mid.lower())
-            continue
-
         live_ids = [str(mid) for mid in (res.get("models") or []) if mid]
         if not live_ids:
             continue
-        pkey = f"{formula}-lan"
+        # Ensure loaded models always appear first within the active engine
+        loaded_set = {str(mid).lower() for mid in (res.get("loaded_models") or []) if mid}
+        ordered_ids = [mid for mid in live_ids if mid.lower() in loaded_set] + [
+            mid for mid in live_ids if mid.lower() not in loaded_set
+        ]
+        formula = str(ep.get("formula") or "local").lower()
+        pkey = "basalt-lan" if "basalt" in formula else f"{formula}-lan"
         base_url = proxy_base_url if via_proxy else str(ep.get("base_url") or "").replace("127.0.0.1", lan_host)
+        label = "Basalt-Ada LAN" if "basalt" in formula else str(ep.get("name", formula))
         providers[pkey] = {
             "baseUrl": base_url,
             "api": "openai-completions",
@@ -4362,63 +4489,16 @@ async def _collect_sync_providers(
             "models": [
                 {
                     "id": mid,
-                    "name": f"{mid} ({ep.get('name', formula)})",
+                    "name": f"{mid} ({label})",
                     "type": "chat",
                     "maxContext": int(default_ctx),
+                    "loaded": mid.lower() in loaded_set,
                 }
-                for mid in live_ids
+                for mid in ordered_ids
             ],
         }
 
-    # Include offline GGUF / Safetensors / Ollama models on disk for configured engines
-    try:
-        scanned = scan_local_models(cfg)
-        ep_by_formula = {str(ep.get("formula") or "").lower(): ep for ep in endpoints}
-        for m in scanned.get("models") or []:
-            if not m.get("loadable"):
-                continue
-            ext = str(m.get("ext") or "").lower()
-            if ext == ".basalt":
-                continue
-            hint = str(m.get("formula_hint") or "").lower()
-            if "wizza" in hint and "wizza" in ep_by_formula:
-                formula = "wizza"
-            elif "qengine" in hint and "qengine" in ep_by_formula:
-                formula = "qengine"
-            elif "unsloth" in hint and "unsloth" in ep_by_formula:
-                formula = "unsloth"
-            elif "ollama" in hint and "ollama" in ep_by_formula:
-                formula = "ollama"
-            elif ext == ".gguf":
-                formula = "wizza" if "wizza" in ep_by_formula else ("llama-server" if "llama-server" in ep_by_formula else "local")
-            elif ext == ".safetensors":
-                formula = "unsloth" if "unsloth" in ep_by_formula else "local"
-            else:
-                continue
-            ep = ep_by_formula.get(formula, {})
-            pkey = f"{formula}-lan"
-            base_url = proxy_base_url if via_proxy else str(ep.get("base_url") or f"http://{lan_host}:8090/v1").replace("127.0.0.1", lan_host)
-            bucket = providers.setdefault(pkey, {
-                "baseUrl": base_url,
-                "api": "openai-completions",
-                "apiKey": api_key or "local",
-                "models": [],
-            })
-            mid = Path(str(m.get("name") or "")).stem
-            if not mid:
-                continue
-            existing_ids = {str(x.get("id", "")).lower() for x in bucket["models"]} | {Path(str(x.get("id", ""))).stem.lower() for x in bucket["models"]}
-            if mid.lower() not in existing_ids:
-                bucket["models"].append({
-                    "id": mid,
-                    "name": f"{mid} ({ep.get('name', formula)})",
-                    "type": "chat",
-                    "maxContext": int(default_ctx),
-                })
-    except Exception:
-        pass
-
-    # Include paired Swarm LAN peer models (always routed through Hub proxy)
+    # Include paired Swarm LAN peer models (only online peers, always routed through Hub proxy)
     try:
         peers = swarm.list_peers()
         if peers:
@@ -4764,6 +4844,12 @@ def _rewrite_hermes_block_proxy(lines: list[str], proxy_url: str) -> list[str]:
     return out
 
 
+def _is_hub_managed_hermes_provider(key: str) -> bool:
+    """True for provider keys owned/synced by SlickHub (so stale offline ones are pruned)."""
+    k = str(key or "").strip().lower()
+    return k == "swarm" or k.endswith("_lan") or k.endswith("-lan")
+
+
 def _merge_hermes_config(existing_text: str, new_providers: dict[str, Any], proxy_url: str | None = None) -> str:
     sections = _split_yaml_top_sections(existing_text) if existing_text.strip() else []
     has_header = False
@@ -4781,6 +4867,9 @@ def _merge_hermes_config(existing_text: str, new_providers: dict[str, Any], prox
             merged_lines = ["providers:"]
             for ek, elines in existing_blocks.items():
                 if ek not in new_providers:
+                    # Prune stale SlickHub-managed providers that are no longer online
+                    if _is_hub_managed_hermes_provider(ek):
+                        continue
                     merged_lines.extend(_rewrite_hermes_block_proxy(elines, proxy_url) if proxy_url else elines)
             for hkey, pval in new_providers.items():
                 merged_lines.extend(_render_hermes_provider_block(hkey, pval))
@@ -4876,9 +4965,18 @@ async def get_hermes_status() -> dict[str, Any]:
     }
 
     want_proxy = bool(cfg.get("sync_via_proxy", True))
-    in_sync = cfg_exists and not cfg_error and bool(available_ids) and (not want_proxy or all_proxy) and all(
-        set(mids).issubset(set(configured_providers.get(hkey, [])))
-        for hkey, mids in available_ids.items()
+    configured_hub_keys = {k for k in configured_providers if _is_hub_managed_hermes_provider(k)}
+    active_hub_keys = set(available_ids.keys())
+    in_sync = (
+        cfg_exists
+        and not cfg_error
+        and bool(available_ids)
+        and (not want_proxy or all_proxy)
+        and configured_hub_keys == active_hub_keys
+        and all(
+            list(configured_providers.get(hkey, [])) == list(mids)
+            for hkey, mids in available_ids.items()
+        )
     )
 
     return {

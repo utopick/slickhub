@@ -97,6 +97,40 @@ def test_split_peer_prefix() -> None:
     assert swarm.split_peer_prefix("qwen4", peers) == (None, "qwen4")
 
 
+def test_wol_and_update_peer() -> None:
+    import pathlib
+    import tempfile
+    from unittest.mock import MagicMock, patch
+
+    assert swarm.normalize_mac("aa-bb-cc-dd-ee-ff") == "AA:BB:CC:DD:EE:FF"
+    pkt = swarm.build_magic_packet("aa:bb:cc:dd:ee:ff")
+    assert len(pkt) == 102
+    assert pkt[:6] == b"\xff" * 6
+    assert pkt[6:12] == bytes.fromhex("aabbccddeeff")
+    assert pkt[6:] == bytes.fromhex("aabbccddeeff") * 16
+
+    try:
+        swarm.normalize_mac("bad-mac")
+        raise AssertionError("Expected ValueError for invalid MAC")
+    except ValueError:
+        pass
+
+    fake_sock = MagicMock()
+    fake_sock.__enter__.return_value = fake_sock
+    with patch.object(swarm.socket, "socket", return_value=fake_sock):
+        res = swarm.send_wol("aa-bb-cc-dd-ee-ff", broadcast="192.168.1.255", port=9)
+    assert res["ok"] is True and res["mac"] == "AA:BB:CC:DD:EE:FF" and res["bytes"] == 102
+    fake_sock.sendto.assert_called_once_with(pkt, ("192.168.1.255", 9))
+
+    with tempfile.TemporaryDirectory() as td:
+        swarm.PEERS_PATH = pathlib.Path(td) / "swarm_peers.json"
+        swarm.add_peer({"id": "m4", "name": "mac-mini-1", "os": "macos", "base_url": "http://192.168.1.20:8765", "token": "tok"})
+        updated = swarm.update_peer("m4", {"mac": "AA:BB:CC:DD:EE:FF"})
+        assert updated is not None and updated["mac"] == "AA:BB:CC:DD:EE:FF"
+        assert swarm.list_peers()[0]["mac"] == "AA:BB:CC:DD:EE:FF"
+        assert swarm.update_peer("nonexistent", {"mac": "00:11:22:33:44:55"}) is None
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

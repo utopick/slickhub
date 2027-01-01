@@ -93,6 +93,22 @@ def test_domain_snapshot_and_sync_provider() -> None:
         peers_live=peers_live,
     )
     assert sig1 != sig2
+    # Loaded models should appear first in snapshot ordering
+    snap_loaded = build_swarm_catalog_snapshot(
+        self_node={"id": "w1", "name": "desktop", "os": "windows"},
+        local_endpoints=[
+            {
+                "name": "Basalt",
+                "online": True,
+                "models": ["lazy-a", "active-b", "lazy-c"],
+                "loaded_models": ["active-b"],
+            }
+        ],
+        peers_live=[],
+    )
+    assert snap_loaded["routable_models"] == ["active-b", "lazy-a", "lazy-c"]
+    assert snap_loaded["nodes"][0]["models"][0]["loaded"] is True
+    assert snap_loaded["nodes"][0]["models"][1]["loaded"] is False
     assert build_initialize_result("2024-11-05")["protocolVersion"] == "2024-11-05"
     print("ok  test_domain_snapshot_and_sync_provider")
 

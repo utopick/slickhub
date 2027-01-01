@@ -121,6 +121,85 @@ def remove_peer(peer_id: str) -> bool:
         return True
 
 
+def update_peer(peer_id: str, fields: dict[str, Any]) -> dict[str, Any] | None:
+    """Merge non-sensitive fields (e.g. mac, enabled) into an existing peer record."""
+    with _store_lock:
+        data = _read_store()
+        for p in data.get("peers", []):
+            if p.get("id") == peer_id:
+                p.update(fields)
+                _write_store(data)
+                return dict(p)
+        return None
+
+
+def normalize_mac(mac: str) -> str:
+    """Validate and normalize a MAC address into XX:XX:XX:XX:XX:XX format."""
+    cleaned = re.sub(r"[^0-9A-Fa-f]", "", str(mac or ""))
+    if len(cleaned) != 12:
+        raise ValueError(f"MAC inválida: {mac!r} (se esperaban 12 dígitos hexadecimales)")
+    return ":".join(cleaned[i : i + 2].upper() for i in range(0, 12, 2))
+
+
+def build_magic_packet(mac: str) -> bytes:
+    """Build a standard 102-byte Wake-on-LAN magic packet."""
+    norm = normalize_mac(mac)
+    mac_bytes = bytes.fromhex(norm.replace(":", ""))
+    return b"\xff" * 6 + mac_bytes * 16
+
+
+def send_wol(mac: str, broadcast: str = "255.255.255.255", port: int = 9) -> dict[str, Any]:
+    """Send a Wake-on-LAN UDP magic packet (cross-platform: Windows, macOS, Linux)."""
+    norm = normalize_mac(mac)
+    packet = build_magic_packet(norm)
+    target = (broadcast or "255.255.255.255").strip()
+    udp_port = int(port or 9)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        s.sendto(packet, (target, udp_port))
+    return {"ok": True, "mac": norm, "broadcast": target, "port": udp_port, "bytes": len(packet)}
+
+
+def get_local_mac() -> str | None:
+    """Best-effort detection of the primary physical LAN MAC address."""
+    try:
+        import psutil
+        addrs = psutil.net_if_addrs()
+        stats = psutil.net_if_stats()
+        candidates: list[tuple[int, str]] = []
+        for ifname, addr_list in addrs.items():
+            low = ifname.lower()
+            if any(skip in low for skip in ("loopback", "lo", "awdl", "llw", "utun", "tun", "tap", "docker", "veth", "br-")):
+                continue
+            st = stats.get(ifname)
+            if st and not st.isup:
+                continue
+            for a in addr_list:
+                if getattr(a, "family", None) == getattr(psutil, "AF_LINK", -1) or str(getattr(a, "family", "")).endswith("AF_PACKET") or str(getattr(a, "family", "")).endswith("AF_LINK"):
+                    raw = str(a.address or "").strip()
+                    try:
+                        norm = normalize_mac(raw)
+                    except ValueError:
+                        continue
+                    if norm in ("00:00:00:00:00:00", "FF:FF:FF:FF:FF:FF"):
+                        continue
+                    # Prefer wired Ethernet names (en0, eth0, ethernet)
+                    prio = 0 if any(k in low for k in ("ethernet", "eth", "en0", "eno", "enp")) else 1
+                    candidates.append((prio, norm))
+        if candidates:
+            candidates.sort(key=lambda x: x[0])
+            return candidates[0][1]
+    except Exception:
+        pass
+    try:
+        node = uuid.getnode()
+        if (node >> 40) & 1:
+            return None  # multicast/random fallback MAC
+        return normalize_mac(f"{node:012x}")
+    except Exception:
+        return None
+
+
 def verify_token(token: str) -> bool:
     if not token:
         return False
@@ -293,8 +372,15 @@ async def peer_live(peer: dict[str, Any]) -> dict[str, Any]:
                                  headers={"Authorization": f"Bearer {peer.get('token') or ''}"})
         if r.status_code == 200:
             d = r.json()
+            mac = d.get("mac")
             out = {"online": True, "latency_ms": round((time.perf_counter() - t0) * 1000),
-                   "models": d.get("models") or [], "gpu": d.get("gpu")}
+                   "models": d.get("models") or [], "gpu": d.get("gpu"),
+                   "mac": mac, "allow_remote_control": bool(d.get("allow_remote_control", False))}
+            if mac and not peer.get("mac"):
+                try:
+                    update_peer(pid, {"mac": normalize_mac(mac)})
+                except Exception:
+                    pass
     except Exception:
         pass
     _live_cache[pid] = (now, out)

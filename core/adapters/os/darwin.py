@@ -48,6 +48,12 @@ class DarwinAdapter:
     def cancel_power(self) -> dict[str, Any]:
         return {"ok": True, "action": "canceled"}
 
+    def sleep(self) -> dict[str, Any]:
+        r = subprocess.run(["pmset", "sleepnow"], capture_output=True, text=True, timeout=5)
+        if r.returncode != 0:
+            raise RuntimeError((r.stderr or r.stdout or "pmset sleepnow falló").strip())
+        return {"ok": True, "action": "sleep"}
+
     def sample_gpu(self) -> dict[str, Any] | None:
         if not self.is_apple_silicon():
             return None
