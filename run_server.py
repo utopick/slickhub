@@ -1,0 +1,107 @@
+"""Entrypoint CLI de SlickHub para modo headless (servidor) y sidecar de Tauri.
+
+Ejemplos:
+    uv run python run_server.py --headless
+    uv run python run_server.py --headless --host 0.0.0.0 --port 8765
+    uv run python run_server.py --open-browser
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import socket
+import threading
+import webbrowser
+from pathlib import Path
+
+from core.adapters.os._posix import ALLOWED_HUB_HOSTS, normalize_hub_host
+
+BASE_DIR = Path(__file__).resolve().parent
+CONFIG_PATH = BASE_DIR / "config" / "config.json"
+
+
+def _load_network_defaults() -> tuple[str, int]:
+    """Read hub_host and hub_port from config/config.json with safe defaults."""
+    host = "127.0.0.1"
+    port = 8765
+    try:
+        if CONFIG_PATH.is_file():
+            cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            if isinstance(cfg, dict):
+                raw_host = str(cfg.get("hub_host") or "").strip()
+                if raw_host in ALLOWED_HUB_HOSTS:
+                    host = raw_host
+                raw_port = cfg.get("hub_port")
+                if raw_port is not None:
+                    p = int(raw_port)
+                    if 1024 <= p <= 65535:
+                        port = p
+    except Exception:
+        pass
+    env_host = (os.environ.get("HUB_HOST") or "").strip()
+    if env_host in ALLOWED_HUB_HOSTS and host == "127.0.0.1":
+        host = normalize_hub_host(env_host)
+    env_port = os.environ.get("HUB_PORT")
+    if env_port and port == 8765:
+        try:
+            p = int(env_port)
+            if 1024 <= p <= 65535:
+                port = p
+        except ValueError:
+            pass
+    return host, port
+
+
+def _detect_lan_ip() -> str:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    cfg_host, cfg_port = _load_network_defaults()
+    parser = argparse.ArgumentParser(description="SlickHub server launcher (headless or Tauri sidecar)")
+    parser.add_argument("--headless", action="store_true", help="Ejecuta solo el servidor HTTP sin GUI ni navegador.")
+    parser.add_argument("--host", default=cfg_host, choices=list(ALLOWED_HUB_HOSTS), help=f"Interfaz de escucha (por defecto: {cfg_host}).")
+    parser.add_argument("--port", type=int, default=cfg_port, help=f"Puerto HTTP (por defecto: {cfg_port}).")
+    parser.add_argument("--open-browser", action="store_true", help="Abre la UI en el navegador tras arrancar.")
+    parser.add_argument("--reload", action="store_true", help="Activa recarga automática en desarrollo.")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    host = normalize_hub_host(args.host)
+    port = int(args.port)
+    if not (1024 <= port <= 65535):
+        raise SystemExit(f"Puerto inválido: {port} (usa 1024–65535).")
+
+    os.environ["HUB_HOST"] = host
+    os.environ["HUB_PORT"] = str(port)
+
+    local_url = f"http://127.0.0.1:{port}"
+    mode = "headless" if args.headless else "server"
+    print(f"[SlickHub] Modo: {mode} · Escuchando en {host}:{port}")
+    print(f"[SlickHub] Local: {local_url}")
+    if host == "0.0.0.0":
+        print(f"[SlickHub] LAN:   http://{_detect_lan_ip()}:{port}")
+
+    if args.open_browser and not args.headless:
+        def _open() -> None:
+            threading.Event().wait(1.2)
+            webbrowser.open(local_url)
+        threading.Thread(target=_open, daemon=True).start()
+
+    import uvicorn
+    uvicorn.run("server:app", host=host, port=port, reload=bool(args.reload))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
