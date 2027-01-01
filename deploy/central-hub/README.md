@@ -5,9 +5,10 @@ Servidor central **Hub & Spoke** para conectar todos tus equipos (PC Windows, Ma
 ## Arrancar en Docker
 
 ```bash
-cd deploy/central-hub
+git clone https://github.com/utopick/slickhub.git
+cd slickhub/deploy/central-hub
 cp .env.example .env
-# Edita .env con tokens aleatorios seguros
+# Edita .env con tokens aleatorios seguros (HUB_NODE_TOKEN y HUB_API_KEY)
 
 # Solo Hub central
 docker compose up -d --build
@@ -15,6 +16,14 @@ docker compose up -d --build
 # Hub central + Hermes centralizado (opcional)
 docker compose --profile hermes up -d
 ```
+
+## Actualizar el servidor
+
+```bash
+cd slickhub && git pull && cd deploy/central-hub && docker compose up -d --build
+```
+
+Abre `http://<IP-DEL-SERVIDOR>:8765/` e introduce tu `HUB_API_KEY` arriba para ver el panel web y aprobar/rechazar nodos.
 
 ## Subir la imagen a Docker Hub o GHCR
 
