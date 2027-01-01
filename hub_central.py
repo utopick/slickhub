@@ -132,13 +132,28 @@ _nodes: dict[str, ConnectedNode] = {}
 _pending_nodes: dict[str, PendingNode] = {}
 _pending_reqs: dict[str, asyncio.Queue[dict[str, Any]]] = {}
 _audit_log: list[dict[str, Any]] = []
+_traffic_log: list[dict[str, Any]] = []
 _AUDIT_MAX = 200
+_TRAFFIC_MAX = 150
 
 
 def _record_audit(event: str, **fields: Any) -> None:
     _audit_log.insert(0, {"ts": time.time(), "event": event, **fields})
     if len(_audit_log) > _AUDIT_MAX:
         del _audit_log[_AUDIT_MAX:]
+
+
+def _record_traffic(ip: str, target: str, node: str, action: str = "allow", note: str = "") -> None:
+    _traffic_log.insert(0, {
+        "ts": time.time(),
+        "ip": str(ip or "unknown"),
+        "target": str(target or "hub"),
+        "node": str(node or ""),
+        "action": action if action in ("allow", "flag", "block") else "allow",
+        "note": str(note or "")[:120],
+    })
+    if len(_traffic_log) > _TRAFFIC_MAX:
+        del _traffic_log[_TRAFFIC_MAX:]
 
 
 def _extract_bearer(header: str | None) -> str:
@@ -247,6 +262,21 @@ _DASHBOARD_HTML = """<!doctype html>
   .tab.active { color: var(--mint); background: rgba(60,229,180,0.08); border-color: rgba(60,229,180,0.28); }
   .pane { display: none; gap: 14px; }
   .pane.active { display: grid; }
+  .split { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.9fr); gap: 14px; align-items: stretch; }
+  @media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+  .viz-wrap {
+    background: var(--deep); border: 1px solid var(--border); border-radius: 8px;
+    overflow: hidden; min-height: 400px; position: relative;
+  }
+  .viz-wrap svg { width: 100%; height: 100%; display: block; min-height: 400px; }
+  @keyframes hubPulse { 0% { stroke-dashoffset: 36; opacity: 0.95; } 100% { stroke-dashoffset: 0; opacity: 0.45; } }
+  .hub-edge-anim { stroke-dasharray: 6 6; animation: hubPulse 1.15s linear infinite; }
+  .feed-list { display: flex; flex-direction: column; gap: 6px; max-height: 400px; overflow-y: auto; }
+  .feed-item { background: var(--deep); border: 1px solid var(--border); border-radius: 7px; padding: 7px 9px; font-size: 11.5px; }
+  .insp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .insp-box { background: var(--deep); border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; }
+  .insp-box span { display: block; font-size: 10px; color: var(--muted); }
+  .insp-box b { font-family: var(--mono); font-size: 13px; }
 </style>
 </head>
 <body>
@@ -260,8 +290,9 @@ _DASHBOARD_HTML = """<!doctype html>
   </div>
 </header>
 <nav class="tabs">
-  <button class="tab active" data-htab="nodes" onclick="setTab('nodes')" id="tabNodes">Nodes &amp; Network</button>
-  <button class="tab" data-htab="swarm" onclick="setTab('swarm')" id="tabSwarm">Swarm &amp; Models</button>
+  <button class="tab active" data-htab="swarm" onclick="setTab('swarm')" id="tabSwarm">Swarm Map</button>
+  <button class="tab" data-htab="traffic" onclick="setTab('traffic')" id="tabTraffic">Traffic Monitor</button>
+  <button class="tab" data-htab="nodes" onclick="setTab('nodes')" id="tabNodes">Nodes &amp; Network</button>
   <button class="tab" data-htab="security" onclick="setTab('security')" id="tabSecurity">Flags &amp; Audit</button>
 </nav>
 <div class="wrap">
@@ -273,7 +304,7 @@ _DASHBOARD_HTML = """<!doctype html>
     <div class="kpi"><span id="lblKReqs">Requests</span><b id="kReqs">0</b></div>
   </div>
 
-  <div class="pane active" id="hpane-nodes">
+  <div class="pane" id="hpane-nodes">
     <div class="card">
       <div class="card-title"><span id="lblPendTitle">Pending join requests</span><span class="badge warn" id="pendBadge">0</span></div>
       <table>
@@ -291,13 +322,49 @@ _DASHBOARD_HTML = """<!doctype html>
     </div>
   </div>
 
-  <div class="pane" id="hpane-swarm">
+  <div class="pane active" id="hpane-swarm">
+    <div class="split">
+      <div class="card">
+        <div class="card-title"><span id="lblHexTitle">Swarm hexagonal map</span><span class="badge ok" id="hexBadge">LIVE</span></div>
+        <div class="viz-wrap"><svg id="hubHexSvg" viewBox="0 0 860 440" preserveAspectRatio="xMidYMid meet"></svg></div>
+      </div>
+      <div class="card">
+        <div class="card-title"><span id="lblInspTitle">Tactical inspector</span><span class="badge ok" id="inspBadge">HUB</span></div>
+        <div class="mono" style="font-size:14px;font-weight:600" id="inspName">CENTRAL HUB</div>
+        <div class="mono muted" style="font-size:11.5px;margin-top:2px" id="inspSub">WS /ws/node · /v1/chat/completions</div>
+        <div class="insp-grid">
+          <div class="insp-box"><span id="lblInsOnline">Online</span><b id="insM1">0</b></div>
+          <div class="insp-box"><span id="lblInsPending">Pending</span><b id="insM2" style="color:var(--amber)">0</b></div>
+          <div class="insp-box"><span id="lblInsModels">Models</span><b id="insM3">0</b></div>
+          <div class="insp-box"><span id="lblInsReqs">Requests</span><b id="insM4">0</b></div>
+        </div>
+        <div class="row" style="margin-top:12px" id="inspActions"></div>
+      </div>
+    </div>
     <div class="card">
       <div class="card-title"><span id="lblSwarmModels">Aggregated Swarm models (/v1/models)</span><span class="mono muted" id="swarmModelsCount" style="font-size:11px">0</span></div>
       <table>
         <thead><tr><th id="thSMId">Model ID</th><th id="thSMNode">Node</th><th>OS</th><th id="thSMState">State</th></tr></thead>
         <tbody id="swarmModelsBody"><tr><td colspan="4" class="muted" id="emptySM">No models online.</td></tr></tbody>
       </table>
+    </div>
+  </div>
+
+  <div class="pane" id="hpane-traffic">
+    <div class="split">
+      <div class="card">
+        <div class="card-title"><span id="lblTrafficTitle">Live graphical connection monitor</span><span class="mono muted" id="trSync" style="font-size:11px">--</span></div>
+        <div class="viz-wrap"><svg id="hubTrafficSvg" viewBox="0 0 860 440" preserveAspectRatio="xMidYMid meet"></svg></div>
+        <div class="row muted mono" style="margin-top:8px;font-size:11px;gap:14px">
+          <span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--mint);margin-right:5px"></i>OK / allow</span>
+          <span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--amber);margin-right:5px"></i>FLAG</span>
+          <span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--red);margin-right:5px"></i>BLOCK</span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title"><span id="lblFeedTitle">Recent activity</span><span class="mono muted" id="feedCount" style="font-size:11px">0</span></div>
+        <div class="feed-list" id="hubTrafficFeed"><div class="muted" style="font-size:12px">No traffic recorded yet.</div></div>
+      </div>
     </div>
   </div>
 
@@ -314,7 +381,9 @@ _DASHBOARD_HTML = """<!doctype html>
 <script>
   const I18N = {
     es: {
-      tab_nodes: 'Red y Nodos', tab_swarm: 'Swarm y Modelos', tab_security: 'Flags y Auditoría',
+      tab_nodes: 'Red y Nodos', tab_swarm: 'Mapa Swarm', tab_traffic: 'Monitor Tráfico', tab_security: 'Flags y Auditoría',
+      hex_title: 'Mapa hexagonal del Swarm', insp_title: 'Inspector táctico', traffic_title: 'Monitor gráfico de conexiones en vivo',
+      feed_title: 'Actividad reciente', traffic_empty: 'Sin tráfico registrado todavía.',
       swarm_models: 'Modelos agregados del Swarm (/v1/models)', swarm_empty: 'Sin modelos online.',
       th_sm_id: 'Model ID', th_sm_node: 'Nodo', th_sm_state: 'Estado', loaded: 'CARGADO', ready: 'DISPONIBLE',
       key_ph: 'HUB_API_KEY (si aplica)', save_key: 'Guardar key',
@@ -330,7 +399,9 @@ _DASHBOARD_HTML = """<!doctype html>
       err_http: (s) => `Error ${s}`,
     },
     en: {
-      tab_nodes: 'Nodes & Network', tab_swarm: 'Swarm & Models', tab_security: 'Flags & Audit',
+      tab_nodes: 'Nodes & Network', tab_swarm: 'Swarm Map', tab_traffic: 'Traffic Monitor', tab_security: 'Flags & Audit',
+      hex_title: 'Swarm hexagonal map', insp_title: 'Tactical inspector', traffic_title: 'Live graphical connection monitor',
+      feed_title: 'Recent activity', traffic_empty: 'No traffic recorded yet.',
       swarm_models: 'Aggregated Swarm models (/v1/models)', swarm_empty: 'No models online.',
       th_sm_id: 'Model ID', th_sm_node: 'Node', th_sm_state: 'State', loaded: 'LOADED', ready: 'AVAILABLE',
       key_ph: 'HUB_API_KEY (if set)', save_key: 'Save key',
@@ -358,7 +429,12 @@ _DASHBOARD_HTML = """<!doctype html>
     document.documentElement.lang = lang;
     document.getElementById('tabNodes').textContent = d.tab_nodes;
     document.getElementById('tabSwarm').textContent = d.tab_swarm;
+    document.getElementById('tabTraffic').textContent = d.tab_traffic;
     document.getElementById('tabSecurity').textContent = d.tab_security;
+    document.getElementById('lblHexTitle').textContent = d.hex_title;
+    document.getElementById('lblInspTitle').textContent = d.insp_title;
+    document.getElementById('lblTrafficTitle').textContent = d.traffic_title;
+    document.getElementById('lblFeedTitle').textContent = d.feed_title;
     document.getElementById('lblSwarmModels').textContent = d.swarm_models;
     document.getElementById('thSMId').textContent = d.th_sm_id;
     document.getElementById('thSMNode').textContent = d.th_sm_node;
@@ -414,10 +490,11 @@ _DASHBOARD_HTML = """<!doctype html>
   async function refresh() {
     const d = t();
     try {
-      const [nRes, aRes, mRes] = await Promise.all([
+      const [nRes, aRes, mRes, tRes] = await Promise.all([
         fetch('/api/nodes', { headers: hdrs() }),
         fetch('/api/audit?limit=40', { headers: hdrs() }),
         fetch('/v1/models', { headers: hdrs() }),
+        fetch('/api/traffic?limit=60', { headers: hdrs() }),
       ]);
       if (nRes.status === 401) { showErr(d.auth_err); return; }
       if (!nRes.ok) { showErr(d.err_http(nRes.status)); return; }
@@ -425,6 +502,7 @@ _DASHBOARD_HTML = """<!doctype html>
       const nd = await nRes.json();
       const ad = aRes.ok ? await aRes.json() : { events: [] };
       const md = mRes.ok ? await mRes.json() : { data: [] };
+      const td = tRes.ok ? await tRes.json() : { events: [] };
       const smList = md.data || [];
       document.getElementById('swarmModelsCount').textContent = smList.length;
       const smb = document.getElementById('swarmModelsBody');
@@ -484,7 +562,110 @@ _DASHBOARD_HTML = """<!doctype html>
         const cls = event.includes('fail') || event.includes('reject') || event.includes('revoke') ? 'err' : (event.includes('pending') ? 'warn' : 'ok');
         return `<tr><td class="mono muted">${esc(ts)}</td><td><span class="badge ${cls}">${esc(event)}</span></td><td class="mono muted" style="font-size:11px">${esc(JSON.stringify(rest))}</td></tr>`;
       }).join('') : `<tr><td colspan="3" class="muted">${esc(d.audit_empty)}</td></tr>`;
+
+      // Update Inspector KPIs & Hexagonal Swarm SVG
+      document.getElementById('insM1').textContent = online.length;
+      document.getElementById('insM2').textContent = pending.length;
+      document.getElementById('insM3').textContent = modelsCount;
+      document.getElementById('insM4').textContent = reqsCount;
+      renderHexMap(allNodes, pending);
+      renderTrafficViz(td.events || [], d);
     } catch (e) { showErr(e.message); }
+  }
+  function hexPts(cx, cy, r) {
+    const pts = [];
+    for (let i = 0; i < 6; i++) {
+      const a = Math.PI / 3 * i - Math.PI / 6;
+      pts.push(`${(cx + r * Math.cos(a)).toFixed(1)},${(cy + r * Math.sin(a)).toFixed(1)}`);
+    }
+    return pts.join(' ');
+  }
+  function renderHexMap(nodes, pending) {
+    const svg = document.getElementById('hubHexSvg');
+    if (!svg) return;
+    const W = 860, H = 440, cx = W / 2, cy = H / 2;
+    const items = [
+      ...nodes.map(n => ({ ...n, kind: n.online ? 'online' : 'offline' })),
+      ...pending.map(p => ({ ...p, kind: 'pending', models: Array(p.models_count || 0) })),
+    ];
+    const parts = [
+      '<defs><pattern id="hxGrid" width="52" height="45" patternUnits="userSpaceOnUse"><polygon points="26,0 52,11.2 52,33.8 26,45 0,33.8 0,11.2" fill="none" stroke="rgba(255,255,255,0.035)" stroke-width="1"/></pattern></defs>',
+      `<rect width="${W}" height="${H}" fill="url(#hxGrid)"/>`,
+    ];
+    items.forEach((it, idx) => {
+      const ang = (Math.PI * 2 * idx) / Math.max(1, items.length) - Math.PI / 2;
+      const rx = 250, ry = 148;
+      const nx = cx + rx * Math.cos(ang), ny = cy + ry * Math.sin(ang);
+      const col = it.kind === 'online' ? '#3ce5b4' : (it.kind === 'pending' ? '#e5a93b' : '#64748b');
+      parts.push(`<line x1="${cx}" y1="${cy}" x2="${nx}" y2="${ny}" stroke="${col}" stroke-opacity="0.32" stroke-width="1.6"/>`);
+      if (it.kind === 'online' || it.kind === 'pending') {
+        parts.push(`<line class="hub-edge-anim" x1="${cx}" y1="${cy}" x2="${nx}" y2="${ny}" stroke="${col}" stroke-width="1.4"/>`);
+      }
+      parts.push(`<polygon points="${hexPts(nx, ny, 50)}" fill="#141416" stroke="${col}" stroke-width="1.8" stroke-opacity="0.8"/>`);
+      const nm = String(it.name || it.id).slice(0, 14);
+      parts.push(`<text x="${nx}" y="${ny - 6}" text-anchor="middle" fill="#ededed" font-family="var(--mono)" font-size="10.5" font-weight="600">${esc(nm)}</text>`);
+      parts.push(`<text x="${nx}" y="${ny + 10}" text-anchor="middle" fill="#8e8e93" font-family="var(--mono)" font-size="9">${esc(it.os || '')}</text>`);
+      parts.push(`<text x="${nx}" y="${ny + 24}" text-anchor="middle" fill="${col}" font-family="var(--mono)" font-size="8.5">${it.kind.toUpperCase()}</text>`);
+    });
+    parts.push(`<polygon points="${hexPts(cx, cy, 64)}" fill="#3ce5b4" fill-opacity="0.06" stroke="#3ce5b4" stroke-opacity="0.25" stroke-width="1.5"/>`);
+    parts.push(`<polygon points="${hexPts(cx, cy, 56)}" fill="#111113" stroke="#3ce5b4" stroke-width="2"/>`);
+    parts.push(`<text x="${cx}" y="${cy - 6}" text-anchor="middle" fill="#ededed" font-weight="600" font-size="12">HUB ROUTER</text>`);
+    parts.push(`<text x="${cx}" y="${cy + 11}" text-anchor="middle" fill="#3ce5b4" font-family="var(--mono)" font-size="10">:8765 /v1</text>`);
+    svg.innerHTML = parts.join('');
+  }
+  function renderTrafficViz(events, d) {
+    const svg = document.getElementById('hubTrafficSvg');
+    const feed = document.getElementById('hubTrafficFeed');
+    document.getElementById('feedCount').textContent = events.length;
+    document.getElementById('trSync').textContent = new Date().toLocaleTimeString();
+    if (!svg || !feed) return;
+    const W = 860, H = 440, cx = W / 2, cy = H / 2;
+    const byIp = new Map(), byTgt = new Map();
+    events.forEach(e => {
+      const colRank = e.action === 'block' ? 3 : (e.action === 'flag' ? 2 : 1);
+      const im = byIp.get(e.ip) || { count: 0, rank: 1, action: 'allow' };
+      im.count++; if (colRank >= im.rank) { im.rank = colRank; im.action = e.action; }
+      byIp.set(e.ip, im);
+      const tm = byTgt.get(e.target) || { count: 0, rank: 1, action: 'allow' };
+      tm.count++; if (colRank >= tm.rank) { tm.rank = colRank; tm.action = e.action; }
+      byTgt.set(e.target, tm);
+    });
+    const cFor = a => a === 'block' ? '#f87171' : (a === 'flag' ? '#e5a93b' : '#3ce5b4');
+    const ips = Array.from(byIp.entries()).slice(0, 8);
+    const tgts = Array.from(byTgt.entries()).slice(0, 8);
+    const parts = [
+      '<defs><pattern id="trDots" width="28" height="28" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="0.8" fill="rgba(255,255,255,0.06)"/></pattern></defs>',
+      `<rect width="${W}" height="${H}" fill="url(#trDots)"/>`,
+    ];
+    ips.forEach(([ip, m], i) => {
+      const y = ips.length === 1 ? cy : 60 + (i * (H - 120)) / (ips.length - 1);
+      const col = cFor(m.action);
+      parts.push(`<path d="M 176 ${y} C ${cx - 110} ${y}, ${cx - 100} ${cy}, ${cx - 56} ${cy}" fill="none" stroke="${col}" stroke-opacity="0.28" stroke-width="2"/>`);
+      parts.push(`<path class="hub-edge-anim" d="M 176 ${y} C ${cx - 110} ${y}, ${cx - 100} ${cy}, ${cx - 56} ${cy}" fill="none" stroke="${col}" stroke-width="1.5"/>`);
+      parts.push(`<rect x="28" y="${y - 18}" width="148" height="36" rx="8" fill="#18181b" stroke="${col}" stroke-opacity="0.65"/>`);
+      parts.push(`<text x="102" y="${y - 2}" text-anchor="middle" fill="#ededed" font-family="var(--mono)" font-size="11">${esc(ip)}</text>`);
+      parts.push(`<text x="102" y="${y + 12}" text-anchor="middle" fill="${col}" font-family="var(--mono)" font-size="9.5">${m.count} req</text>`);
+    });
+    tgts.forEach(([tgt, m], i) => {
+      const y = tgts.length === 1 ? cy : 60 + (i * (H - 120)) / (tgts.length - 1);
+      const col = cFor(m.action);
+      const lbl = tgt.length > 22 ? tgt.slice(0, 21) + '…' : tgt;
+      parts.push(`<path d="M ${cx + 56} ${cy} C ${cx + 100} ${cy}, ${cx + 110} ${y}, 656 ${y}" fill="none" stroke="${col}" stroke-opacity="0.28" stroke-width="2"/>`);
+      parts.push(`<path class="hub-edge-anim" d="M ${cx + 56} ${cy} C ${cx + 100} ${cy}, ${cx + 110} ${y}, 656 ${y}" fill="none" stroke="${col}" stroke-width="1.5"/>`);
+      parts.push(`<rect x="656" y="${y - 18}" width="176" height="36" rx="8" fill="#18181b" stroke="${col}" stroke-opacity="0.6"/>`);
+      parts.push(`<text x="744" y="${y - 2}" text-anchor="middle" fill="#ededed" font-family="var(--mono)" font-size="10.5">${esc(lbl)}</text>`);
+      parts.push(`<text x="744" y="${y + 12}" text-anchor="middle" fill="${col}" font-family="var(--mono)" font-size="9.5">${m.count} hits</text>`);
+    });
+    parts.push(`<circle cx="${cx}" cy="${cy}" r="54" fill="#111113" stroke="#3ce5b4" stroke-width="2"/>`);
+    parts.push(`<text x="${cx}" y="${cy - 5}" text-anchor="middle" fill="#ededed" font-weight="600" font-size="12.5">SlickHub</text>`);
+    parts.push(`<text x="${cx}" y="${cy + 12}" text-anchor="middle" fill="#3ce5b4" font-family="var(--mono)" font-size="10">:8765 /v1</text>`);
+    if (!events.length) parts.push(`<text x="${cx}" y="${cy + 96}" text-anchor="middle" fill="#8e8e93" font-size="12">${esc(d.traffic_empty)}</text>`);
+    svg.innerHTML = parts.join('');
+    feed.innerHTML = events.length ? events.slice(0, 40).map(e => {
+      const ts = e.ts ? new Date(e.ts * 1000).toLocaleTimeString() : '--';
+      const cls = e.action === 'block' ? 'err' : (e.action === 'flag' ? 'warn' : 'ok');
+      return `<div class="feed-item"><div class="row" style="justify-content:space-between"><span class="mono">${esc(e.ip)}</span><span class="badge ${cls}">${esc(e.action.toUpperCase())}</span></div><div class="mono muted" style="font-size:10.5px;margin-top:2px">${esc(ts)} · ${esc(e.target)}</div></div>`;
+    }).join('') : `<div class="muted" style="font-size:12px">${esc(d.traffic_empty)}</div>`;
   }
   refresh();
   setInterval(refresh, 2000);
@@ -594,6 +775,12 @@ async def api_audit(req: Request, limit: int = 50) -> dict[str, Any]:
     return {"ok": True, "events": _audit_log[: max(1, min(_AUDIT_MAX, int(limit or 50)))]}
 
 
+@app.get("/api/traffic")
+async def api_traffic(req: Request, limit: int = 60) -> dict[str, Any]:
+    _check_api_key(req)
+    return {"ok": True, "events": _traffic_log[: max(1, min(_TRAFFIC_MAX, int(limit or 60)))]}
+
+
 # ---------------------------------------------------------------------------
 # API compatible con OpenAI (/v1/*)
 # ---------------------------------------------------------------------------
@@ -643,6 +830,13 @@ async def v1_chat_completions(req: Request):
         model=real_model,
         stream=stream,
         client=req.client.host if req.client else "unknown",
+    )
+    _record_traffic(
+        ip=req.client.host if req.client else "unknown",
+        target=f"{node.name}/{real_model}",
+        node=node.name,
+        action="allow",
+        note="stream" if stream else "sync",
     )
 
     try:
