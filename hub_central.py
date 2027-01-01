@@ -244,47 +244,109 @@ _DASHBOARD_HTML = """<!doctype html>
 <header>
   <h1>SlickHub Central Hub <span class="pill" id="hdrStatus">online</span></h1>
   <div class="row">
-    <input id="apiKeyInput" type="password" placeholder="HUB_API_KEY (si aplica)" style="width:220px" />
-    <button onclick="saveKey()">Guardar key</button>
+    <input id="apiKeyInput" type="password" placeholder="HUB_API_KEY (if set)" style="width:220px" />
+    <button onclick="saveKey()" id="btnSaveKey">Save key</button>
+    <button onclick="toggleLang()" id="btnLang">EN</button>
     <button onclick="refresh()">↻</button>
   </div>
 </header>
 <div class="wrap">
   <div class="err-box" id="errBox"></div>
   <div class="kpis">
-    <div class="kpi"><span>Nodos online</span><b id="kOnline">0</b></div>
-    <div class="kpi"><span>Pendientes</span><b id="kPending" style="color:var(--amber)">0</b></div>
-    <div class="kpi"><span>Modelos</span><b id="kModels">0</b></div>
-    <div class="kpi"><span>Peticiones</span><b id="kReqs">0</b></div>
+    <div class="kpi"><span id="lblKOnline">Nodes online</span><b id="kOnline">0</b></div>
+    <div class="kpi"><span id="lblKPending">Pending</span><b id="kPending" style="color:var(--amber)">0</b></div>
+    <div class="kpi"><span id="lblKModels">Models</span><b id="kModels">0</b></div>
+    <div class="kpi"><span id="lblKReqs">Requests</span><b id="kReqs">0</b></div>
   </div>
 
   <div class="card">
-    <div class="card-title"><span>Solicitudes pendientes de adhesión</span><span class="badge warn" id="pendBadge">0</span></div>
+    <div class="card-title"><span id="lblPendTitle">Pending join requests</span><span class="badge warn" id="pendBadge">0</span></div>
     <table>
-      <thead><tr><th>Nodo</th><th>OS</th><th>IP</th><th>GPU</th><th>Modelos</th><th style="text-align:right">Decisión</th></tr></thead>
-      <tbody id="pendingBody"><tr><td colspan="6" class="muted">Sin solicitudes pendientes.</td></tr></tbody>
+      <thead><tr><th id="thPNode">Node</th><th>OS</th><th>IP</th><th>GPU</th><th id="thPModels">Models</th><th style="text-align:right" id="thPDec">Decision</th></tr></thead>
+      <tbody id="pendingBody"><tr><td colspan="6" class="muted" id="emptyPend">No pending requests.</td></tr></tbody>
     </table>
   </div>
 
   <div class="card">
-    <div class="card-title"><span>Nodos del enjambre</span><span class="mono muted" id="nodesMeta" style="font-size:11px">WS /ws/node</span></div>
+    <div class="card-title"><span id="lblNodesTitle">Swarm nodes</span><span class="mono muted" id="nodesMeta" style="font-size:11px">WS /ws/node</span></div>
     <table>
-      <thead><tr><th>Nodo</th><th>Estado</th><th>OS / IP</th><th>GPU</th><th>Modelos</th><th>Reqs</th><th style="text-align:right">Acción</th></tr></thead>
-      <tbody id="nodesBody"><tr><td colspan="7" class="muted">Ningún nodo conectado todavía.</td></tr></tbody>
+      <thead><tr><th id="thNNode">Node</th><th id="thNState">Status</th><th>OS / IP</th><th>GPU</th><th id="thNModels">Models</th><th>Reqs</th><th style="text-align:right" id="thNAction">Action</th></tr></thead>
+      <tbody id="nodesBody"><tr><td colspan="7" class="muted" id="emptyNodes">No nodes connected yet.</td></tr></tbody>
     </table>
   </div>
 
   <div class="card">
-    <div class="card-title"><span>Auditoría reciente</span><span class="mono muted" id="auditMeta" style="font-size:11px">--</span></div>
+    <div class="card-title"><span id="lblAuditTitle">Recent audit</span><span class="mono muted" id="auditMeta" style="font-size:11px">--</span></div>
     <table>
-      <thead><tr><th>Hora</th><th>Evento</th><th>Detalle</th></tr></thead>
-      <tbody id="auditBody"><tr><td colspan="3" class="muted">Sin eventos.</td></tr></tbody>
+      <thead><tr><th id="thATime">Time</th><th id="thAEvt">Event</th><th id="thADetail">Detail</th></tr></thead>
+      <tbody id="auditBody"><tr><td colspan="3" class="muted" id="emptyAudit">No events.</td></tr></tbody>
     </table>
   </div>
 </div>
 <script>
+  const I18N = {
+    es: {
+      key_ph: 'HUB_API_KEY (si aplica)', save_key: 'Guardar key',
+      k_online: 'Nodos online', k_pending: 'Pendientes', k_models: 'Modelos', k_reqs: 'Peticiones',
+      pend_title: 'Solicitudes pendientes de adhesión', pend_empty: 'Sin solicitudes pendientes.',
+      nodes_title: 'Nodos del enjambre', nodes_empty: 'Ningún nodo conectado todavía.',
+      audit_title: 'Auditoría reciente', audit_empty: 'Sin eventos.',
+      th_node: 'Nodo', th_models: 'Modelos', th_dec: 'Decisión', th_state: 'Estado',
+      th_action: 'Acción', th_time: 'Hora', th_evt: 'Evento', th_detail: 'Detalle',
+      approve: 'Aprobar', reject: 'Rechazar', revoke: 'Revocar',
+      pending_pill: (n) => `${n} pendiente(s)`,
+      auth_err: 'Introduce una HUB_API_KEY válida arriba para ver y gestionar nodos.',
+      err_http: (s) => `Error ${s}`,
+    },
+    en: {
+      key_ph: 'HUB_API_KEY (if set)', save_key: 'Save key',
+      k_online: 'Nodes online', k_pending: 'Pending', k_models: 'Models', k_reqs: 'Requests',
+      pend_title: 'Pending join requests', pend_empty: 'No pending requests.',
+      nodes_title: 'Swarm nodes', nodes_empty: 'No nodes connected yet.',
+      audit_title: 'Recent audit', audit_empty: 'No events.',
+      th_node: 'Node', th_models: 'Models', th_dec: 'Decision', th_state: 'Status',
+      th_action: 'Action', th_time: 'Time', th_evt: 'Event', th_detail: 'Detail',
+      approve: 'Approve', reject: 'Reject', revoke: 'Revoke',
+      pending_pill: (n) => `${n} pending`,
+      auth_err: 'Enter a valid HUB_API_KEY above to view and manage nodes.',
+      err_http: (s) => `Error ${s}`,
+    },
+  };
+  let lang = localStorage.getItem('slickhub_hub_lang') || ((navigator.language || '').toLowerCase().startsWith('es') ? 'es' : 'en');
+  function t() { return I18N[lang] || I18N.en; }
+  function applyLang() {
+    const d = t();
+    document.documentElement.lang = lang;
+    document.getElementById('btnLang').textContent = lang.toUpperCase();
+    document.getElementById('apiKeyInput').placeholder = d.key_ph;
+    document.getElementById('btnSaveKey').textContent = d.save_key;
+    document.getElementById('lblKOnline').textContent = d.k_online;
+    document.getElementById('lblKPending').textContent = d.k_pending;
+    document.getElementById('lblKModels').textContent = d.k_models;
+    document.getElementById('lblKReqs').textContent = d.k_reqs;
+    document.getElementById('lblPendTitle').textContent = d.pend_title;
+    document.getElementById('lblNodesTitle').textContent = d.nodes_title;
+    document.getElementById('lblAuditTitle').textContent = d.audit_title;
+    document.getElementById('thPNode').textContent = d.th_node;
+    document.getElementById('thPModels').textContent = d.th_models;
+    document.getElementById('thPDec').textContent = d.th_dec;
+    document.getElementById('thNNode').textContent = d.th_node;
+    document.getElementById('thNState').textContent = d.th_state;
+    document.getElementById('thNModels').textContent = d.th_models;
+    document.getElementById('thNAction').textContent = d.th_action;
+    document.getElementById('thATime').textContent = d.th_time;
+    document.getElementById('thAEvt').textContent = d.th_evt;
+    document.getElementById('thADetail').textContent = d.th_detail;
+  }
+  function toggleLang() {
+    lang = lang === 'es' ? 'en' : 'es';
+    localStorage.setItem('slickhub_hub_lang', lang);
+    applyLang();
+    refresh();
+  }
   const keyEl = document.getElementById('apiKeyInput');
   keyEl.value = localStorage.getItem('slickhub_hub_api_key') || '';
+  applyLang();
   function saveKey() { localStorage.setItem('slickhub_hub_api_key', keyEl.value.trim()); refresh(); }
   function hdrs() {
     const k = (localStorage.getItem('slickhub_hub_api_key') || '').trim();
@@ -293,7 +355,7 @@ _DASHBOARD_HTML = """<!doctype html>
   function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
   async function decide(id, action) {
     const r = await fetch(`/api/nodes/${encodeURIComponent(id)}/${action}`, { method: 'POST', headers: hdrs() });
-    if (!r.ok) showErr(`Error ${r.status}`);
+    if (!r.ok) showErr(t().err_http(r.status));
     refresh();
   }
   function showErr(m) {
@@ -302,13 +364,14 @@ _DASHBOARD_HTML = """<!doctype html>
     b.textContent = m || '';
   }
   async function refresh() {
+    const d = t();
     try {
       const [nRes, aRes] = await Promise.all([
         fetch('/api/nodes', { headers: hdrs() }),
         fetch('/api/audit?limit=40', { headers: hdrs() }),
       ]);
-      if (nRes.status === 401) { showErr('Introduce una HUB_API_KEY válida arriba para ver y gestionar nodos.'); return; }
-      if (!nRes.ok) { showErr(`HTTP ${nRes.status}`); return; }
+      if (nRes.status === 401) { showErr(d.auth_err); return; }
+      if (!nRes.ok) { showErr(d.err_http(nRes.status)); return; }
       showErr('');
       const nd = await nRes.json();
       const ad = aRes.ok ? await aRes.json() : { events: [] };
@@ -322,7 +385,7 @@ _DASHBOARD_HTML = """<!doctype html>
       document.getElementById('kReqs').textContent = reqsCount;
       document.getElementById('pendBadge').textContent = pending.length;
       const hdr = document.getElementById('hdrStatus');
-      hdr.textContent = pending.length ? `${pending.length} pendiente(s)` : `${online.length} online`;
+      hdr.textContent = pending.length ? d.pending_pill(pending.length) : `${online.length} online`;
       hdr.className = 'pill' + (pending.length ? ' warn' : '');
 
       const pb = document.getElementById('pendingBody');
@@ -333,10 +396,10 @@ _DASHBOARD_HTML = """<!doctype html>
         <td class="mono muted">${esc(p.gpu?.name || '--')}</td>
         <td class="mono">${p.models_count || 0}</td>
         <td style="text-align:right">
-          <button class="ok" onclick="decide(${JSON.stringify(p.id)},'approve')">Aprobar</button>
-          <button class="danger" onclick="decide(${JSON.stringify(p.id)},'reject')">Rechazar</button>
+          <button class="ok" onclick="decide(${JSON.stringify(p.id)},'approve')">${esc(d.approve)}</button>
+          <button class="danger" onclick="decide(${JSON.stringify(p.id)},'reject')">${esc(d.reject)}</button>
         </td>
-      </tr>`).join('') : '<tr><td colspan="6" class="muted">Sin solicitudes pendientes.</td></tr>';
+      </tr>`).join('') : `<tr><td colspan="6" class="muted">${esc(d.pend_empty)}</td></tr>`;
 
       const allNodes = nd.nodes || [];
       const nb = document.getElementById('nodesBody');
@@ -349,9 +412,9 @@ _DASHBOARD_HTML = """<!doctype html>
           <td class="mono muted">${esc(n.gpu?.name || '--')}</td>
           <td class="mono" title="${esc((n.models || []).map(m => m.id).join(', '))}">${esc(mlist || '--')}</td>
           <td class="mono">${n.requests_served || 0}</td>
-          <td style="text-align:right"><button class="danger" onclick="decide(${JSON.stringify(n.id)},'revoke')">Revocar</button></td>
+          <td style="text-align:right"><button class="danger" onclick="decide(${JSON.stringify(n.id)},'revoke')">${esc(d.revoke)}</button></td>
         </tr>`;
-      }).join('') : '<tr><td colspan="7" class="muted">Ningún nodo conectado todavía.</td></tr>';
+      }).join('') : `<tr><td colspan="7" class="muted">${esc(d.nodes_empty)}</td></tr>`;
 
       const ab = document.getElementById('auditBody');
       const evts = ad.events || [];
@@ -361,7 +424,7 @@ _DASHBOARD_HTML = """<!doctype html>
         const { ts: _t, event, ...rest } = e;
         const cls = event.includes('fail') || event.includes('reject') || event.includes('revoke') ? 'err' : (event.includes('pending') ? 'warn' : 'ok');
         return `<tr><td class="mono muted">${esc(ts)}</td><td><span class="badge ${cls}">${esc(event)}</span></td><td class="mono muted" style="font-size:11px">${esc(JSON.stringify(rest))}</td></tr>`;
-      }).join('') : '<tr><td colspan="3" class="muted">Sin eventos.</td></tr>';
+      }).join('') : `<tr><td colspan="3" class="muted">${esc(d.audit_empty)}</td></tr>`;
     } catch (e) { showErr(e.message); }
   }
   refresh();
