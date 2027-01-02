@@ -44,17 +44,30 @@ for f in "${DATA_DIR}/config.yaml" "${DATA_DIR}/hindsight/config.json"; do
   fi
 done
 
-# Sync WIZZA_API_KEY from deploy/central-hub/.env when config.yaml references it
+# Sync WIZZA_API_KEY and MCP slickhub_swarm Authorization header from deploy/central-hub/.env
 if [[ -f "${DATA_DIR}/config.yaml" && -f "${SCRIPT_DIR}/.env" ]]; then
+  HUB_KEY="$(grep -E '^HUB_API_KEY=' "${SCRIPT_DIR}/.env" | head -n1 | cut -d= -f2- || true)"
   if grep -q 'WIZZA_API_KEY' "${DATA_DIR}/config.yaml"; then
     touch "${DATA_DIR}/.env"
-    if ! grep -qE '^WIZZA_API_KEY=.+' "${DATA_DIR}/.env"; then
-      HUB_KEY="$(grep -E '^HUB_API_KEY=' "${SCRIPT_DIR}/.env" | head -n1 | cut -d= -f2- || true)"
-      if [[ -n "${HUB_KEY}" ]]; then
-        echo "==> Setting WIZZA_API_KEY in hermes-data/.env from HUB_API_KEY"
-        printf '\nWIZZA_API_KEY=%s\n' "${HUB_KEY}" >> "${DATA_DIR}/.env"
-      fi
+    if ! grep -qE '^WIZZA_API_KEY=.+' "${DATA_DIR}/.env" && [[ -n "${HUB_KEY}" ]]; then
+      echo "==> Setting WIZZA_API_KEY in hermes-data/.env from HUB_API_KEY"
+      printf '\nWIZZA_API_KEY=%s\n' "${HUB_KEY}" >> "${DATA_DIR}/.env"
     fi
+  fi
+  if [[ -n "${HUB_KEY}" ]] && grep -q 'http://slickhub-hub:8765/mcp' "${DATA_DIR}/config.yaml"; then
+    HUB_KEY="${HUB_KEY}" CONFIG_PATH="${DATA_DIR}/config.yaml" python3 - <<'PY'
+import os
+from pathlib import Path
+
+key = os.environ["HUB_KEY"].strip()
+p = Path(os.environ["CONFIG_PATH"])
+txt = p.read_text(encoding="utf-8")
+target = 'url: "http://slickhub-hub:8765/mcp"'
+if target in txt and f'{target}\n    headers:' not in txt:
+    repl = f'{target}\n    headers:\n      Authorization: "Bearer {key}"'
+    p.write_text(txt.replace(target, repl, 1), encoding="utf-8")
+    print("==> Added Authorization header for MCP server 'slickhub_swarm'")
+PY
   fi
 fi
 
