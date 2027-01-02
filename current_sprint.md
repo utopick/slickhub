@@ -58,6 +58,10 @@ Resumen actualizado de lo completado y lo pendiente entre **Sprint 2** y **Sprin
 - [ ] **Control de usuarios en el Hub Central (`user` / `password` / CAPTCHA)**
   - Autenticación del frontal web del Hub Central con usuario, contraseña (hash seguro) y CAPTCHA anti-bot en el login, al estilo de `mainframe` / `family-forge`.
   - Sesiones protegidas con expiración y cierre de sesión (en sustitución o complemento al pegado manual de `HUB_API_KEY`).
+- [ ] **Tab `Hermes` embebida (iframe) en los nodos**
+  - Mostrar la Webapp de Hermes directamente dentro de una tab en la app de cada nodo (Tauri / navegador) sin salir a otra ventana.
+  - En modo `branch`, apuntar automáticamente a `http://<hub-host>:9120` (configurable); en modo `Standalone`/`Ad-hoc`, apuntar al Hermes local (`http://127.0.0.1:9120`).
+  - Manejar aviso claro y botón *Abrir en navegador* si el servidor remoto bloquea framing (`X-Frame-Options` / CSP) o si es HTTP mixto.
 
 ---
 
