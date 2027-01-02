@@ -293,6 +293,7 @@ _DASHBOARD_HTML = """<!doctype html>
   <button class="tab active" data-htab="swarm" onclick="setTab('swarm')" id="tabSwarm">Swarm Map</button>
   <button class="tab" data-htab="traffic" onclick="setTab('traffic')" id="tabTraffic">Traffic Monitor</button>
   <button class="tab" data-htab="nodes" onclick="setTab('nodes')" id="tabNodes">Nodes &amp; Network</button>
+  <button class="tab" data-htab="mcp" onclick="setTab('mcp')" id="tabMcp">MCP</button>
   <button class="tab" data-htab="security" onclick="setTab('security')" id="tabSecurity">Flags &amp; Audit</button>
 </nav>
 <div class="wrap">
@@ -368,6 +369,34 @@ _DASHBOARD_HTML = """<!doctype html>
     </div>
   </div>
 
+  <div class="pane" id="hpane-mcp">
+    <div class="card">
+      <div class="card-title"><span id="lblMcpTitle">MCP Server (StreamableHTTP · JSON-RPC 2.0)</span><span class="badge ok" id="mcpBadge">/mcp</span></div>
+      <div class="row" style="justify-content:space-between;flex-wrap:wrap;margin-bottom:10px">
+        <div class="mono" style="font-size:12px"><span class="muted" id="lblMcpEndpoint">Endpoint:</span> <b id="mcpUrlTxt">/mcp</b></div>
+        <div class="row">
+          <button onclick="mcpTestInfo()" id="btnMcpInfo">Test GET /mcp</button>
+          <button class="ok" onclick="mcpListModels()" id="btnMcpList">Run swarm_list_models</button>
+        </div>
+      </div>
+      <pre class="mono" id="mcpOut" style="background:var(--deep);border:1px solid var(--border);border-radius:7px;padding:10px;font-size:11px;max-height:220px;overflow:auto;white-space:pre-wrap;color:var(--muted)">--</pre>
+    </div>
+    <div class="card">
+      <div class="card-title"><span id="lblMcpTools">Available tools</span><span class="mono muted" style="font-size:11px">2</span></div>
+      <table>
+        <thead><tr><th>Tool</th><th id="thMcpDesc">Description</th></tr></thead>
+        <tbody>
+          <tr><td class="mono"><b>swarm_list_models</b></td><td class="muted" id="mcpToolListDesc">Live catalog of online/offline Swarm nodes and models.</td></tr>
+          <tr><td class="mono"><b>swarm_ask</b></td><td class="muted" id="mcpToolAskDesc">Send a one-shot prompt to any model in the Swarm (e.g. reviewer role).</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="card">
+      <div class="card-title"><span id="lblMcpCfg">Hermes configuration snippet</span><button onclick="mcpCopyCfg()" id="btnMcpCopy">Copy YAML</button></div>
+      <pre class="mono" id="mcpCfgPre" style="background:var(--deep);border:1px solid var(--border);border-radius:7px;padding:10px;font-size:11.5px;overflow:auto"></pre>
+    </div>
+  </div>
+
   <div class="pane" id="hpane-security">
     <div class="card">
       <div class="card-title"><span id="lblAuditTitle">Recent audit &amp; flags</span><span class="mono muted" id="auditMeta" style="font-size:11px">--</span></div>
@@ -381,7 +410,13 @@ _DASHBOARD_HTML = """<!doctype html>
 <script>
   const I18N = {
     es: {
-      tab_nodes: 'Red y Nodos', tab_swarm: 'Mapa Swarm', tab_traffic: 'Monitor Tráfico', tab_security: 'Flags y Auditoría',
+      tab_nodes: 'Red y Nodos', tab_swarm: 'Mapa Swarm', tab_traffic: 'Monitor Tráfico', tab_mcp: 'MCP', tab_security: 'Flags y Auditoría',
+      mcp_title: 'Servidor MCP (StreamableHTTP · JSON-RPC 2.0)', mcp_endpoint: 'Endpoint:',
+      mcp_info_btn: 'Probar GET /mcp', mcp_list_btn: 'Ejecutar swarm_list_models',
+      mcp_tools: 'Herramientas disponibles', mcp_desc: 'Descripción',
+      mcp_list_desc: 'Catálogo en vivo de nodos y modelos online/offline del Swarm.',
+      mcp_ask_desc: 'Envía un prompt puntual a cualquier modelo del Swarm (p. ej. rol reviewer).',
+      mcp_cfg: 'Snippet de configuración para Hermes', mcp_copy: 'Copiar YAML', mcp_copied: 'Copiado',
       hex_title: 'Mapa hexagonal del Swarm', insp_title: 'Inspector táctico', traffic_title: 'Monitor gráfico de conexiones en vivo',
       feed_title: 'Actividad reciente', traffic_empty: 'Sin tráfico registrado todavía.',
       swarm_models: 'Modelos agregados del Swarm (/v1/models)', swarm_empty: 'Sin modelos online.',
@@ -399,7 +434,13 @@ _DASHBOARD_HTML = """<!doctype html>
       err_http: (s) => `Error ${s}`,
     },
     en: {
-      tab_nodes: 'Nodes & Network', tab_swarm: 'Swarm Map', tab_traffic: 'Traffic Monitor', tab_security: 'Flags & Audit',
+      tab_nodes: 'Nodes & Network', tab_swarm: 'Swarm Map', tab_traffic: 'Traffic Monitor', tab_mcp: 'MCP', tab_security: 'Flags & Audit',
+      mcp_title: 'MCP Server (StreamableHTTP · JSON-RPC 2.0)', mcp_endpoint: 'Endpoint:',
+      mcp_info_btn: 'Test GET /mcp', mcp_list_btn: 'Run swarm_list_models',
+      mcp_tools: 'Available tools', mcp_desc: 'Description',
+      mcp_list_desc: 'Live catalog of online/offline Swarm nodes and models.',
+      mcp_ask_desc: 'Send a one-shot prompt to any model in the Swarm (e.g. reviewer role).',
+      mcp_cfg: 'Hermes configuration snippet', mcp_copy: 'Copy YAML', mcp_copied: 'Copied',
       hex_title: 'Swarm hexagonal map', insp_title: 'Tactical inspector', traffic_title: 'Live graphical connection monitor',
       feed_title: 'Recent activity', traffic_empty: 'No traffic recorded yet.',
       swarm_models: 'Aggregated Swarm models (/v1/models)', swarm_empty: 'No models online.',
@@ -428,9 +469,24 @@ _DASHBOARD_HTML = """<!doctype html>
     const d = t();
     document.documentElement.lang = lang;
     document.getElementById('tabNodes').textContent = d.tab_nodes;
+    document.getElementById('tabMcp').textContent = d.tab_mcp;
     document.getElementById('tabSwarm').textContent = d.tab_swarm;
     document.getElementById('tabTraffic').textContent = d.tab_traffic;
     document.getElementById('tabSecurity').textContent = d.tab_security;
+    document.getElementById('lblMcpTitle').textContent = d.mcp_title;
+    document.getElementById('lblMcpEndpoint').textContent = d.mcp_endpoint;
+    document.getElementById('btnMcpInfo').textContent = d.mcp_info_btn;
+    document.getElementById('btnMcpList').textContent = d.mcp_list_btn;
+    document.getElementById('lblMcpTools').textContent = d.mcp_tools;
+    document.getElementById('thMcpDesc').textContent = d.mcp_desc;
+    document.getElementById('mcpToolListDesc').textContent = d.mcp_list_desc;
+    document.getElementById('mcpToolAskDesc').textContent = d.mcp_ask_desc;
+    document.getElementById('lblMcpCfg').textContent = d.mcp_cfg;
+    document.getElementById('btnMcpCopy').textContent = d.mcp_copy;
+    const mcpUrl = location.origin + '/mcp';
+    document.getElementById('mcpUrlTxt').textContent = mcpUrl;
+    document.getElementById('mcpCfgPre').textContent =
+`mcp_servers:\n  slickhub_swarm:\n    url: "${mcpUrl}"\n    timeout: 120\n    headers:\n      Authorization: "Bearer <HUB_API_KEY>"`;
     document.getElementById('lblHexTitle').textContent = d.hex_title;
     document.getElementById('lblInspTitle').textContent = d.insp_title;
     document.getElementById('lblTrafficTitle').textContent = d.traffic_title;
@@ -666,6 +722,43 @@ _DASHBOARD_HTML = """<!doctype html>
       const cls = e.action === 'block' ? 'err' : (e.action === 'flag' ? 'warn' : 'ok');
       return `<div class="feed-item"><div class="row" style="justify-content:space-between"><span class="mono">${esc(e.ip)}</span><span class="badge ${cls}">${esc(e.action.toUpperCase())}</span></div><div class="mono muted" style="font-size:10.5px;margin-top:2px">${esc(ts)} · ${esc(e.target)}</div></div>`;
     }).join('') : `<div class="muted" style="font-size:12px">${esc(d.traffic_empty)}</div>`;
+  }
+  async function mcpTestInfo() {
+    const out = document.getElementById('mcpOut');
+    const b = document.getElementById('mcpBadge');
+    try {
+      const r = await fetch('/mcp', { headers: headers() });
+      const txt = await r.text();
+      b.className = 'badge ' + (r.ok ? 'ok' : 'err');
+      b.textContent = r.ok ? 'OK · ' + r.status : 'ERR · ' + r.status;
+      out.style.color = r.ok ? 'var(--text)' : 'var(--red)';
+      out.textContent = txt;
+    } catch (e) { out.style.color = 'var(--red)'; out.textContent = e.message; }
+  }
+  async function mcpListModels() {
+    const out = document.getElementById('mcpOut');
+    const b = document.getElementById('mcpBadge');
+    try {
+      const r = await fetch('/mcp', {
+        method: 'POST',
+        headers: { ...headers(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'swarm_list_models', arguments: { include_offline: true } } }),
+      });
+      const txt = await r.text();
+      b.className = 'badge ' + (r.ok ? 'ok' : 'err');
+      b.textContent = r.ok ? 'OK · ' + r.status : 'ERR · ' + r.status;
+      out.style.color = r.ok ? 'var(--text)' : 'var(--red)';
+      try {
+        const j = JSON.parse(txt);
+        out.textContent = j.result?.content?.[0]?.text || JSON.stringify(j, null, 2);
+      } catch { out.textContent = txt; }
+    } catch (e) { out.style.color = 'var(--red)'; out.textContent = e.message; }
+  }
+  function mcpCopyCfg() {
+    navigator.clipboard?.writeText(document.getElementById('mcpCfgPre').textContent || '');
+    const btn = document.getElementById('btnMcpCopy');
+    btn.textContent = t().mcp_copied;
+    setTimeout(() => { btn.textContent = t().mcp_copy; }, 1400);
   }
   refresh();
   setInterval(refresh, 2000);
