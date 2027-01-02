@@ -30,6 +30,18 @@ def test_selects_fitting_local_gguf_and_avoids_running_or_wizza_engine() -> None
     ) is None
 
 
+def test_profile_changes_size_tradeoff_within_same_fit_tier() -> None:
+    models = [
+        {"name": "small.gguf", "path": "/small.gguf", "ext": ".gguf", "size_bytes": 2 * 1024**3, "loadable": True},
+        {"name": "large.gguf", "path": "/large.gguf", "ext": ".gguf", "size_bytes": 6 * 1024**3, "loadable": True},
+    ]
+    hw = {"gpu_arch": {"arch": "ada", "label": "Ada"}, "vram_gb": 12, "ram_gb": 32}
+    speed = select_node_model(models, hw, {"llama-server"}, set(), [], "speed")
+    accuracy = select_node_model(models, hw, {"llama-server"}, set(), [], "accuracy")
+    assert speed and speed["model"] == "small.gguf"
+    assert accuracy and accuracy["model"] == "large.gguf"
+
+
 def test_no_safe_engine_means_no_start() -> None:
     assert select_node_model(
         [{"name": "x.gguf", "path": "/x.gguf", "ext": ".gguf", "size_bytes": 2 * 1024**3, "loadable": True}],

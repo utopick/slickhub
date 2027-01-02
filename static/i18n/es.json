@@ -1033,6 +1033,7 @@
     "stage3_desc": "Elige un modelo completo que ya esté en disco. Las descargas reanudables están en Modelos.",
     "prepare": "Preparar motor y modelo",
     "open_catalog": "Abrir catálogo de modelos",
+    "scout": "Buscar recomendaciones nuevas",
     "stage4": "4 · Probar que responde",
     "stage4_desc": "Cuando el motor esté listo, envía una pregunta corta y sincroniza los agentes.",
     "prompt_ph": "Haz una pregunta corta",

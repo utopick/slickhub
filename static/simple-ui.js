@@ -8,7 +8,7 @@
       noModel: 'No compatible complete model is installed yet. Open Models to download one, then return here.',
       choose: 'Choose a complete local model', ready: 'Ready', loading: 'Checking this computer…', noLoaded: 'No loaded model is answering yet. Start the engine and try again.',
       prepared: 'Engine preparation started. Continue to the quick test when it is ready.', syncDone: 'Sync requests completed: ', error: 'Could not complete the step: ',
-      testWait: 'Testing…', profileSaved: 'Profile saved.',
+      testWait: 'Testing…', profileSaved: 'Profile saved.', preparing: 'Preparing engine…', scouting: 'Checking Hugging Face and Reddit…', quickLoad: 'Quick Load', downloading: 'Downloading and preparing…', cacheLabel: 'Cached',
     },
     es: {
       stage1: '1 · Revisar el equipo', stage2: '2 · Elegir perfil', stage3: '3 · Preparar el modelo', stage4: '4 · Probar el modelo',
@@ -16,13 +16,14 @@
       noModel: 'Todavía no hay un modelo completo compatible instalado. Abre Modelos, descarga uno y vuelve aquí.',
       choose: 'Elige un modelo local completo', ready: 'Listo', loading: 'Comprobando este equipo…', noLoaded: 'Todavía no responde ningún modelo cargado. Inicia el motor y vuelve a probar.',
       prepared: 'Se inició la preparación del motor. Continúa a la prueba cuando esté listo.', syncDone: 'Solicitudes de sincronización terminadas: ', error: 'No se pudo completar el paso: ',
-      testWait: 'Probando…', profileSaved: 'Perfil guardado.',
+      testWait: 'Probando…', profileSaved: 'Perfil guardado.', preparing: 'Preparando el motor…', scouting: 'Buscando en Hugging Face y Reddit…', quickLoad: 'Carga rápida', downloading: 'Descargando y preparando…', cacheLabel: 'En caché',
     },
   };
   const profileNames = { speed: { en: 'Speed', es: 'Velocidad' }, balanced: { en: 'Balanced', es: 'Equilibrio' }, accuracy: { en: 'Accuracy', es: 'Precisión' } };
   let status = null;
   let step = 1;
-  let profile = localStorage.getItem('slickhub_onboarding_profile') || 'balanced';
+  const storedProfile = localStorage.getItem('slickhub_onboarding_profile');
+  let profile = ['speed', 'balanced', 'accuracy'].includes(storedProfile) ? storedProfile : 'balanced';
   let currentLang = '';
   const lang = () => document.documentElement.lang === 'es' ? 'es' : 'en';
   const text = (key) => (dict[lang()] || dict.en)[key];
@@ -56,6 +57,51 @@
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.detail || `HTTP ${response.status}`);
     return data;
+  }
+  function renderScout(items) {
+    const list = $('simpleScoutList');
+    list.replaceChildren();
+    for (const suggestion of items || []) {
+      const row = document.createElement('div'); row.className = 'simple-scout-item';
+      const label = document.createElement('span');
+      label.textContent = `${suggestion.repo} · ${suggestion.filename} · ${suggestion.size_human}${suggestion.reddit_mentions ? ` · Reddit ${suggestion.reddit_mentions}` : ''}`;
+      const button = document.createElement('button'); button.className = 'sm primary'; button.textContent = text('quickLoad');
+      button.addEventListener('click', () => quickLoad(suggestion));
+      row.append(label, button); list.append(row);
+    }
+  }
+  async function scout() {
+    $('simpleScoutStatus').textContent = text('scouting');
+    try {
+      const result = await json('/api/scout');
+      renderScout(result.suggestions || []);
+      $('simpleScoutStatus').textContent = result.error || `${(result.suggestions || []).length} · ${result.cached ? text('cacheLabel') : 'HF + Reddit'}`;
+    } catch (error) { $('simpleScoutStatus').textContent = `${text('error')}${error.message}`; }
+  }
+  const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  async function quickLoad(suggestion) {
+    $('simpleScoutStatus').textContent = text('downloading');
+    try {
+      const started = await json('/api/quick-load', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(suggestion) });
+      let job = started.job;
+      while (job && !['completed', 'error'].includes(job.status)) {
+        const dl = job.download;
+        const progress = dl ? ` · ${dl.pct || 0}% (${dl.downloaded_human || '0 B'} / ${dl.total_human || '?'})` : '';
+        $('simpleScoutStatus').textContent = `${text('downloading')} · ${job.status}${progress}`;
+        await delay(2500);
+        job = (await json(`/api/quick-load/${encodeURIComponent(job.id)}`)).job;
+      }
+      if (job?.status === 'completed') {
+        const failedSync = Object.entries(job.sync || {}).filter(([, result]) => !result?.ok).map(([name]) => name);
+        $('simpleScoutStatus').textContent = failedSync.length
+          ? (lang() === 'es' ? `Modelo preparado; falló la sincronización de ${failedSync.join(', ')}.` : `Model prepared; ${failedSync.join(', ')} sync failed.`)
+          : (lang() === 'es' ? 'Modelo preparado y agentes sincronizados.' : 'Model prepared and agents synced.');
+        showStep(4);
+        await refresh();
+      } else {
+        $('simpleScoutStatus').textContent = `${text('error')}${job?.error || 'Quick Load failed'}`;
+      }
+    } catch (error) { $('simpleScoutStatus').textContent = `${text('error')}${error.message}`; }
   }
   function renderResources() {
     if (!status) return;
@@ -111,6 +157,17 @@
       await refresh();
     } catch (error) { $('simpleMessage').textContent = `${text('error')}${error.message}`; }
   }
+  async function waitForPrepare(jobId) {
+    while (true) {
+      await delay(2000);
+      const current = await json(`/api/onboarding/status?profile=${encodeURIComponent(profile)}`);
+      const job = current.prepare;
+      if (!job || job.id !== jobId) continue;
+      $('simpleMessage').textContent = `${text('preparing')} · ${job.status}`;
+      if (job.status === 'ready') return job;
+      if (job.status === 'error') throw new Error(job.error || 'Preparation failed');
+    }
+  }
   async function prepare() {
     const select = $('simpleModelSelect');
     const modelPath = select.value;
@@ -119,8 +176,9 @@
     $('simpleMessage').textContent = text('loading');
     try {
       const result = await json('/api/onboarding/prepare', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ engine, model_path: modelPath }) });
-      $('simpleMessage').textContent = result.action === 'engine_install_started'
-        ? (lang() === 'es' ? 'La instalación del motor se inició. Espera a que termine y vuelve a preparar.' : 'Engine installation started. Wait for it to finish, then prepare again.')
+      const prepared = result.job?.id ? await waitForPrepare(result.job.id) : null;
+      $('simpleMessage').textContent = prepared?.action === 'kept_running'
+        ? (lang() === 'es' ? 'El motor ya estaba activo; no se reinició ni se cambió su modelo.' : 'The engine was already running; its model was left unchanged.')
         : text('prepared');
       showStep(4);
     } catch (error) { $('simpleMessage').textContent = `${text('error')}${error.message}`; }
@@ -141,18 +199,19 @@
       json('/api/hermes/sync-models', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }),
       json('/api/pi/sync-models', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }),
     ]);
-    $('simpleMessage').textContent = text('syncDone') + results.map((item) => item.status === 'fulfilled' ? 'OK' : 'ERR').join(' · ');
+    $('simpleMessage').textContent = text('syncDone') + results.map((item) => item.status === 'fulfilled' && item.value?.ok !== false ? 'OK' : 'ERR').join(' · ');
   }
   function init() {
     $('btnSimpleMode').addEventListener('click', () => mode(!document.body.classList.contains('simple-mode')));
     $('btnSimpleRefresh').addEventListener('click', refresh);
     $('simpleScan').addEventListener('click', refresh);
     $('simpleBack').addEventListener('click', () => showStep(step - 1));
-    $('simpleNext').addEventListener('click', () => showStep(step + 1));
+    $('simpleNext').addEventListener('click', () => step === 3 ? prepare() : showStep(step + 1));
     $('simplePrepare').addEventListener('click', prepare);
     $('simpleTest').addEventListener('click', quickTest);
     $('simpleSync').addEventListener('click', syncAgents);
     $('simpleOpenCatalog').addEventListener('click', () => { mode(false); if (typeof window.switchTab === 'function') window.switchTab('models'); });
+    $('simpleScout').addEventListener('click', scout);
     document.querySelectorAll('[data-profile]').forEach((button) => button.addEventListener('click', () => selectProfile(button.dataset.profile)));
     $('simpleModelSelect').addEventListener('change', () => {
       const model = (status?.models || []).find((item) => item.path === $('simpleModelSelect').value);

@@ -1033,6 +1033,7 @@
     "stage3_desc": "Choose a complete model already on disk. Resumable downloads are in Models.",
     "prepare": "Prepare engine and model",
     "open_catalog": "Open model catalog",
+    "scout": "Find new recommendations",
     "stage4": "4 · Check that it answers",
     "stage4_desc": "When the engine is ready, send a short prompt and sync your agents.",
     "prompt_ph": "Ask a short question",

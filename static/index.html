@@ -1005,6 +1005,9 @@
     .simple-profiles button span { color:var(--muted); font-size:11px; }
     .simple-profiles button.selected { border-color:var(--mint); color:var(--mint); }
     .simple-nav { margin-top:auto; padding-top:10px; border-top:1px solid var(--border); }
+    .simple-scout-list { display:grid; gap:7px; }
+    .simple-scout-item { display:flex; align-items:center; justify-content:space-between; gap:8px; border:1px solid var(--border); border-radius:var(--radius-sm); padding:8px; background:var(--bg-deep); }
+    .simple-scout-item span { min-width:0; overflow-wrap:anywhere; }
     #simpleOutput { min-height:90px; max-height:220px; overflow:auto; white-space:pre-wrap; }
     #page-simple textarea { width:100%; resize:vertical; }
     body.simple-mode .header-nav { display:none; }
@@ -1100,6 +1103,8 @@
           <div id="simpleModelInfo" class="muted"></div>
           <button class="primary" id="simplePrepare" data-i18n="simple.prepare">Preparar motor y modelo</button>
           <button class="sm" id="simpleOpenCatalog" data-i18n="simple.open_catalog">Abrir catálogo</button>
+          <div class="row"><button class="sm" id="simpleScout" data-i18n="simple.scout">Buscar recomendaciones nuevas</button><span id="simpleScoutStatus" class="muted"></span></div>
+          <div id="simpleScoutList" class="simple-scout-list"></div>
         </section>
         <section class="simple-stage" data-simple-stage="4" hidden>
           <h3 data-i18n="simple.stage4">4 · Probar que responde</h3>
@@ -3211,7 +3216,7 @@ hermes gateway run      # prueba en vivo (o arráncalo desde Motores)</pre>
     }
 
     /* ===== Navegación por pestañas (localStorage + Alt+1..8) ===== */
-    const TAB_ORDER = ['panel', 'engines', 'models', 'swarm', 'traffic', 'history', 'bench', 'gpu', 'settings'];
+    const TAB_ORDER = ['panel', 'engines', 'models', 'swarm', 'traffic', 'history', 'bench', 'gpu', 'settings', 'hermes-web'];
     let activeTab = 'panel';
     function switchTab(name) {
       if (!TAB_ORDER.includes(name)) name = 'panel';

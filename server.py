@@ -13,6 +13,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 from typing import Any
 
 import httpx
@@ -32,6 +33,7 @@ from core.adapters.os import get_os_adapter
 from core.adapters.os._posix import ALLOWED_HUB_HOSTS, normalize_hub_host
 from core.domain import hardware as hw_domain
 from core.domain.node_model_selection import select_node_model
+from core.adapters.model_scout import scout_models
 from core.domain import proxy_guard
 from core.domain.swarm_mcp import build_swarm_sync_provider
 
@@ -4015,6 +4017,18 @@ _CENTRAL_HUB_CLIENT = CentralHubClient(
 
 
 _NODE_SELECTION_STATE: dict[str, Any] = {"last_status": "", "last_result": None, "last_error": ""}
+_NODE_INFERENCE_ENGINE_IDS = frozenset({
+    "basalt-ada", "basalt-ampere", "strata", "wizza", "qengine", "tempest", "radiance", "ocak",
+    "llama-server", "unsloth", "ollama", "omlx", "splash", "mtplx", "mlx-lm", "mlx-vlm",
+    "vllm", "sglang", "koboldcpp", "lmstudio", "hermes",
+})
+
+
+def _active_inference_engines() -> set[str]:
+    return {eid for eid in _NODE_INFERENCE_ENGINE_IDS if _engine_running_procs(eid)}
+
+_ONBOARDING_PREPARES: dict[str, dict[str, Any]] = {}
+_ONBOARDING_PREPARE_TASKS: dict[str, asyncio.Task[Any]] = {}
 
 
 async def _run_node_auto_selection() -> dict[str, Any]:
@@ -4033,11 +4047,12 @@ async def _run_node_auto_selection() -> dict[str, Any]:
         for model_id in (endpoint.get("loaded_models") or [])
     ]
     safe_engines = {"llama-server", "mlx-lm"}
-    running = {eid for eid in safe_engines if _engine_running_procs(eid)}
+    running_all = _active_inference_engines()
+    running = running_all & safe_engines
     if loaded:
         choice = select_node_model(local_data.get("models", []), hardware, set(), running, loaded, str(cfg.get("node_onboarding_profile") or "balanced"))
-    elif running:
-        choice = {"action": "keep_running", "engine": sorted(running)[0], "model": "", "model_path": ""}
+    elif running_all:
+        choice = {"action": "keep_running", "engine": sorted(running_all)[0], "model": "", "model_path": "", "reason": "A running inference engine is left untouched."}
     else:
         installed = {eid for eid in safe_engines if _find_engine_path(eid)}
         choice = select_node_model(local_data.get("models", []), hardware, installed, running, [], str(cfg.get("node_onboarding_profile") or "balanced"))
@@ -4097,16 +4112,20 @@ async def onboarding_status(profile: str = "balanced") -> dict[str, Any]:
         for model_id in (endpoint.get("loaded_models") or [])
     ]
     safe_engines = {"llama-server", "mlx-lm"}
-    installed = {eid for eid in safe_engines if _find_engine_path(eid)}
-    recommendation = select_node_model(
-        local_data.get("models", []), hardware, installed, set(), loaded, profile,
+    wizard_models = [m for m in local_data.get("models", []) if str(m.get("ext") or "").lower() == ".gguf"]
+    active_engines = _active_inference_engines()
+    recommendation = (
+        select_node_model(wizard_models, hardware, {"llama-server"}, set(), loaded, profile)
+        if loaded else ({"action": "keep_running", "engine": sorted(active_engines)[0], "model": "", "model_path": ""} if active_engines else select_node_model(wizard_models, hardware, {"llama-server"}, set(), [], profile))
     )
+    installed = {eid for eid in safe_engines if _find_engine_path(eid)}
     return {
         "ok": True,
         "profile": profile,
         "hardware": hardware,
-        "models": local_data.get("models", []),
+        "models": wizard_models,
         "recommendation": recommendation,
+        "prepare": next(reversed(_ONBOARDING_PREPARES.values()), None) if _ONBOARDING_PREPARES else None,
         "installed_engines": sorted(installed),
         "download_dir": str(dl_dir),
         "downloads": [_serialize_download(x) for x in _downloads.values()],
@@ -4123,31 +4142,205 @@ async def onboarding_set_profile(req: OnboardingProfileRequest) -> dict[str, Any
     return {"ok": True, "profile": req.profile}
 
 
+async def _onboarding_prepare_worker(job_id: str) -> None:
+    job = _ONBOARDING_PREPARES[job_id]
+    engine = job["engine"]
+    model_path = job["model_path"]
+    try:
+        active_engines = _active_inference_engines()
+        if active_engines and engine not in active_engines:
+            job.update(status="error", action="resource_busy", error=f"Hay motores activos ({', '.join(sorted(active_engines))}); se conservan sin cambios.", updated_at=time.time())
+            return
+        job["status"] = "installing_engine" if not _find_engine_path(engine) else "preparing"
+        if not _find_engine_path(engine):
+            install_status = _install_jobs.get(engine, {}).get("status")
+            if install_status not in {"queued", "installing"}:
+                await engine_install(engine)
+            deadline = time.monotonic() + 1800
+            while time.monotonic() < deadline and not _find_engine_path(engine):
+                install_status = _install_jobs.get(engine, {}).get("status")
+                if install_status == "error":
+                    raise RuntimeError(f"Falló la instalación de {engine}.")
+                await asyncio.sleep(2)
+            if not _find_engine_path(engine):
+                raise TimeoutError(f"La instalación de {engine} sigue pendiente.")
+        if _engine_running_procs(engine):
+            job.update(status="ready", action="kept_running", message="El motor ya estaba activo; no se reinició ni se cambió su modelo.", updated_at=time.time())
+            return
+        cfg = load_config()
+        cfg["llama_model"] = model_path
+        cfg["node_auto_selected_engine"] = engine
+        cfg["node_auto_selected_model"] = model_path
+        save_config(cfg)
+        job["status"] = "launching"
+        launch = await engine_start(engine)
+        job.update(status="ready", launch=launch, updated_at=time.time())
+    except Exception as exc:
+        job.update(status="error", error=str(exc), updated_at=time.time())
+
+
 @app.post("/api/onboarding/prepare")
 async def onboarding_prepare(req: OnboardingPrepareRequest) -> dict[str, Any]:
     engine = req.engine.strip().lower()
     model_path = str(Path(req.model_path).resolve())
-    if engine not in {"llama-server", "mlx-lm"}:
-        raise HTTPException(status_code=400, detail="El asistente solo prepara llama-server o MLX LM.")
+    if engine != "llama-server":
+        raise HTTPException(status_code=400, detail="El asistente prepara modelos GGUF con llama-server; Wizza no se inicia ni se reinicia.")
+    if Path(model_path).suffix.lower() != ".gguf":
+        raise HTTPException(status_code=400, detail="El asistente requiere un archivo GGUF.")
     cfg = load_config()
     local = await asyncio.to_thread(scan_local_models, cfg)
-    allowed = next((m for m in local.get("models", []) if str(Path(str(m.get("path") or "")).resolve()) == model_path and m.get("loadable")), None)
+    allowed = next((m for m in local.get("models", []) if str(Path(str(m.get("path") or "")).resolve()) == model_path and m.get("loadable") and str(m.get("ext") or "").lower() == ".gguf"), None)
     if allowed is None:
-        raise HTTPException(status_code=400, detail="El modelo debe ser un archivo local completo dentro de tus rutas de modelos.")
-    if not _find_engine_path(engine):
-        install = await engine_install(engine)
-        return {"ok": bool(install.get("ok", True)), "action": "engine_install_started", "engine": engine, "model_path": model_path, "engine_install": install}
-    cfg["llama_model" if engine == "llama-server" else "mlx_lm_model"] = model_path
-    cfg["node_auto_selected_engine"] = engine
-    cfg["node_auto_selected_model"] = model_path
-    save_config(cfg)
+        raise HTTPException(status_code=400, detail="El modelo debe ser un archivo GGUF completo dentro de tus rutas locales.")
+    hardware = await asyncio.to_thread(_detect_hw_profile, Path(str(cfg.get("download_dir") or _default_download_dir())))
+    fit = _evaluate_model_fit({**allowed, "formula": "llama-server"}, hardware)
+    if not fit.get("recommended"):
+        raise HTTPException(status_code=400, detail=str(fit.get("reason") or "El modelo no cabe en este equipo."))
+    active_engines = _active_inference_engines()
+    if active_engines and engine not in active_engines:
+        raise HTTPException(status_code=409, detail=f"Resource busy: active engine(s) {', '.join(sorted(active_engines))}; no se instalará ni iniciará otro motor.")
+    job_id = uuid.uuid4().hex[:12]
+    job = {"id": job_id, "status": "queued", "engine": engine, "model_path": model_path, "created_at": time.time()}
+    _ONBOARDING_PREPARES[job_id] = job
+    _ONBOARDING_PREPARE_TASKS[job_id] = asyncio.create_task(_onboarding_prepare_worker(job_id))
+    return {"ok": True, "action": "prepare_started", "job": dict(job)}
+
+
+class QuickLoadRequest(BaseModel):
+    repo: str
+    hf_path: str
+    filename: str
+    url: str
+    expected_size: int
+    engine: str = "llama-server"
+
+
+_QUICK_LOADS: dict[str, dict[str, Any]] = {}
+_QUICK_LOAD_TASKS: dict[str, asyncio.Task[Any]] = {}
+
+
+@app.get("/api/scout")
+async def api_scout(refresh: bool = False) -> dict[str, Any]:
+    cfg = load_config()
+    profile = str(cfg.get("node_onboarding_profile") or "balanced")
+    dl_dir = Path(str(cfg.get("download_dir") or _default_download_dir()))
+    hw = await asyncio.to_thread(_detect_hw_profile, dl_dir)
+    installed = {eid for eid in {"llama-server"} if _find_engine_path(eid)}
+    return await scout_models(hw, installed, DB_DIR / "model_scout_cache.json", profile=profile, refresh=refresh)
+
+
+async def _quick_load_worker(job_id: str) -> None:
+    job = _QUICK_LOADS[job_id]
     try:
-        result = await engine_start(engine)
-        return {"ok": True, "action": "engine_started", "engine": engine, "model_path": model_path, "engine_result": result}
-    except HTTPException as exc:
-        raise exc
+        model_path = str(job.get("local_model_path") or "")
+        if not model_path:
+            job["status"] = "downloading"
+            deadline = time.monotonic() + 24 * 60 * 60
+            while time.monotonic() < deadline:
+                item = _downloads.get(job["download_id"])
+                if item is None:
+                    raise RuntimeError("Descarga no encontrada.")
+                job["download"] = _serialize_download(item)
+                if item.get("status") == "completed":
+                    break
+                if item.get("status") in {"error", "paused", "cancelled"}:
+                    raise RuntimeError(str(item.get("error") or f"Descarga {item.get('status')}"))
+                await asyncio.sleep(1)
+            else:
+                raise TimeoutError("Tiempo de espera agotado para la descarga.")
+            model_path = str(item.get("dest_path") or "")
+        if not model_path or not Path(model_path).is_file():
+            raise RuntimeError("La descarga terminó, pero el archivo no aparece en disco.")
+        job.update(status="preparing", model_path=model_path)
+        active_engines = _active_inference_engines()
+        if active_engines and "llama-server" not in active_engines:
+            raise RuntimeError(f"Resource busy: active engine(s) {', '.join(sorted(active_engines))}; no se instalará ni iniciará llama-server.")
+        if not _find_engine_path("llama-server"):
+            if _install_jobs.get("llama-server", {}).get("status") not in {"queued", "installing"}:
+                await engine_install("llama-server")
+            install_deadline = time.monotonic() + 1800
+            while time.monotonic() < install_deadline and not _find_engine_path("llama-server"):
+                install_status = _install_jobs.get("llama-server", {}).get("status")
+                if install_status == "error":
+                    raise RuntimeError("No se pudo instalar llama-server.")
+                await asyncio.sleep(2)
+            if not _find_engine_path("llama-server"):
+                raise TimeoutError("La instalación de llama-server sigue pendiente.")
+        model_result = await load_model_action(ModelLoadRequest(formula="llama-server", model=Path(model_path).stem, model_path=model_path))
+        job.update(status="syncing", launch=model_result)
+        sync_results: dict[str, Any] = {}
+        for name, sync_fn in (("hermes", sync_hermes_models), ("pi", sync_pi_models)):
+            try:
+                sync_results[name] = await sync_fn(PiSyncRequest())
+            except Exception as exc:
+                sync_results[name] = {"ok": False, "error": str(exc)}
+        job.update(status="completed", sync=sync_results, updated_at=time.time())
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+        job.update(status="error", error=str(exc), updated_at=time.time())
+
+
+@app.post("/api/quick-load")
+async def api_quick_load(req: QuickLoadRequest) -> dict[str, Any]:
+    repo = req.repo.strip().strip("/")
+    hf_path = req.hf_path.strip().lstrip("/")
+    filename = Path(req.filename.strip()).name
+    parsed_url = urlparse(req.url.strip())
+    if req.engine != "llama-server":
+        raise HTTPException(status_code=400, detail="Quick Load currently supports llama-server only.")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+        raise HTTPException(status_code=400, detail="Repositorio HF inválido.")
+    if not hf_path or ".." in Path(hf_path).parts or Path(hf_path).name != filename or not filename.lower().endswith(".gguf"):
+        raise HTTPException(status_code=400, detail="El archivo debe ser un GGUF válido del repositorio.")
+    parsed_path = unquote(parsed_url.path)
+    expected_prefix = f"/{repo}/resolve/"
+    if parsed_url.scheme != "https" or parsed_url.hostname != "huggingface.co":
+        raise HTTPException(status_code=400, detail="Quick Load solo acepta descargas HTTPS de Hugging Face.")
+    if not parsed_path.startswith(expected_prefix) or not parsed_path.endswith("/" + hf_path):
+        raise HTTPException(status_code=400, detail="La URL no coincide con el repositorio y archivo indicados.")
+    if req.expected_size <= 0:
+        raise HTTPException(status_code=400, detail="Falta el tamaño del archivo para validar que cabe en este equipo.")
+    cfg = load_config()
+    hw = await asyncio.to_thread(_detect_hw_profile, Path(str(cfg.get("download_dir") or _default_download_dir())))
+    fit = _evaluate_model_fit({"repo": repo, "filename": filename, "size_bytes": req.expected_size, "formula": "llama-server"}, hw)
+    if not fit.get("recommended"):
+        raise HTTPException(status_code=400, detail=str(fit.get("reason") or "El modelo no cabe en este equipo."))
+    active_engines = _active_inference_engines()
+    if active_engines and "llama-server" not in active_engines:
+        raise HTTPException(status_code=409, detail=f"Resource busy: active engine(s) {', '.join(sorted(active_engines))}; no se instalará ni iniciará llama-server.")
+    for existing in _QUICK_LOADS.values():
+        if existing.get("repo") == repo and existing.get("filename") == filename and existing.get("status") in {"queued", "downloading", "preparing", "syncing"}:
+            return {"ok": True, "job": dict(existing), "download": dict(existing.get("download") or {})}
+    dest_dir = Path(str(cfg.get("download_dir") or _default_download_dir())) / repo.replace("/", "__")
+    existing_path = dest_dir / filename
+    local_model_path = ""
+    download_result: dict[str, Any] = {"download": {"status": "completed", "dest_path": str(existing_path)}}
+    if existing_path.is_file() and abs(existing_path.stat().st_size - req.expected_size) <= max(2 * 1024**2, int(req.expected_size * 0.02)):
+        local_model_path = str(existing_path.resolve())
+    else:
+        download_result = await start_download(DownloadStartRequest(
+            url=req.url.strip(), filename=filename, repo=repo, hf_path=hf_path,
+            expected_size=req.expected_size, mode="auto",
+        ))
+    dl = download_result.get("download") or {}
+    dl_id = str(dl.get("id") or "")
+    if not local_model_path and not dl_id:
+        raise HTTPException(status_code=500, detail="El gestor de descargas no devolvió un identificador.")
+    job_id = uuid.uuid4().hex[:12]
+    _QUICK_LOADS[job_id] = {
+        "id": job_id, "status": "queued", "download_id": dl_id,
+        "local_model_path": local_model_path,
+        "repo": repo, "filename": filename, "engine": "llama-server", "created_at": time.time(),
+    }
+    _QUICK_LOAD_TASKS[job_id] = asyncio.create_task(_quick_load_worker(job_id))
+    return {"ok": True, "job": dict(_QUICK_LOADS[job_id]), "download": dl}
+
+
+@app.get("/api/quick-load/{job_id}")
+async def api_quick_load_status(job_id: str) -> dict[str, Any]:
+    job = _QUICK_LOADS.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Quick Load no encontrado.")
+    return {"ok": True, "job": dict(job)}
 
 
 @app.get("/api/node/model-selection")
