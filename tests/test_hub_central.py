@@ -139,6 +139,65 @@ def test_resolve_and_relay_dispatch() -> None:
     asyncio.run(_run())
 
 
+def test_relay_rejects_bad_body_normalizes_tokens_and_cleans_cancelled_request() -> None:
+    class _BlockingWS:
+        def __init__(self) -> None:
+            self.infer_started = asyncio.Event()
+            self.cancel_seen = asyncio.Event()
+            self.infer: dict[str, Any] | None = None
+
+        async def send_json(self, payload: dict[str, Any]) -> None:
+            if payload.get("type") == "infer":
+                self.infer = payload
+                self.infer_started.set()
+                return
+            if payload.get("type") == "infer_cancel":
+                self.cancel_seen.set()
+
+    async def _run() -> None:
+        import httpx
+        fake = _BlockingWS()
+        node = hub_central.ConnectedNode(
+            node_id="bounded-node", name="bounded", os_name="test", ws=fake,  # type: ignore[arg-type]
+            models=[{"id": "model"}], node_token="node-key",
+        )
+        hub_central._nodes[node.node_id] = node
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=hub_central.app), base_url="http://test") as ac:
+                invalid = await ac.post("/v1/chat/completions", headers=AUTH, json={
+                    "model": "bounded/model", "messages": [{"role": "user", "content": [{"type": "image_url", "url": "https://bad"}]}],
+                })
+                assert invalid.status_code == 400
+
+                request = asyncio.create_task(ac.post("/v1/chat/completions", headers=AUTH, json={
+                    "model": "bounded/model", "messages": [{"role": "user", "content": "ok"}],
+                }))
+                await asyncio.wait_for(fake.infer_started.wait(), 1)
+                assert fake.infer is not None
+                task = fake.infer["envelope"]["task"]
+                assert fake.infer["body"]["max_tokens"] == 2048
+                assert task["node_id"] == node.node_id
+                assert hub_central._req_owners[task["req_id"]] is node
+                assert hub_central._req_owners[task["req_id"]] is not hub_central.ConnectedNode(
+                    node_id=node.node_id, name="impostor", os_name="test", ws=fake,  # type: ignore[arg-type]
+                )
+                request.cancel()
+                try:
+                    await request
+                except asyncio.CancelledError:
+                    pass
+                await asyncio.wait_for(fake.cancel_seen.wait(), 1)
+                assert task["req_id"] not in hub_central._pending_reqs
+                assert task["req_id"] not in hub_central._req_owners
+                limiter = hub_central._node_task_limiters[node.node_id]
+                assert not limiter._sem.locked()
+        finally:
+            hub_central._nodes.pop(node.node_id, None)
+            hub_central._node_task_limiters.pop(node.node_id, None)
+
+    asyncio.run(_run())
+
+
 def test_mcp_info_tools_and_ask() -> None:
     class _FakeWS:
         async def send_json(self, payload: dict[str, Any]) -> None:

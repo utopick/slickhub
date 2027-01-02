@@ -154,7 +154,7 @@ class PendingNode:
 _nodes: dict[str, ConnectedNode] = {}
 _pending_nodes: dict[str, PendingNode] = {}
 _pending_reqs: dict[str, asyncio.Queue[dict[str, Any]]] = {}
-_req_owners: dict[str, str] = {}
+_req_owners: dict[str, ConnectedNode] = {}
 _node_task_limiters: dict[str, Any] = {}
 _audit_log: list[dict[str, Any]] = []
 _traffic_log: list[dict[str, Any]] = []
@@ -1978,28 +1978,31 @@ async def v1_chat_completions(req: Request):
         body = await req.json()
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON body")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
     model = str(body.get("model") or "").strip()
     stream = bool(body.get("stream", False))
     node, real_model = _resolve_target(model)
     if node is None:
         raise HTTPException(status_code=404, detail=f"No online node serves model '{model}'")
 
-    from core.domain.remote_tasks import TaskLimiter, inference_body_ok, sign_task
-    if not inference_body_ok(body):
+    from core.domain.remote_tasks import TaskLimiter, normalize_inference_body, sign_task
+    normalized = normalize_inference_body(body)
+    if normalized is None:
         raise HTTPException(status_code=400, detail="Only bounded text inference requests are accepted")
     limiter = _node_task_limiters.setdefault(node.node_id, TaskLimiter())
-    token_reservation = int(body.get("max_tokens", body.get("max_completion_tokens", 2048)))
-    if not await limiter.acquire(token_reservation):
-        raise HTTPException(status_code=429, detail="Node task queue or token quota is full")
-    req_id = uuid.uuid4().hex
-    q: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
-    _pending_reqs[req_id] = q
-    _req_owners[req_id] = node.node_id
-    node.requests_served += 1
-    fwd_body = {**body, "model": real_model}
+    fwd_body = {**normalized, "model": real_model}
     issued_at = time.time()
     deadline = issued_at + min(180.0, max(1.0, HUB_INFER_TIMEOUT_S))
-    task = {"req_id": req_id, "issued_at": issued_at, "deadline": deadline, "body": fwd_body, "stream": stream}
+    token_reservation = fwd_body["max_tokens"]
+    if not await limiter.acquire(token_reservation, deadline=deadline):
+        raise HTTPException(status_code=429, detail="Node task queue or token quota is full")
+    req_id = uuid.uuid4().hex
+    q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=32)
+    _pending_reqs[req_id] = q
+    _req_owners[req_id] = node
+    node.requests_served += 1
+    task = {"req_id": req_id, "node_id": node.node_id, "issued_at": issued_at, "deadline": deadline, "body": fwd_body, "stream": stream}
     envelope = {"task": task, "signature": sign_task(task, node.node_token)}
     _record_audit(
         "infer_dispatch",
@@ -2018,7 +2021,10 @@ async def v1_chat_completions(req: Request):
     )
 
     try:
-        await node.send_json({"type": "infer", "req_id": req_id, "stream": stream, "body": fwd_body, "envelope": envelope})
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            raise asyncio.TimeoutError
+        await asyncio.wait_for(node.send_json({"type": "infer", "req_id": req_id, "stream": stream, "body": fwd_body, "envelope": envelope}), remaining)
     except Exception as exc:
         _pending_reqs.pop(req_id, None)
         _req_owners.pop(req_id, None)
@@ -2030,7 +2036,7 @@ async def v1_chat_completions(req: Request):
             try:
                 while True:
                     try:
-                        msg = await asyncio.wait_for(q.get(), timeout=max(0.1, deadline - time.time()))
+                        msg = await asyncio.wait_for(q.get(), timeout=max(0.0, deadline - time.time()))
                     except asyncio.TimeoutError:
                         yield f"data: {json.dumps({'error': {'message': 'Node inference timeout'}})}\n\n"
                         yield "data: [DONE]\n\n"
@@ -2056,7 +2062,9 @@ async def v1_chat_completions(req: Request):
                 _pending_reqs.pop(req_id, None)
                 _req_owners.pop(req_id, None)
                 try:
-                    await node.send_json({"type": "infer_cancel", "req_id": req_id})
+                    remaining = deadline - time.time()
+                    if remaining > 0:
+                        await asyncio.wait_for(node.send_json({"type": "infer_cancel", "req_id": req_id}), remaining)
                 except Exception:
                     pass
                 limiter.release()
@@ -2066,7 +2074,7 @@ async def v1_chat_completions(req: Request):
     try:
         while True:
             try:
-                msg = await asyncio.wait_for(q.get(), timeout=max(0.1, deadline - time.time()))
+                msg = await asyncio.wait_for(q.get(), timeout=max(0.0, deadline - time.time()))
             except asyncio.TimeoutError:
                 raise HTTPException(status_code=504, detail=f"Node '{node.name}' timed out")
             mtype = msg.get("type")
@@ -2082,7 +2090,9 @@ async def v1_chat_completions(req: Request):
         _pending_reqs.pop(req_id, None)
         _req_owners.pop(req_id, None)
         try:
-            await node.send_json({"type": "infer_cancel", "req_id": req_id})
+            remaining = deadline - time.time()
+            if remaining > 0:
+                await asyncio.wait_for(node.send_json({"type": "infer_cancel", "req_id": req_id}), remaining)
         except Exception:
             pass
         limiter.release()
@@ -2104,6 +2114,9 @@ async def ws_node(ws: WebSocket) -> None:
             await ws.close(code=4001, reason="Expected register message")
             return
         node_id = str(reg.get("node_id") or uuid.uuid4().hex[:8]).strip()
+        if not node_id or len(node_id) > 128 or node_id in _nodes or node_id in _pending_nodes:
+            await ws.close(code=4009, reason="Duplicate or invalid node id")
+            return
         name = str(reg.get("name") or node_id).strip()
         os_name = str(reg.get("os") or "unknown").strip()
         models = reg.get("models") if isinstance(reg.get("models"), list) else []
@@ -2140,6 +2153,9 @@ async def ws_node(ws: WebSocket) -> None:
             tok = issued_token
             await ws.send_json({"type": "approved", "node_id": node_id, "token": issued_token})
 
+        if node_id in _nodes:
+            await ws.close(code=4009, reason="Duplicate node id")
+            return
         node = ConnectedNode(node_id=node_id, name=name, os_name=os_name, ws=ws, ip=ip, models=models, gpu=gpu, node_token=tok)
         _nodes[node_id] = node
         if node_id in _approved:
@@ -2171,8 +2187,14 @@ async def ws_node(ws: WebSocket) -> None:
             elif mtype in ("infer_chunk", "infer_result", "infer_done", "infer_error"):
                 req_id = str(msg.get("req_id") or "")
                 q = _pending_reqs.get(req_id)
-                if q is not None and _req_owners.get(req_id) == node.node_id:
-                    await q.put(msg)
+                if q is not None and _req_owners.get(req_id) is node:
+                    try:
+                        q.put_nowait(msg)
+                    except asyncio.QueueFull:
+                        while not q.empty():
+                            q.get_nowait()
+                        q.put_nowait({"type": "infer_error", "req_id": req_id,
+                                      "error": "Node response queue overflow"})
     except (WebSocketDisconnect, asyncio.TimeoutError):
         pass
     except Exception:
@@ -2184,7 +2206,7 @@ async def ws_node(ws: WebSocket) -> None:
             del _nodes[node.node_id]
             _record_audit("node_disconnected", node=node.name, node_id=node.node_id)
             for req_id, q in list(_pending_reqs.items()):
-                if _req_owners.get(req_id) != node.node_id:
+                if _req_owners.get(req_id) is not node:
                     continue
                 try:
                     q.put_nowait({"type": "infer_error", "req_id": req_id, "error": f"Node '{node.name}' disconnected"})
@@ -2262,28 +2284,33 @@ class _CentralSwarmCatalog:
         if max_tokens is not None:
             fwd_body["max_tokens"] = max_tokens
 
-        from core.domain.remote_tasks import TaskLimiter, inference_body_ok, sign_task
-        if not inference_body_ok(fwd_body):
+        from core.domain.remote_tasks import TaskLimiter, normalize_inference_body, sign_task
+        normalized = normalize_inference_body(fwd_body)
+        if normalized is None:
             raise RuntimeError("Only bounded text inference requests are accepted")
+        fwd_body = normalized
         limiter = _node_task_limiters.setdefault(node.node_id, TaskLimiter())
-        token_reservation = int(fwd_body.get("max_tokens", fwd_body.get("max_completion_tokens", 2048)))
-        if not await limiter.acquire(token_reservation):
+        token_reservation = fwd_body["max_tokens"]
+        issued_at = time.time()
+        deadline = issued_at + min(180.0, max(1.0, HUB_INFER_TIMEOUT_S))
+        if not await limiter.acquire(token_reservation, deadline=deadline):
             raise RuntimeError("Node task queue or token quota is full")
         req_id = uuid.uuid4().hex
-        q: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=32)
         _pending_reqs[req_id] = q
-        _req_owners[req_id] = node.node_id
+        _req_owners[req_id] = node
         node.requests_served += 1
         _record_audit("mcp_swarm_ask", req_id=req_id[:8], node=node.name, model=real_model)
         _record_traffic(ip="mcp", target=f"{node.name}/{real_model}", node=node.name, action="allow", note="mcp")
         try:
-            issued_at = time.time()
-            deadline = issued_at + min(180.0, max(1.0, HUB_INFER_TIMEOUT_S))
-            task = {"req_id": req_id, "issued_at": issued_at, "deadline": deadline, "body": fwd_body, "stream": False}
+            task = {"req_id": req_id, "node_id": node.node_id, "issued_at": issued_at, "deadline": deadline, "body": fwd_body, "stream": False}
             envelope = {"task": task, "signature": sign_task(task, node.node_token)}
-            await node.send_json({"type": "infer", "req_id": req_id, "stream": False, "body": fwd_body, "envelope": envelope})
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                raise asyncio.TimeoutError
+            await asyncio.wait_for(node.send_json({"type": "infer", "req_id": req_id, "stream": False, "body": fwd_body, "envelope": envelope}), remaining)
             while True:
-                msg = await asyncio.wait_for(q.get(), timeout=max(0.1, deadline - time.time()))
+                msg = await asyncio.wait_for(q.get(), timeout=max(0.0, deadline - time.time()))
                 mtype = msg.get("type")
                 if mtype in ("infer_result", "infer_done"):
                     data = msg.get("data") or {}
@@ -2299,7 +2326,9 @@ class _CentralSwarmCatalog:
             _pending_reqs.pop(req_id, None)
             _req_owners.pop(req_id, None)
             try:
-                await node.send_json({"type": "infer_cancel", "req_id": req_id})
+                remaining = deadline - time.time()
+                if remaining > 0:
+                    await asyncio.wait_for(node.send_json({"type": "infer_cancel", "req_id": req_id}), remaining)
             except Exception:
                 pass
             limiter.release()

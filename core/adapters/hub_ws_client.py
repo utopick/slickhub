@@ -12,7 +12,7 @@ import json
 from typing import Any, Awaitable, Callable
 import time
 
-from core.domain.remote_tasks import ReplayCache, inference_body_ok, verify_task
+from core.domain.remote_tasks import ReplayCache, TaskLimiter, normalize_inference_body, verify_task
 
 import httpx
 
@@ -38,6 +38,7 @@ class CentralHubClient:
         self.url: str = ""
         self._active: dict[str, asyncio.Task[Any]] = {}
         self._replays = ReplayCache()
+        self._limiter = TaskLimiter()
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -72,46 +73,69 @@ class CentralHubClient:
 
     async def _handle_infer(self, ws: Any, send_lock: asyncio.Lock, msg: dict[str, Any], token: str) -> None:
         req_id = str(msg.get("req_id") or "")
-        stream = bool(msg.get("stream", False))
+        stream = msg.get("stream", False)
         body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
         envelope = msg.get("envelope")
+        cfg = self._get_cfg()
         deadline = time.time() + 180.0
         if isinstance(envelope, dict):
             task = envelope.get("task")
-            if not verify_task(task, envelope.get("signature"), token) or task.get("req_id") != req_id:
-                return
-            if not self._replays.accept(req_id, float(task["deadline"])):
+            if not verify_task(task, envelope.get("signature"), token, expected_node_id=str((await self._get_node_meta()).get("id") or "")) or task.get("req_id") != req_id:
+                await ws.send(json.dumps({"type": "infer_error", "req_id": req_id, "error": "Invalid signed task"}))
                 return
             deadline = float(task["deadline"])
+            if not self._replays.accept(req_id, deadline):
+                return
             body = task.get("body") if isinstance(task.get("body"), dict) else {}
-            stream = bool(task.get("stream", False))
-        if not inference_body_ok(body):
+            stream = task.get("stream", False)
+        elif cfg.get("central_hub_allow_legacy_unsigned") is not True:
+            return
+        normalized = normalize_inference_body(body)
+        if normalized is None:
             await ws.send(json.dumps({"type": "infer_error", "req_id": req_id, "error": "Only bounded text inference is permitted"}))
             return
-        cfg = self._get_cfg()
+        body = normalized
+        if not isinstance(stream, bool):
+            return
+        reservation = body["max_tokens"]
+        if not await self._limiter.acquire(reservation, deadline=deadline):
+            await ws.send(json.dumps({"type": "infer_error", "req_id": req_id, "error": "Node task queue or token quota is full"}))
+            return
+        async def _send(payload: dict[str, Any]) -> None:
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                raise asyncio.TimeoutError
+            async with asyncio.timeout(remaining):
+                async with send_lock:
+                    await ws.send(json.dumps(payload))
+
         if cfg.get("central_hub_inference_enabled", True) is False:
-            await ws.send(json.dumps({"type": "infer_error", "req_id": req_id, "error": "Remote inference is disabled on this node"}))
+            self._limiter.release()
+            await _send({"type": "infer_error", "req_id": req_id, "error": "Remote inference is disabled on this node"})
             return
         from core.domain.proxy_guard import get_settings, scan_messages
-        guard = get_settings(cfg)
-        hits = scan_messages(body.get("messages"), guard["patterns"]) if guard["enabled"] else []
-        action = "block" if hits and guard["mode"] == "block" else ("flag" if hits else "allow")
-        if hits:
-            async with send_lock:
-                await ws.send(json.dumps({"type": "proxy_guard_event", "action": action, "event_id": req_id,
-                                         "patterns_count": len(hits)}))
+        try:
+            guard = get_settings(cfg)
+            hits = scan_messages(body.get("messages"), guard["patterns"]) if guard["enabled"] else []
+            action = "block" if hits and guard["mode"] == "block" else ("flag" if hits else "allow")
+            if hits:
+                await _send({"type": "proxy_guard_event", "action": action, "event_id": req_id,
+                             "patterns_count": len(hits)})
+        except BaseException:
+            self._limiter.release()
+            raise
         if action == "block":
-            async with send_lock:
-                await ws.send(json.dumps({"type": "infer_error", "req_id": req_id, "error": "Request blocked by proxy_guard"}))
+            try:
+                await _send({"type": "infer_error", "req_id": req_id, "error": "Request blocked by proxy_guard"})
+            finally:
+                self._limiter.release()
             return
         chat_url = self._get_local_chat_url()
 
-        async def _send(payload: dict[str, Any]) -> None:
-            async with send_lock:
-                await ws.send(json.dumps(payload))
-
         try:
-            remaining = max(0.1, deadline - time.time())
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                raise asyncio.TimeoutError
             async with asyncio.timeout(remaining):
                 async with httpx.AsyncClient(timeout=remaining) as client:
                     if stream:
@@ -134,11 +158,16 @@ class CentralHubClient:
                             await _send({"type": "infer_error", "req_id": req_id, "error": f"HTTP {r.status_code}: {r.text[:300]}"})
                             return
                         await _send({"type": "infer_result", "req_id": req_id, "data": r.json()})
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
             try:
-                await _send({"type": "infer_error", "req_id": req_id, "error": str(exc)[:300]})
+                if time.time() < deadline:
+                    await _send({"type": "infer_error", "req_id": req_id, "error": str(exc)[:300]})
             except Exception:
                 pass
+        finally:
+            self._limiter.release()
 
     async def _run_loop(self) -> None:
         try:
@@ -238,9 +267,12 @@ class CentralHubClient:
                             continue
                         if pkt.get("type") == "infer":
                             rid = str(pkt.get("req_id") or "")
+                            if not rid or rid in self._active or len(self._active) >= 10:
+                                continue
                             task = asyncio.create_task(self._handle_infer(ws, send_lock, pkt, token))
                             self._active[rid] = task
-                            task.add_done_callback(lambda _t, key=rid: self._active.pop(key, None))
+                            task.add_done_callback(lambda done, key=rid: self._active.pop(key, None)
+                                                   if self._active.get(key) is done else None)
                         elif pkt.get("type") == "infer_cancel":
                             task = self._active.pop(str(pkt.get("req_id") or ""), None)
                             if task is not None:
@@ -253,8 +285,11 @@ class CentralHubClient:
                 self.last_error = str(exc)[:180]
                 self._emit("warn", f"Desconectado del Hub ({self.last_error}); reintentando en {int(backoff)}s")
             finally:
-                for active in list(self._active.values()):
+                active_tasks = list(self._active.values())
+                for active in active_tasks:
                     active.cancel()
+                if active_tasks:
+                    await asyncio.gather(*active_tasks, return_exceptions=True)
                 self._active.clear()
                 if heartbeat_task is not None and not heartbeat_task.done():
                     heartbeat_task.cancel()
