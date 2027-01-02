@@ -7,6 +7,7 @@ RUN pip install --no-cache-dir fastapi "uvicorn[standard]" websockets pydantic s
 COPY hub_central.py /app/hub_central.py
 COPY core/ports/swarm_mcp_port.py /app/core/ports/swarm_mcp_port.py
 COPY core/domain/swarm_mcp.py /app/core/domain/swarm_mcp.py
+COPY core/domain/remote_tasks.py /app/core/domain/remote_tasks.py
 COPY core/adapters/mcp_http.py /app/core/adapters/mcp_http.py
 
 EXPOSE 8765

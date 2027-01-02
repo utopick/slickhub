@@ -79,6 +79,21 @@ async def exercise(debug_port: int, hub_port: int):
         tools = await js('''fetch('/mcp',{method:'POST',headers:{'Content-Type':'application/json'},
             body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})}).then(r=>r.json())''')
         assert 'swarm_review' in [t['name'] for t in tools['result']['tools']]
+        # Untrusted node IDs must remain data inside approval/revocation handlers.
+        assert await js('''(async()=>{
+            const oldFetch=window.fetch, oldDecide=window.decide;
+            const id="node');globalThis.untrustedNodeExecuted=true;//";
+            let received=null;
+            try {
+                window.fetch=(url,options)=>url==='/api/nodes'
+                    ? Promise.resolve(new Response(JSON.stringify({nodes:[{id,name:'Untrusted node',os:'test',online:true,models:[]}],pending:[]})))
+                    : oldFetch(url,options);
+                await refresh();
+                window.decide=(node)=>{received=node};
+                document.querySelector('#nodesBody button').click();
+                return received===id && !globalThis.untrustedNodeExecuted;
+            } finally {window.fetch=oldFetch;window.decide=oldDecide;}
+        })()''')
         # Reload into an existing session, then emulate expiry by removing its cookie.
         await rpc('Page.reload')
         await until('!!window.showAuthGate && document.getElementById("gate").style.display === "none"')

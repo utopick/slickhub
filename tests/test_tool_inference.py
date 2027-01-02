@@ -92,3 +92,15 @@ def test_worker_forwards_tool_json_only_to_local_inference_endpoint():
     assert captured[0][1]["tool_choice"] == "auto"
     assert ws.sent[-1]["type"] == "infer_result"
     assert not hasattr(client, "execute_tool")
+
+
+def test_standard_empty_schemas_optional_parameters_and_strict_flags():
+    base = {"model": "local", "messages": [{"role": "user", "content": "test"}]}
+    for function in ({"name": "empty"}, {"name": "empty", "parameters": {}},
+                     {"name": "empty", "parameters": {"type": "object", "properties": {"anything": {}}}, "strict": False}):
+        body = {**base, "tools": [{"type": "function", "function": function}], "tool_choice": "auto"}
+        assert normalize_inference_body(body) is not None
+    assert normalize_inference_body({**base, "tools": [], "tool_choice": "auto"}) is not None
+    assert normalize_inference_body({**base, "tools": [], "tool_choice": "required"}) is None
+    malformed = {**base, "tools": [{"type": "function", "function": {"name": "x", "strict": "false"}}]}
+    assert normalize_inference_body(malformed) is None

@@ -1123,8 +1123,8 @@ _DASHBOARD_HTML = """<!doctype html>
         <td class="mono muted">${esc(p.gpu?.name || '--')}</td>
         <td class="mono">${p.models_count || 0}</td>
         <td style="text-align:right">
-          <button class="ok" onclick="decide('${esc(p.id)}','approve')">${esc(d.approve)}</button>
-          <button class="danger" onclick="decide('${esc(p.id)}','reject')">${esc(d.reject)}</button>
+          <button class="ok" onclick="decide(${esc(JSON.stringify(p.id))},'approve')">${esc(d.approve)}</button>
+          <button class="danger" onclick="decide(${esc(JSON.stringify(p.id))},'reject')">${esc(d.reject)}</button>
         </td>
       </tr>`).join('') : `<tr><td colspan="6" class="muted">${esc(d.pend_empty)}</td></tr>`;
 
@@ -1139,7 +1139,7 @@ _DASHBOARD_HTML = """<!doctype html>
           <td class="mono muted">${esc(n.gpu?.name || '--')}</td>
           <td class="mono" title="${esc((n.models || []).map(m => m.id).join(', '))}">${esc(mlist || '--')}</td>
           <td class="mono">${n.requests_served || 0}</td>
-          <td style="text-align:right"><button class="danger" onclick="decide('${esc(n.id)}','revoke')">${esc(d.revoke)}</button></td>
+          <td style="text-align:right"><button class="danger" onclick="decide(${esc(JSON.stringify(n.id))},'revoke')">${esc(d.revoke)}</button></td>
         </tr>`;
       }).join('') : `<tr><td colspan="7" class="muted">${esc(d.nodes_empty)}</td></tr>`;
 
