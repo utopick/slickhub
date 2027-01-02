@@ -585,6 +585,7 @@ _DASHBOARD_HTML = """<!doctype html>
           <div class="row" style="flex-wrap:nowrap">
             <input id="qtPrompt" type="text" value="Reply with: SWARM OK" style="flex:1;min-width:0" />
             <button class="ok" onclick="runSwarmQuickTest()" id="btnQtRun">Run</button>
+            <button onclick="runSwarmMeshTest('qtOut')" id="btnQtMesh" title="Dialog across all online nodes">Mesh</button>
           </div>
           <pre class="mono" id="qtOut" style="margin:0;background:var(--deep);border:1px solid var(--border);padding:7px 9px;font-size:10.5px;max-height:92px;overflow:auto;white-space:pre-wrap;color:var(--muted)">--</pre>
         </div>
@@ -685,6 +686,7 @@ _DASHBOARD_HTML = """<!doctype html>
           <button onclick="diagCheck('/v1/models','GET /v1/models')" id="btnDiagModels">Test /v1/models</button>
           <button onclick="diagCheck('/mcp','GET /mcp')" id="btnDiagMcp">Test /mcp</button>
           <button class="ok" onclick="runSwarmQuickTest('diagOut')" id="btnDiagInfer">Test Inference</button>
+          <button onclick="runSwarmMeshTest('diagOut')" id="btnDiagMesh">Test Mesh (All Nodes)</button>
         </div>
         <pre class="mono" id="diagOut" style="margin:0;background:var(--deep);border:1px solid var(--border);padding:8px 10px;font-size:11px;min-height:84px;max-height:140px;overflow:auto;white-space:pre-wrap;color:var(--muted)">--</pre>
       </div>
@@ -1158,15 +1160,64 @@ _DASHBOARD_HTML = """<!doctype html>
       const r = await fetch('/v1/chat/completions', {
         method: 'POST',
         headers: { ...hdrs(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: 64, stream: false }),
+        body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: 256, stream: false }),
       });
       const ms = Math.round(performance.now() - t0);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { out.style.color = 'var(--red)'; out.textContent = `ERR ${r.status} (${ms}ms): ${j.detail || JSON.stringify(j)}`; return; }
-      const txt = j.choices?.[0]?.message?.content || JSON.stringify(j);
+      const msg = j.choices?.[0]?.message || {};
+      const txt = (msg.content || '').trim() || (msg.reasoning_content ? `[thinking] ${msg.reasoning_content.trim()}` : '(empty reply)');
+      const tok = j.usage?.total_tokens ? ` · ${j.usage.total_tokens} tok` : '';
       out.style.color = 'var(--mint)';
-      out.textContent = `[OK · ${ms}ms] ${txt}`;
+      out.textContent = `[OK · ${ms}ms${tok}] ${txt}`;
     } catch (e) { out.style.color = 'var(--red)'; out.textContent = e.message; }
+  }
+  async function runSwarmMeshTest(outId) {
+    const out = document.getElementById(outId || 'qtOut');
+    const sel = document.getElementById('qtModel');
+    const models = sel ? Array.from(sel.options).map(o => o.value).filter(Boolean) : [];
+    if (!models.length) { out.style.color = 'var(--amber)'; out.textContent = 'No online models to mesh-test.'; return; }
+    // Pick one model per unique node prefix so every online node participates
+    const byNode = new Map();
+    models.forEach(m => { const k = m.includes('/') ? m.split('/')[0] : m; if (!byNode.has(k)) byNode.set(k, m); });
+    const targets = Array.from(byNode.entries());
+    out.style.color = 'var(--cy)';
+    const lines = [`[MESH] Running dialog across ${targets.length} node(s)...`];
+    out.textContent = lines.join('\\n');
+    let relay = 'SWARM-PING';
+    let okCount = 0;
+    for (let i = 0; i < targets.length; i++) {
+      const [nodeName, model] = targets[i];
+      const prompt = i === 0
+        ? `Reply briefly with "${nodeName} READY" and a short greeting.`
+        : `Previous node said: "${relay.slice(0, 180)}". Reply briefly confirming "${nodeName} RECEIVED".`;
+      const t0 = performance.now();
+      try {
+        const r = await fetch('/v1/chat/completions', {
+          method: 'POST',
+          headers: { ...hdrs(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: 256, stream: false }),
+        });
+        const ms = Math.round(performance.now() - t0);
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          lines.push(`[${i + 1}/${targets.length}] ${nodeName} ERR ${r.status} (${ms}ms)`);
+        } else {
+          const msg = j.choices?.[0]?.message || {};
+          const txt = ((msg.content || '').trim() || (msg.reasoning_content || '').trim() || '(empty)').replace(/\\s+/g, ' ').slice(0, 140);
+          const tok = j.usage?.total_tokens ? ` · ${j.usage.total_tokens} tok` : '';
+          relay = txt;
+          okCount++;
+          lines.push(`[${i + 1}/${targets.length}] ${nodeName} OK (${ms}ms${tok}) -> ${txt}`);
+        }
+      } catch (e) {
+        lines.push(`[${i + 1}/${targets.length}] ${nodeName} FAIL: ${e.message}`);
+      }
+      out.textContent = lines.join('\\n');
+    }
+    out.style.color = okCount === targets.length ? 'var(--mint)' : (okCount > 0 ? 'var(--amber)' : 'var(--red)');
+    lines.push(`[MESH DONE] ${okCount}/${targets.length} nodes responded.`);
+    out.textContent = lines.join('\\n');
   }
   async function diagCheck(path, label) {
     const out = document.getElementById('diagOut');
