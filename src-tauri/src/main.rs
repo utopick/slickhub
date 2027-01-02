@@ -78,13 +78,42 @@ fn open_in_browser(url: &str) {
     }
 }
 
+#[cfg(slickhub_signed_updater)]
+fn check_and_install_update(app: tauri::AppHandle) {
+    use tauri_plugin_updater::UpdaterExt;
+
+    tauri::async_runtime::spawn(async move {
+        let updater = match app.updater() {
+            Ok(updater) => updater,
+            Err(error) => {
+                eprintln!("SlickHub updater unavailable: {error}");
+                return;
+            }
+        };
+        let update = match updater.check().await {
+            Ok(Some(update)) => update,
+            Ok(None) => return,
+            Err(error) => {
+                eprintln!("SlickHub updater check failed: {error}");
+                return;
+            }
+        };
+        if let Err(error) = update.download_and_install(|_, _| {}, || {}).await {
+            eprintln!("SlickHub updater install failed: {error}");
+            return;
+        }
+        app.restart();
+    });
+}
+
 fn main() {
     let start_in_tray = std::env::args().any(|a| a == "--tray" || a == "--minimized");
 
-    let app = tauri::Builder::default()
-        .plugin(tauri_plugin_shell::init())
-        // Updater se activa al configurar TAURI_SIGNING_PRIVATE_KEY + pubkey real en tauri.conf.json
-        // .plugin(tauri_plugin_updater::Builder::new().build())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_shell::init());
+    #[cfg(slickhub_signed_updater)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+
+    let app = builder
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--tray"]),
@@ -103,12 +132,47 @@ fn main() {
             }
 
             // Menú del tray icon (click derecho)
-            let open_tauri = MenuItem::with_id(app, "open_tauri", "Abrir SlickHub (Tauri)", true, None::<&str>)?;
-            let open_browser = MenuItem::with_id(app, "open_browser", "Abrir en navegador", true, None::<&str>)?;
-            let restart_srv = MenuItem::with_id(app, "restart_srv", "Reiniciar servidor", true, None::<&str>)?;
+            let open_tauri = MenuItem::with_id(
+                app,
+                "open_tauri",
+                "Abrir SlickHub (Tauri)",
+                true,
+                None::<&str>,
+            )?;
+            let open_browser = MenuItem::with_id(
+                app,
+                "open_browser",
+                "Abrir en navegador",
+                true,
+                None::<&str>,
+            )?;
+            let restart_srv =
+                MenuItem::with_id(app, "restart_srv", "Reiniciar servidor", true, None::<&str>)?;
+            let update_enabled = cfg!(slickhub_signed_updater);
+            let check_updates = MenuItem::with_id(
+                app,
+                "check_updates",
+                if update_enabled {
+                    "Buscar e instalar actualización firmada"
+                } else {
+                    "Actualizaciones firmadas no configuradas"
+                },
+                update_enabled,
+                None::<&str>,
+            )?;
             let sep = PredefinedMenuItem::separator(app)?;
             let quit_i = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_tauri, &open_browser, &restart_srv, &sep, &quit_i])?;
+            let menu = Menu::with_items(
+                app,
+                &[
+                    &open_tauri,
+                    &open_browser,
+                    &restart_srv,
+                    &check_updates,
+                    &sep,
+                    &quit_i,
+                ],
+            )?;
 
             let mut tray = TrayIconBuilder::new()
                 .menu(&menu)
@@ -137,6 +201,10 @@ fn main() {
                             std::thread::sleep(std::time::Duration::from_millis(600));
                             spawn_sidecar(&handle);
                         });
+                    }
+                    "check_updates" => {
+                        #[cfg(slickhub_signed_updater)]
+                        check_and_install_update(app.clone());
                     }
                     "quit" => {
                         kill_sidecar(app);

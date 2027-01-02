@@ -58,7 +58,21 @@ jobs:
             --hidden-import uvicorn.lifespan.on \
             run_server.py
 
-      - name: Build & publish Tauri installers
+      - name: Determine signed updater availability
+        id: updater
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [[ -n "$TAURI_SIGNING_PRIVATE_KEY" ]] && jq -e '.plugins.updater.pubkey | type == "string" and length > 0' src-tauri/tauri.conf.json >/dev/null; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Building without updater signing; updater is not production-ready until a trusted public key is configured."
+          fi
+
+      - name: Build & publish signed Tauri installers
+        if: steps.updater.outputs.enabled == 'true'
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -68,6 +82,19 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "SlickHub ${{ github.ref_name }}"
           releaseBody: "SlickHub Desktop (.app/.dmg for macOS Apple Silicon, .exe/.msi for Windows) + headless sidecar."
+          releaseDraft: true
+          prerelease: false
+          args: --target ${{ matrix.target }}
+
+      - name: Build & publish unsigned Tauri installers (updater disabled)
+        if: steps.updater.outputs.enabled != 'true'
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "SlickHub ${{ github.ref_name }}"
+          releaseBody: "SlickHub Desktop (.app/.dmg for macOS Apple Silicon, .exe/.msi for Windows) + headless sidecar. Signed updater is not configured for this build."
           releaseDraft: true
           prerelease: false
           args: --target ${{ matrix.target }}
