@@ -281,7 +281,7 @@ _DASHBOARD_HTML = """<!doctype html>
   }
   .pill.warn { color: var(--amber); background: color-mix(in srgb, var(--amber) 10%, transparent); border-color: color-mix(in srgb, var(--amber) 50%, transparent); }
   .hdr-clock { font-family: var(--mono); font-size: 11px; color: var(--muted); }
-  .wrap { max-width: 1180px; margin: 0 auto; padding: 14px 20px 24px; display: grid; gap: 12px; }
+  .wrap { width: 100%; padding: 14px clamp(12px, 2vw, 28px) 24px; display: grid; gap: 12px; }
   .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
   @media (max-width: 720px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
   .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; }
@@ -289,7 +289,7 @@ _DASHBOARD_HTML = """<!doctype html>
   .kpi b { display: block; font-family: var(--mono); font-size: 20px; margin-top: 3px; color: var(--cy); }
   [data-theme="classic"] .kpi span { letter-spacing: 0; text-transform: none; }
   [data-theme="classic"] .kpi b { color: var(--text); }
-  .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; overflow-x: auto; display: flex; flex-direction: column; min-width: 0; }
   .card-title {
     font-size: 11.5px; font-weight: 600; margin-bottom: 10px; letter-spacing: .14em; text-transform: uppercase;
     color: var(--cy); display: flex; justify-content: space-between; align-items: center;
@@ -330,9 +330,10 @@ _DASHBOARD_HTML = """<!doctype html>
   .err-box { color: var(--red); font-size: 12px; font-family: var(--mono); display: none; border: 1px solid var(--red); padding: 6px 10px; background: color-mix(in srgb, var(--red) 8%, transparent); }
   .tabs {
     display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px;
-    padding: 10px 20px 0; max-width: 1180px; margin: 0 auto;
+    padding: 10px clamp(12px, 2vw, 28px) 0; width: 100%;
   }
-  @media (max-width: 780px) { .tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 900px) { .tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 600px) { .tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .tab {
     background: var(--panel); color: var(--text); border: 1px solid var(--border);
     border-radius: var(--radius-sm); padding: 8px 10px; font-size: 11.5px; font-weight: 500;
@@ -353,19 +354,19 @@ _DASHBOARD_HTML = """<!doctype html>
   [data-theme="classic"] .tab .tidx, [data-theme="classic"] .tab .tled { display: none; }
   .pane { display: none; gap: 12px; }
   .pane.active { display: grid; }
-  .split { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.9fr); gap: 12px; align-items: stretch; }
-  @media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+  .split { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(300px, 0.75fr); gap: 12px; align-items: stretch; }
+  @media (max-width: 960px) { .split { grid-template-columns: 1fr; } }
   .viz-wrap {
     background: var(--deep); border: 1px solid var(--border); border-radius: var(--radius-sm);
-    overflow: hidden; min-height: 400px; position: relative;
+    overflow: hidden; min-height: clamp(360px, 54vh, 680px); flex: 1; position: relative;
   }
-  .viz-wrap svg { width: 100%; height: 100%; display: block; min-height: 400px; }
+  .viz-wrap svg { width: 100%; height: 100%; display: block; min-height: clamp(360px, 54vh, 680px); }
   @keyframes hubPulse { 0% { stroke-dashoffset: 36; opacity: 0.95; } 100% { stroke-dashoffset: 0; opacity: 0.45; } }
   .hub-edge-anim { stroke-dasharray: 6 6; animation: hubPulse 1.15s linear infinite; }
-  .feed-list { display: flex; flex-direction: column; gap: 6px; max-height: 400px; overflow-y: auto; }
+  .feed-list { display: flex; flex-direction: column; gap: 6px; max-height: clamp(360px, 54vh, 680px); overflow-y: auto; flex: 1; }
   .feed-item { background: var(--deep); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 7px 9px; font-size: 11.5px; }
   .insp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
-  .insp-box { background: var(--deep); border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; }
+  .insp-box { background: var(--deep); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; }
   .insp-box span { display: block; font-size: 10px; color: var(--muted); }
   .insp-box b { font-family: var(--mono); font-size: 13px; }
 </style>
@@ -771,10 +772,10 @@ _DASHBOARD_HTML = """<!doctype html>
       if (it.kind === 'online' || it.kind === 'pending') {
         parts.push(`<line class="hub-edge-anim" x1="${cx}" y1="${cy}" x2="${nx}" y2="${ny}" stroke="${col}" stroke-width="1.4"/>`);
       }
-      parts.push(`<polygon points="${hexPts(nx, ny, 50)}" fill="${cssVar('--panel', '#0a1114')}" stroke="${col}" stroke-width="1.8" stroke-opacity="0.85"/>`);
-      const nm = String(it.name || it.id).slice(0, 14);
-      parts.push(`<text x="${nx}" y="${ny - 6}" text-anchor="middle" fill="${cssVar('--text', '#8dffc0')}" font-family="var(--mono)" font-size="10.5" font-weight="600">${esc(nm)}</text>`);
-      parts.push(`<text x="${nx}" y="${ny + 10}" text-anchor="middle" fill="${cssVar('--muted', '#3d8a66')}" font-family="var(--mono)" font-size="9">${esc(it.os || '')}</text>`);
+      parts.push(`<polygon points="${hexPts(nx, ny, 58)}" fill="${cssVar('--panel', '#0a1114')}" stroke="${col}" stroke-width="1.8" stroke-opacity="0.85"/>`);
+      const nm = String(it.name || it.id).slice(0, 16);
+      parts.push(`<text x="${nx}" y="${ny - 6}" text-anchor="middle" fill="${cssVar('--text', '#8dffc0')}" font-family="var(--mono)" font-size="9.5" font-weight="600">${esc(nm)}</text>`);
+      parts.push(`<text x="${nx}" y="${ny + 10}" text-anchor="middle" fill="${cssVar('--muted', '#3d8a66')}" font-family="var(--mono)" font-size="8.5">${esc(it.os || '')}</text>`);
       parts.push(`<text x="${nx}" y="${ny + 24}" text-anchor="middle" fill="${col}" font-family="var(--mono)" font-size="8.5">${it.kind.toUpperCase()}</text>`);
     });
     const hubCol = cssVar('--cy', '#5ef2ff');
