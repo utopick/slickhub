@@ -5819,6 +5819,14 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       document.querySelectorAll('.navtab[data-tab="swarm"], .navtab[data-tab="traffic"]').forEach(el => {
         el.style.display = (isHub || !isSwarm) ? 'none' : '';
       });
+      // Ocultar Settings -> MCP en modo branch (lo gestiona el Hub central)
+      document.querySelectorAll('.settings-nav-item[data-scat="mcp"]').forEach(el => {
+        el.style.display = isHub ? 'none' : '';
+      });
+      if (isHub && document.querySelector('#scat-mcp.active')) {
+        const g = document.querySelector('.settings-nav-item[data-scat="general"]');
+        if (g) g.click();
+      }
     }
 
     function _parseHubUrl(raw) {
