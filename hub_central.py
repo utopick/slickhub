@@ -651,10 +651,11 @@ _DASHBOARD_HTML = """<!doctype html>
   </div>
 
   <div class="pane" id="hpane-stats">
-    <div style="display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1.35fr);gap:10px;align-items:stretch;min-height:0" id="wyTopGrid">
+    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:stretch;min-height:0" id="wyTopGrid">
       <div class="card" style="justify-content:space-between">
         <div class="card-title"><span id="lblWyCond">MU-TH-UR 6000 // SWARM STATUS</span><span class="badge ok" id="wyCondBadge">NOMINAL</span></div>
         <svg id="wyGaugesSvg" viewBox="0 0 600 185" style="width:100%;height:auto;display:block"></svg>
+        <div class="row mono" id="wyVramLegend" style="gap:10px;font-size:10px;margin-top:4px;min-height:14px"></div>
         <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:6px">
           <div class="insp-box"><span>TOTAL TOKENS</span><b id="wyTokens" style="color:var(--cy)">0</b></div>
           <div class="insp-box"><span>REQS SERVED</span><b id="wyReqs">0</b></div>
@@ -664,7 +665,7 @@ _DASHBOARD_HTML = """<!doctype html>
       </div>
       <div class="card">
         <div class="card-title"><span id="lblStBarTitle">SIGNAL TELEMETRY // ALLOW · FLAG · BLOCK</span><span class="mono muted" id="stBarMeta" style="font-size:10.5px">hub_history.db</span></div>
-        <svg id="wyHistSvg" viewBox="0 0 600 175" style="width:100%;height:auto;display:block;background:var(--deep);border:1px solid var(--border)"></svg>
+        <svg id="wyHistSvg" viewBox="0 0 600 175" style="width:100%;height:auto;display:block;background:var(--deep);border:1px solid var(--border);flex:1"></svg>
         <div style="display:flex;height:10px;width:100%;border:1px solid var(--border);background:var(--deep);overflow:hidden;margin-top:8px">
           <div id="stSegAllow" style="background:var(--mint);width:0%;transition:width .25s"></div>
           <div id="stSegFlag" style="background:var(--amber);width:0%;transition:width .25s"></div>
@@ -677,7 +678,7 @@ _DASHBOARD_HTML = """<!doctype html>
         </div>
       </div>
     </div>
-    <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:10px;align-items:stretch;min-height:0">
+    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:stretch;min-height:0">
       <div class="card">
         <div class="card-title"><span id="lblDiagTitle">Diagnostics &amp; Smoke Tests</span><span class="badge ok" id="diagBadge">READY</span></div>
         <div class="row" style="margin-bottom:8px">
@@ -964,27 +965,30 @@ _DASHBOARD_HTML = """<!doctype html>
       document.getElementById('stSegAllow').style.width = ((nAllow / nTot) * 100).toFixed(1) + '%';
       document.getElementById('stSegFlag').style.width = ((nFlag / nTot) * 100).toFixed(1) + '%';
       document.getElementById('stSegBlock').style.width = ((nBlock / nTot) * 100).toFixed(1) + '%';
-      const totalVram = online.reduce((a, n) => a + Number(n.gpu?.vram_gb || 0), 0);
-      const usedVram = online.reduce((a, n) => a + Number(n.gpu?.vram_used_gb || 0), 0);
+      const gpuTot = (g) => Number(g?.total_gb ?? g?.vram_gb ?? 0);
+      const gpuUsed = (g) => Number(g?.used_gb ?? g?.vram_used_gb ?? 0);
+      const totalVram = online.reduce((a, n) => a + gpuTot(n.gpu), 0);
+      const usedVram = online.reduce((a, n) => a + gpuUsed(n.gpu), 0);
       const linkPct = allNodes.length ? (online.length / allNodes.length) * 100 : 0;
-      const vramPct = totalVram > 0 ? Math.min(100, (usedVram / totalVram) * 100) : (online.length ? 35 : 0);
+      const vramPct = totalVram > 0 ? Math.min(100, (usedVram / totalVram) * 100) : 0;
       const intPct = (nAllow / nTot) * 100;
       const stData = await fetch('/api/stats', { headers: hdrs() }).then(r => r.ok ? r.json() : {}).catch(() => ({}));
       const tokTot = Number(stData.total_tokens || 0);
       document.getElementById('wyTokens').textContent = tokTot >= 1000 ? (tokTot / 1000).toFixed(1) + 'k' : tokTot;
       document.getElementById('wyReqs').textContent = Number(stData.total_requests || reqsCount);
-      document.getElementById('wyVram').textContent = totalVram > 0 ? `${totalVram.toFixed(0)} GB` : '--';
+      document.getElementById('wyVram').textContent = totalVram > 0 ? `${usedVram.toFixed(1)}/${totalVram.toFixed(0)}G` : '--';
       const condBadge = document.getElementById('wyCondBadge');
       if (condBadge) {
         if (!online.length) { condBadge.className = 'badge err'; condBadge.textContent = 'OFFLINE'; }
         else if (nBlock > 0 || pending.length > 0) { condBadge.className = 'badge warn'; condBadge.textContent = 'CAUTION'; }
         else { condBadge.className = 'badge ok'; condBadge.textContent = 'NOMINAL'; }
       }
-      renderWyGauges(linkPct, vramPct, intPct, online.length, allNodes.length, totalVram, usedVram);
+      renderWyGauges(linkPct, vramPct, intPct, online, allNodes.length, totalVram, usedVram);
       renderWyHist(trEvts);
       document.getElementById('stNodesCount').textContent = allNodes.length;
       document.getElementById('stNodesBody').innerHTML = allNodes.length ? allNodes.map(n => {
-        const vg = n.gpu?.vram_gb ? `${n.gpu.vram_gb} GB` : '--';
+        const gt = gpuTot(n.gpu), gu = gpuUsed(n.gpu);
+        const vg = gt > 0 ? `${gu.toFixed(1)}/${gt.toFixed(0)} GB` : '--';
         return `<tr>
           <td class="mono"><b>${esc(n.name)}</b></td>
           <td><span class="badge ${n.online ? 'ok' : 'off'}">${n.online ? 'ONLINE' : 'OFFLINE'}</span></td>
@@ -1166,24 +1170,52 @@ _DASHBOARD_HTML = """<!doctype html>
       out.textContent = `${label} -> HTTP ${r.status} (${ms}ms)\n${txt.slice(0, 600)}`;
     } catch (e) { b.textContent = 'ERR'; out.style.color = 'var(--red)'; out.textContent = e.message; }
   }
-  function renderWyGauges(linkPct, vramPct, intPct, on, tot, totalVram, usedVram) {
+  function renderWyGauges(linkPct, vramPct, intPct, onlineNodes, tot, totalVram, usedVram) {
     const svg = document.getElementById('wyGaugesSvg');
+    const leg = document.getElementById('wyVramLegend');
     if (!svg) return;
+    const on = onlineNodes.length;
     const fg = cssVar('--mint', '#8dffc0'), cy = cssVar('--cy', '#5ef2ff'), amb = cssVar('--amber', '#ffb000'), red = cssVar('--red', '#ff3d81'), line = cssVar('--border', '#1c4634'), txt = cssVar('--text', '#8dffc0'), mut = cssVar('--muted', '#3d8a66');
+    const pal = ['#5ef2ff', '#8dffc0', '#ffb000', '#ff3d81', '#a78bfa', '#38bdf8', '#fb923c'];
     const gauge = (cx, pct, col, title, sub) => {
-      const r = 52, C = 2 * Math.PI * r, off = C * (1 - Math.max(0, Math.min(100, pct)) / 100);
+      const r = 50, C = 2 * Math.PI * r, off = C * (1 - Math.max(0, Math.min(100, pct)) / 100);
       return `<circle cx="${cx}" cy="84" r="${r}" fill="none" stroke="${line}" stroke-width="10"/>` +
              `<circle cx="${cx}" cy="84" r="${r}" fill="none" stroke="${col}" stroke-width="10" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" transform="rotate(-90 ${cx} 84)"/>` +
-             `<circle cx="${cx}" cy="84" r="39" fill="none" stroke="${line}" stroke-dasharray="3 4" stroke-width="1"/>` +
+             `<circle cx="${cx}" cy="84" r="37" fill="none" stroke="${line}" stroke-dasharray="3 4" stroke-width="1"/>` +
              `<text x="${cx}" y="82" text-anchor="middle" fill="${txt}" font-family="var(--mono)" font-size="18" font-weight="600">${Math.round(pct)}%</text>` +
              `<text x="${cx}" y="99" text-anchor="middle" fill="${col}" font-family="var(--mono)" font-size="9">${esc(sub)}</text>` +
-             `<text x="${cx}" y="158" text-anchor="middle" fill="${mut}" font-family="var(--mono)" font-size="10" letter-spacing="1.2">${esc(title)}</text>`;
+             `<text x="${cx}" y="160" text-anchor="middle" fill="${mut}" font-family="var(--mono)" font-size="10" letter-spacing="1.2">${esc(title)}</text>`;
     };
+    // Concentric VRAM gauge: inner solid = total % used; outer multi-color = per-node VRAM contribution (hover tooltips)
+    const vx = 300, vy = 84, rIn = 40, CIn = 2 * Math.PI * rIn, offIn = CIn * (1 - Math.max(0, Math.min(100, vramPct)) / 100);
     const vCol = vramPct > 90 ? red : (vramPct > 70 ? amb : cy);
+    let vSvg = `<circle cx="${vx}" cy="${vy}" r="${rIn}" fill="none" stroke="${line}" stroke-width="10"/>` +
+               `<circle cx="${vx}" cy="${vy}" r="${rIn}" fill="none" stroke="${vCol}" stroke-width="10" stroke-dasharray="${CIn.toFixed(1)}" stroke-dashoffset="${offIn.toFixed(1)}" transform="rotate(-90 ${vx} ${vy})"><title>Total VRAM: ${usedVram.toFixed(1)} / ${totalVram.toFixed(1)} GB (${Math.round(vramPct)}%)</title></circle>`;
+    const rOut = 54, COut = 2 * Math.PI * rOut;
+    vSvg += `<circle cx="${vx}" cy="${vy}" r="${rOut}" fill="none" stroke="${line}" stroke-width="6" opacity="0.5"/>`;
+    let offset = 0;
+    const legItems = [];
+    onlineNodes.forEach((n, idx) => {
+      const nt = Number(n.gpu?.total_gb ?? n.gpu?.vram_gb ?? 0);
+      const nu = Number(n.gpu?.used_gb ?? n.gpu?.vram_used_gb ?? 0);
+      if (nt <= 0 || totalVram <= 0) return;
+      const frac = nu / totalVram;
+      const len = Math.max(0, frac * COut);
+      const col = pal[idx % pal.length];
+      if (len > 0.5) {
+        vSvg += `<circle cx="${vx}" cy="${vy}" r="${rOut}" fill="none" stroke="${col}" stroke-width="6" stroke-dasharray="${len.toFixed(1)} ${COut.toFixed(1)}" stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 ${vx} ${vy})" style="cursor:pointer"><title>${esc(n.name)}: ${nu.toFixed(1)} / ${nt.toFixed(1)} GB (${Math.round((nu / nt) * 100)}% local)</title></circle>`;
+        offset += len;
+      }
+      legItems.push(`<span style="color:${col}" title="${esc(n.name)}: ${nu.toFixed(1)} / ${nt.toFixed(1)} GB">■ ${esc(n.name)} ${nu.toFixed(1)}/${nt.toFixed(0)}G</span>`);
+    });
+    vSvg += `<text x="${vx}" y="82" text-anchor="middle" fill="${txt}" font-family="var(--mono)" font-size="16" font-weight="600">${totalVram > 0 ? Math.round(vramPct) + '%' : '--'}</text>` +
+            `<text x="${vx}" y="99" text-anchor="middle" fill="${vCol}" font-family="var(--mono)" font-size="8.5">${totalVram > 0 ? `${usedVram.toFixed(1)}/${totalVram.toFixed(0)}G` : 'NO GPU'}</text>` +
+            `<text x="${vx}" y="160" text-anchor="middle" fill="${mut}" font-family="var(--mono)" font-size="10" letter-spacing="1.2">VRAM POOL</text>`;
+    if (leg) leg.innerHTML = legItems.join('');
     const iCol = intPct < 80 ? amb : fg;
     svg.innerHTML =
       gauge(100, linkPct, on ? fg : red, 'SWARM LINK', `${on}/${tot} ON`) +
-      gauge(300, vramPct, vCol, 'VRAM POOL', totalVram > 0 ? `${usedVram.toFixed(0)}/${totalVram.toFixed(0)}G` : 'READY') +
+      vSvg +
       gauge(500, intPct, iCol, 'INTEGRITY', 'ALLOW %');
   }
   function renderWyHist(events) {
@@ -1366,8 +1398,8 @@ async def api_traffic(req: Request, limit: int = 60) -> dict[str, Any]:
 async def api_stats(req: Request) -> dict[str, Any]:
     _check_api_key(req)
     online = list(_nodes.values())
-    total_vram = sum(float((n.gpu or {}).get("vram_gb") or 0.0) for n in online)
-    used_vram = sum(float((n.gpu or {}).get("vram_used_gb") or 0.0) for n in online)
+    total_vram = sum(float((n.gpu or {}).get("total_gb") or (n.gpu or {}).get("vram_gb") or 0.0) for n in online)
+    used_vram = sum(float((n.gpu or {}).get("used_gb") or (n.gpu or {}).get("vram_used_gb") or 0.0) for n in online)
     return {
         "ok": True,
         **_token_stats,
