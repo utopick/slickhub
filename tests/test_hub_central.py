@@ -257,6 +257,102 @@ def test_sqlite_history_persistence() -> None:
 
 
 
+def test_websocket_result_ownership_capabilities_and_private_guard_alerts() -> None:
+    async def run():
+        import httpx
+        from types import SimpleNamespace
+        class Socket:
+            def __init__(self):
+                self.client = SimpleNamespace(host='127.0.0.1')
+                self.headers = {}
+                self.incoming, self.outgoing = asyncio.Queue(), asyncio.Queue()
+            async def accept(self):
+                pass
+            async def receive_json(self):
+                message = await self.incoming.get()
+                if message is None:
+                    raise hub_central.WebSocketDisconnect()
+                return message
+            async def send_json(self, message):
+                await self.outgoing.put(message)
+            async def close(self, **_kwargs):
+                pass
+            async def recv(self):
+                return await asyncio.wait_for(self.outgoing.get(), 2)
+        first, second = Socket(), Socket()
+        workers = [asyncio.create_task(hub_central.ws_node(socket)) for socket in (first, second)]
+        try:
+            for socket, node_id in ((first, 'owner-a'), (second, 'owner-b')):
+                await socket.incoming.put({'type': 'register', 'token': 'node-secret-test', 'node_id': node_id,
+                    'name': node_id, 'os': 'test', 'models': [{'id': 'test-model'}],
+                    'capabilities': {'remote_execution': 'text-inference-only', 'inference_enabled': True,
+                                     'max_concurrent': 2, 'private_test_secret': 'do-not-publish'}})
+                assert (await socket.recv())['type'] == 'registered'
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=hub_central.app), base_url='http://test') as client:
+                response = asyncio.create_task(client.post('/v1/chat/completions', headers=AUTH,
+                    json={'model': 'owner-a/test-model', 'messages': [{'role': 'user', 'content': 'test'}]}))
+                task = await first.recv()
+                await second.incoming.put({'type': 'infer_result', 'req_id': task['req_id'],
+                    'data': {'choices': [{'message': {'content': 'forged'}}]}})
+                await second.incoming.put({'type': 'ping'})
+                assert (await second.recv())['type'] == 'pong'
+                await first.incoming.put({'type': 'infer_result', 'req_id': task['req_id'],
+                    'data': {'choices': [{'message': {'content': 'legitimate'}}]}})
+                result = await asyncio.wait_for(response, 2)
+                assert result.json()['choices'][0]['message']['content'] == 'legitimate'
+                assert (await first.recv())['type'] == 'infer_cancel'
+                await first.incoming.put({'type': 'proxy_guard_event', 'action': 'block', 'event_id': 'safe-event',
+                                  'patterns_count': 2, 'snippet': 'PRIVATE-UNTRUSTED-PROMPT'})
+                await first.incoming.put({'type': 'ping'})
+                assert (await first.recv())['type'] == 'pong'
+                record = next(n for n in (await client.get('/api/nodes', headers=AUTH)).json()['nodes'] if n['id'] == 'owner-a')
+                assert record['capabilities']['max_concurrent'] == 2
+                assert 'private_test_secret' not in record['capabilities']
+                alerts = (await client.get('/api/audit', headers=AUTH)).json()['events']
+                alert = next(a for a in alerts if a.get('event_id') == 'safe-event')
+                assert alert['patterns_count'] == 2 and 'PRIVATE-UNTRUSTED-PROMPT' not in str(alert)
+                assert any(e['action'] == 'block' and e['target'] == 'proxy_guard'
+                           for e in (await client.get('/api/traffic', headers=AUTH)).json()['events'])
+        finally:
+            for socket in (first, second):
+                await socket.incoming.put(None)
+            await asyncio.wait_for(asyncio.gather(*workers), 2)
+            for node_id in ('owner-a', 'owner-b'):
+                hub_central._node_task_limiters.pop(node_id, None)
+    asyncio.run(run())
+
+
+def test_cancel_during_websocket_send_releases_all_accounting() -> None:
+    async def run():
+        import httpx
+        class BlockedWS:
+            def __init__(self):
+                self.started = asyncio.Event()
+                self.request_id = ''
+            async def send_json(self, payload):
+                self.request_id = payload['req_id']
+                self.started.set()
+                await asyncio.Event().wait()
+        fake = BlockedWS()
+        node = hub_central.ConnectedNode(node_id='cancel-send', name='cancel-send', os_name='test', ws=fake,
+                                          models=[{'id': 'model'}])
+        hub_central._nodes[node.node_id] = node
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=hub_central.app), base_url='http://test') as client:
+                request = asyncio.create_task(client.post('/v1/chat/completions', headers=AUTH,
+                    json={'model': 'cancel-send/model', 'messages': [{'role': 'user', 'content': 'test'}]}))
+                await asyncio.wait_for(fake.started.wait(), 1)
+                request.cancel()
+                await asyncio.gather(request, return_exceptions=True)
+                assert fake.request_id not in hub_central._pending_reqs
+                assert fake.request_id not in hub_central._req_owners
+                assert hub_central._node_task_limiters[node.node_id]._sem._value == 2
+        finally:
+            hub_central._nodes.pop(node.node_id, None)
+            hub_central._node_task_limiters.pop(node.node_id, None)
+    asyncio.run(run())
+
+
 def test_first_user_bootstrap_sessions_and_lockout() -> None:
     client = TestClient(hub_central.app)
     path = hub_central.AUTH_PATH

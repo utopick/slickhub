@@ -10,9 +10,11 @@ from __future__ import annotations
 import asyncio
 import json
 from typing import Any, Awaitable, Callable
+from urllib.parse import urlsplit
 import time
 
-from core.domain.remote_tasks import ReplayCache, TaskLimiter, normalize_inference_body, verify_task
+from core.domain.remote_tasks import (MAX_TASK_TOKENS, ReplayCache, TaskLimiter,
+                                      normalize_inference_body, verify_task)
 
 import httpx
 
@@ -39,6 +41,15 @@ class CentralHubClient:
         self._active: dict[str, asyncio.Task[Any]] = {}
         self._replays = ReplayCache()
         self._limiter = TaskLimiter()
+        self._node_id = ""
+
+    def capabilities(self) -> dict[str, Any]:
+        return {
+            "remote_task_protocol": "hmac-sha256-v1", "remote_execution": "text-inference-only",
+            "inference_enabled": self._get_cfg().get("central_hub_inference_enabled", True) is not False,
+            "max_concurrent": 2, "max_queued": 8, "token_quota_per_minute": 65536,
+            "max_tokens_per_task": MAX_TASK_TOKENS,
+        }
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -66,6 +77,8 @@ class CentralHubClient:
             self.url = ""
 
     def stop(self) -> None:
+        for active in list(self._active.values()):
+            active.cancel()
         if self._task is not None and not self._task.done():
             self._task.cancel()
         self._task = None
@@ -73,15 +86,28 @@ class CentralHubClient:
 
     async def _handle_infer(self, ws: Any, send_lock: asyncio.Lock, msg: dict[str, Any], token: str) -> None:
         req_id = str(msg.get("req_id") or "")
+        if not req_id or len(req_id) > 128:
+            return
         stream = msg.get("stream", False)
         body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
         envelope = msg.get("envelope")
         cfg = self._get_cfg()
         deadline = time.time() + 180.0
+
+        async def _send(payload: dict[str, Any]) -> None:
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                raise asyncio.TimeoutError
+            async with asyncio.timeout(min(5.0, remaining)):
+                async with send_lock:
+                    await ws.send(json.dumps(payload))
+
         if isinstance(envelope, dict):
             task = envelope.get("task")
-            if not verify_task(task, envelope.get("signature"), token, expected_node_id=str((await self._get_node_meta()).get("id") or "")) or task.get("req_id") != req_id:
-                await ws.send(json.dumps({"type": "infer_error", "req_id": req_id, "error": "Invalid signed task"}))
+            if not self._node_id:
+                self._node_id = str((await asyncio.wait_for(self._get_node_meta(), 5)).get("id") or "")
+            if not verify_task(task, envelope.get("signature"), token, expected_node_id=self._node_id) or task.get("req_id") != req_id:
+                await _send({"type": "infer_error", "req_id": req_id, "error": "Invalid signed task"})
                 return
             deadline = float(task["deadline"])
             if not self._replays.accept(req_id, deadline):
@@ -89,26 +115,20 @@ class CentralHubClient:
             body = task.get("body") if isinstance(task.get("body"), dict) else {}
             stream = task.get("stream", False)
         elif cfg.get("central_hub_allow_legacy_unsigned") is not True:
+            await _send({"type": "infer_error", "req_id": req_id, "error": "Unsigned remote tasks are disabled"})
             return
         normalized = normalize_inference_body(body)
         if normalized is None:
-            await ws.send(json.dumps({"type": "infer_error", "req_id": req_id, "error": "Only bounded text inference is permitted"}))
+            await _send({"type": "infer_error", "req_id": req_id, "error": "Only bounded text inference is permitted"})
             return
         body = normalized
         if not isinstance(stream, bool):
             return
         reservation = body["max_tokens"]
         if not await self._limiter.acquire(reservation, deadline=deadline):
-            await ws.send(json.dumps({"type": "infer_error", "req_id": req_id, "error": "Node task queue or token quota is full"}))
+            await _send({"type": "infer_error", "req_id": req_id, "error": "Node task queue or token quota is full"})
             return
-        async def _send(payload: dict[str, Any]) -> None:
-            remaining = deadline - time.time()
-            if remaining <= 0:
-                raise asyncio.TimeoutError
-            async with asyncio.timeout(remaining):
-                async with send_lock:
-                    await ws.send(json.dumps(payload))
-
+        cfg = self._get_cfg()  # A local kill-switch change also applies to queued tasks.
         if cfg.get("central_hub_inference_enabled", True) is False:
             self._limiter.release()
             await _send({"type": "infer_error", "req_id": req_id, "error": "Remote inference is disabled on this node"})
@@ -130,9 +150,12 @@ class CentralHubClient:
             finally:
                 self._limiter.release()
             return
-        chat_url = self._get_local_chat_url()
-
         try:
+            chat_url = self._get_local_chat_url()
+            parsed = urlsplit(chat_url)
+            if (parsed.scheme not in ("http", "https") or parsed.hostname not in ("127.0.0.1", "::1", "localhost")
+                    or parsed.username or parsed.password or parsed.path != "/v1/chat/completions"):
+                raise ValueError("Remote tasks may only use the local inference endpoint")
             remaining = deadline - time.time()
             if remaining <= 0:
                 raise asyncio.TimeoutError
@@ -196,6 +219,7 @@ class CentralHubClient:
             try:
                 async with websockets.connect(url, open_timeout=10, ping_interval=None) as ws:
                     meta = await self._get_node_meta()
+                    self._node_id = str(meta["id"])
                     reg: dict[str, Any] = {
                         "type": "register",
                         "node_id": meta["id"],
@@ -203,15 +227,7 @@ class CentralHubClient:
                         "os": meta["os"],
                         "models": meta.get("models") or [],
                         "gpu": meta.get("gpu"),
-                        "capabilities": {
-                            "remote_task_protocol": "hmac-sha256-v1",
-                            "remote_execution": "text-inference-only",
-                            "inference_enabled": cfg.get("central_hub_inference_enabled", True) is not False,
-                            "max_concurrent": 2,
-                            "max_queued": 8,
-                            "token_quota_per_minute": 65536,
-                            "max_tokens_per_task": 32768,
-                        },
+                        "capabilities": self.capabilities(),
                     }
                     if token:
                         reg["token"] = token
@@ -255,6 +271,7 @@ class CentralHubClient:
                                     "type": "models_update",
                                     "models": m.get("models") or [],
                                     "gpu": m.get("gpu"),
+                                    "capabilities": self.capabilities(),
                                 }))
 
                     heartbeat_task = asyncio.create_task(_heartbeat())
@@ -267,7 +284,7 @@ class CentralHubClient:
                             continue
                         if pkt.get("type") == "infer":
                             rid = str(pkt.get("req_id") or "")
-                            if not rid or rid in self._active or len(self._active) >= 10:
+                            if not rid or len(rid) > 128 or rid in self._active or len(self._active) >= 10:
                                 continue
                             task = asyncio.create_task(self._handle_infer(ws, send_lock, pkt, token))
                             self._active[rid] = task

@@ -107,6 +107,7 @@ class ConnectedNode:
     requests_served: int = 0
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     node_token: str = ""
+    capabilities: dict[str, Any] = field(default_factory=dict)
 
     async def send_json(self, payload: dict[str, Any]) -> None:
         async with self.send_lock:
@@ -123,6 +124,7 @@ class ConnectedNode:
             "connected_at": self.connected_at,
             "last_seen": self.last_seen,
             "requests_served": self.requests_served,
+            "capabilities": self.capabilities,
             "online": True,
         }
 
@@ -1951,6 +1953,19 @@ async def api_stats(req: Request) -> dict[str, Any]:
 # API compatible con OpenAI (/v1/*)
 # ---------------------------------------------------------------------------
 
+async def _finish_remote_request(node: ConnectedNode, req_id: str, limiter: Any, deadline: float) -> None:
+    # Release local accounting before any I/O, including cancellation during cleanup.
+    _pending_reqs.pop(req_id, None)
+    _req_owners.pop(req_id, None)
+    limiter.release()
+    remaining = min(2.0, deadline - time.time())
+    if remaining > 0:
+        try:
+            await asyncio.wait_for(node.send_json({"type": "infer_cancel", "req_id": req_id}), remaining)
+        except Exception:
+            pass
+
+
 @app.get("/v1/models")
 async def v1_models(req: Request) -> dict[str, Any]:
     _check_api_key(req)
@@ -2025,10 +2040,12 @@ async def v1_chat_completions(req: Request):
         if remaining <= 0:
             raise asyncio.TimeoutError
         await asyncio.wait_for(node.send_json({"type": "infer", "req_id": req_id, "stream": stream, "body": fwd_body, "envelope": envelope}), remaining)
-    except Exception as exc:
+    except BaseException as exc:
         _pending_reqs.pop(req_id, None)
         _req_owners.pop(req_id, None)
         limiter.release()
+        if isinstance(exc, asyncio.CancelledError):
+            raise
         raise HTTPException(status_code=502, detail=f"Failed to reach node '{node.name}': {exc}")
 
     if stream:
@@ -2059,15 +2076,7 @@ async def v1_chat_completions(req: Request):
                         yield "data: [DONE]\n\n"
                         break
             finally:
-                _pending_reqs.pop(req_id, None)
-                _req_owners.pop(req_id, None)
-                try:
-                    remaining = deadline - time.time()
-                    if remaining > 0:
-                        await asyncio.wait_for(node.send_json({"type": "infer_cancel", "req_id": req_id}), remaining)
-                except Exception:
-                    pass
-                limiter.release()
+                await _finish_remote_request(node, req_id, limiter, deadline)
 
         return StreamingResponse(sse_gen(), media_type="text/event-stream")
 
@@ -2087,20 +2096,28 @@ async def v1_chat_completions(req: Request):
             if mtype == "infer_done":
                 return JSONResponse(msg.get("data") or {})
     finally:
-        _pending_reqs.pop(req_id, None)
-        _req_owners.pop(req_id, None)
-        try:
-            remaining = deadline - time.time()
-            if remaining > 0:
-                await asyncio.wait_for(node.send_json({"type": "infer_cancel", "req_id": req_id}), remaining)
-        except Exception:
-            pass
-        limiter.release()
+        await _finish_remote_request(node, req_id, limiter, deadline)
 
 
 # ---------------------------------------------------------------------------
 # WebSocket saliente desde nodos rama (/ws/node)
 # ---------------------------------------------------------------------------
+
+def _public_capabilities(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {}
+    result: dict[str, Any] = {}
+    for key in ("remote_task_protocol", "remote_execution"):
+        if isinstance(raw.get(key), str):
+            result[key] = raw[key][:64]
+    if isinstance(raw.get("inference_enabled"), bool):
+        result["inference_enabled"] = raw["inference_enabled"]
+    for key in ("max_concurrent", "max_queued", "token_quota_per_minute", "max_tokens_per_task"):
+        value = raw.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 1000000:
+            result[key] = value
+    return result
+
 
 @app.websocket("/ws/node")
 async def ws_node(ws: WebSocket) -> None:
@@ -2156,7 +2173,8 @@ async def ws_node(ws: WebSocket) -> None:
         if node_id in _nodes:
             await ws.close(code=4009, reason="Duplicate node id")
             return
-        node = ConnectedNode(node_id=node_id, name=name, os_name=os_name, ws=ws, ip=ip, models=models, gpu=gpu, node_token=tok)
+        node = ConnectedNode(node_id=node_id, name=name, os_name=os_name, ws=ws, ip=ip, models=models, gpu=gpu, node_token=tok,
+                             capabilities=_public_capabilities(reg.get("capabilities")))
         _nodes[node_id] = node
         if node_id in _approved:
             _approved[node_id]["last_ip"] = ip
@@ -2178,12 +2196,15 @@ async def ws_node(ws: WebSocket) -> None:
                     node.models = msg["models"]
                 if isinstance(msg.get("gpu"), dict):
                     node.gpu = msg["gpu"]
+                if isinstance(msg.get("capabilities"), dict):
+                    node.capabilities = _public_capabilities(msg["capabilities"])
             elif mtype == "proxy_guard_event":
                 action = str(msg.get("action") or "")
                 if action in ("flag", "block"):
                     _record_audit("proxy_guard_alert", node=node.name, node_id=node.node_id,
                                   action=action, event_id=str(msg.get("event_id") or "")[:64],
                                   patterns_count=min(5, max(0, int(msg.get("patterns_count") or 0))))
+                    _record_traffic(ip=node.ip, target="proxy_guard", node=node.name, action=action, note="worker policy alert")
             elif mtype in ("infer_chunk", "infer_result", "infer_done", "infer_error"):
                 req_id = str(msg.get("req_id") or "")
                 q = _pending_reqs.get(req_id)
@@ -2323,15 +2344,7 @@ class _CentralSwarmCatalog:
                 if mtype == "infer_error":
                     raise RuntimeError(str(msg.get("error") or "node error"))
         finally:
-            _pending_reqs.pop(req_id, None)
-            _req_owners.pop(req_id, None)
-            try:
-                remaining = deadline - time.time()
-                if remaining > 0:
-                    await asyncio.wait_for(node.send_json({"type": "infer_cancel", "req_id": req_id}), remaining)
-            except Exception:
-                pass
-            limiter.release()
+            await _finish_remote_request(node, req_id, limiter, deadline)
 
 
 def _mcp_is_allowed(req: Request) -> bool:
