@@ -1635,16 +1635,17 @@ _ENGINE_PROC_KEYS: dict[str, list[str]] = {
 }
 
 
-def _scan_all_engine_procs() -> dict[str, list[dict[str, Any]]]:
-    """Single psutil process_iter pass for all engines (instead of 13 separate scans)."""
-    hits: dict[str, list[dict[str, Any]]] = {eid: [] for eid in ENGINE_SPECS}
+def _scan_all_engine_procs(engine_ids: set[str] | frozenset[str] | None = None) -> dict[str, list[dict[str, Any]]]:
+    """Single psutil process_iter pass for all requested engines."""
+    ids = tuple(dict.fromkeys([*ENGINE_SPECS, *(engine_ids or ())]))
+    hits: dict[str, list[dict[str, Any]]] = {eid: [] for eid in ids}
     for p in psutil.process_iter(["pid", "name", "cmdline", "memory_info"]):
         try:
             text = f"{p.info.get('name') or ''} {' '.join(p.info.get('cmdline') or [])}".lower()
             if "server:app" in text:
                 continue
             info = None
-            for eid in ENGINE_SPECS:
+            for eid in ids:
                 keys = _ENGINE_PROC_KEYS.get(eid, [eid])
                 if any(k in text for k in keys):
                     if eid == "basalt-ada" and ("basalt-ampere" in text or "basalt_ampere" in text):
@@ -4025,7 +4026,8 @@ _NODE_INFERENCE_ENGINE_IDS = frozenset({
 
 
 def _active_inference_engines() -> set[str]:
-    return {eid for eid in _NODE_INFERENCE_ENGINE_IDS if _engine_running_procs(eid)}
+    processes = _scan_all_engine_procs(_NODE_INFERENCE_ENGINE_IDS)
+    return {eid for eid in _NODE_INFERENCE_ENGINE_IDS if processes.get(eid)}
 
 _ONBOARDING_PREPARES: dict[str, dict[str, Any]] = {}
 _ONBOARDING_PREPARE_TASKS: dict[str, asyncio.Task[Any]] = {}
@@ -4061,21 +4063,21 @@ async def _run_node_auto_selection() -> dict[str, Any]:
         asyncio.to_thread(scan_local_models, cfg),
         models(),
     )
-    local_data = {**local_data, 'models': _node_selection_candidates(local_data.get('models', []))}
+    local_data = {**local_data, 'models': await asyncio.to_thread(_node_selection_candidates, local_data.get('models', []))}
     loaded = [
         {"id": model_id, "formula": endpoint.get("formula", ""), "loaded": True}
         for endpoint in (live_data.get("endpoints") or [])
         for model_id in (endpoint.get("loaded_models") or [])
     ]
     safe_engines = {"llama-server", "mlx-lm"}
-    running_all = _active_inference_engines()
+    running_all = await asyncio.to_thread(_active_inference_engines)
     running = running_all & safe_engines
     if loaded:
         choice = select_node_model(local_data.get("models", []), hardware, set(), running, loaded, str(cfg.get("node_onboarding_profile") or "balanced"))
     elif running_all:
         choice = {"action": "keep_running", "engine": sorted(running_all)[0], "model": "", "model_path": "", "reason": "A running inference engine is left untouched."}
     else:
-        installed = {eid for eid in safe_engines if _find_engine_path(eid)}
+        installed = await asyncio.to_thread(lambda: {eid for eid in safe_engines if _find_engine_path(eid)})
         choice = select_node_model(local_data.get("models", []), hardware, installed, running, [], str(cfg.get("node_onboarding_profile") or "balanced"))
     if not choice:
         result = {"ok": True, "action": "no_compatible_model", "hardware": hardware}
@@ -4134,12 +4136,12 @@ async def onboarding_status(profile: str = "balanced") -> dict[str, Any]:
     ]
     safe_engines = {"llama-server", "mlx-lm"}
     wizard_models = [m for m in local_data.get("models", []) if str(m.get("ext") or "").lower() == ".gguf"]
-    active_engines = _active_inference_engines()
+    active_engines = await asyncio.to_thread(_active_inference_engines)
     recommendation = (
         select_node_model(wizard_models, hardware, {"llama-server"}, set(), loaded, profile)
         if loaded else ({"action": "keep_running", "engine": sorted(active_engines)[0], "model": "", "model_path": ""} if active_engines else select_node_model(wizard_models, hardware, {"llama-server"}, set(), [], profile))
     )
-    installed = {eid for eid in safe_engines if _find_engine_path(eid)}
+    installed = await asyncio.to_thread(lambda: {eid for eid in safe_engines if _find_engine_path(eid)})
     return {
         "ok": True,
         "profile": profile,
@@ -4168,7 +4170,7 @@ async def _onboarding_prepare_worker(job_id: str) -> None:
     engine = job["engine"]
     model_path = job["model_path"]
     try:
-        active_engines = _active_inference_engines()
+        active_engines = await asyncio.to_thread(_active_inference_engines)
         if "wizza" in active_engines or active_engines and engine not in active_engines:
             job.update(status="error", action="resource_busy", error=f"Hay motores activos ({', '.join(sorted(active_engines))}); se conservan sin cambios.", updated_at=time.time())
             return
@@ -4217,7 +4219,7 @@ async def onboarding_prepare(req: OnboardingPrepareRequest) -> dict[str, Any]:
     fit = _evaluate_model_fit({**allowed, "formula": "llama-server"}, hardware)
     if not fit.get("recommended"):
         raise HTTPException(status_code=400, detail=str(fit.get("reason") or "El modelo no cabe en este equipo."))
-    active_engines = _active_inference_engines()
+    active_engines = await asyncio.to_thread(_active_inference_engines)
     if "wizza" in active_engines or active_engines and engine not in active_engines:
         raise HTTPException(status_code=409, detail=f"Resource busy: active engine(s) {', '.join(sorted(active_engines))}; no se instalará ni iniciará otro motor.")
     job_id = uuid.uuid4().hex[:12]
@@ -4250,7 +4252,7 @@ async def api_scout(refresh: bool = False) -> dict[str, Any]:
     profile = str(cfg.get("node_onboarding_profile") or "balanced")
     dl_dir = Path(str(cfg.get("download_dir") or _default_download_dir()))
     hw = await asyncio.to_thread(_detect_hw_profile, dl_dir)
-    installed = {eid for eid in {"llama-server"} if _find_engine_path(eid)}
+    installed = await asyncio.to_thread(lambda: {eid for eid in {"llama-server"} if _find_engine_path(eid)})
     async with _SCOUT_LOCK:
         return await scout_models(hw, installed, DB_DIR / "model_scout_cache.json", profile=profile, refresh=refresh)
 
@@ -4305,7 +4307,7 @@ async def _quick_load_worker(job_id: str) -> None:
         if not model_path or not Path(model_path).is_file():
             raise RuntimeError("La descarga terminó, pero el archivo no aparece en disco.")
         job.update(status="preparing", model_path=model_path)
-        active_engines = _active_inference_engines()
+        active_engines = await asyncio.to_thread(_active_inference_engines)
         if "wizza" in active_engines or active_engines and "llama-server" not in active_engines:
             raise RuntimeError(f"Resource busy: active engine(s) {', '.join(sorted(active_engines))}; no se instalará ni iniciará llama-server.")
         if not _find_engine_path("llama-server"):
@@ -4362,7 +4364,7 @@ async def api_quick_load(req: QuickLoadRequest) -> dict[str, Any]:
     fit = _evaluate_model_fit({"repo": repo, "filename": filename, "size_bytes": req.expected_size, "formula": "llama-server"}, hw)
     if not fit.get("recommended"):
         raise HTTPException(status_code=400, detail=str(fit.get("reason") or "El modelo no cabe en este equipo."))
-    active_engines = _active_inference_engines()
+    active_engines = await asyncio.to_thread(_active_inference_engines)
     if "wizza" in active_engines or active_engines and "llama-server" not in active_engines:
         raise HTTPException(status_code=409, detail=f"Resource busy: active engine(s) {', '.join(sorted(active_engines))}; no se instalará ni iniciará llama-server.")
     for existing in _QUICK_LOADS.values():
@@ -4608,6 +4610,7 @@ async def swarm_info(req: Request) -> dict[str, Any]:
     snap = await _swarm_local_snapshot()
     models = snap["models"]
     gpu = snap["gpu"]
+    cfg = load_config()
     return {
         "id": me["id"],
         "name": me["name"],

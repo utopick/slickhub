@@ -29,7 +29,7 @@ def test_join_selection_starts_only_safe_engine_with_local_model() -> None:
              patch.object(server, "models", side_effect=fake_models), \
              patch.object(server, "scan_local_models", side_effect=fake_scan), \
              patch.object(server, "_detect_hw_profile", return_value=HW), \
-             patch.object(server, "_engine_running_procs", return_value=[]), \
+             patch.object(server, "_scan_all_engine_procs", return_value={}), \
              patch.object(server, "_find_engine_path", return_value="mock-bin"), \
              patch.object(server, "engine_start", side_effect=fake_start):
             result = await server._run_node_auto_selection()
@@ -61,7 +61,7 @@ def test_loaded_model_is_kept_without_engine_restart() -> None:
              patch.object(server, "models", side_effect=fake_models), \
              patch.object(server, "scan_local_models", side_effect=fake_scan), \
              patch.object(server, "_detect_hw_profile", return_value=HW), \
-             patch.object(server, "_engine_running_procs", return_value=[]), \
+             patch.object(server, "_scan_all_engine_procs", return_value={}), \
              patch.object(server, "_find_engine_path", return_value=None), \
              patch.object(server, "engine_start", side_effect=fake_start):
             result = await server._run_node_auto_selection()
@@ -79,9 +79,6 @@ def test_wizza_process_blocks_auto_start_when_model_health_is_empty() -> None:
     async def no_models():
         return {"endpoints": []}
 
-    def running(eid: str):
-        return [{"pid": 900}] if eid == "wizza" else []
-
     async def fake_start(eid: str):
         starts.append(eid)
         return {"ok": True}
@@ -92,7 +89,7 @@ def test_wizza_process_blocks_auto_start_when_model_health_is_empty() -> None:
              patch.object(server, "models", side_effect=no_models), \
              patch.object(server, "scan_local_models", return_value={"models": [{"name": "chat.gguf", "path": "/mock/chat.gguf", "ext": ".gguf", "size_bytes": 2 * 1024**3, "loadable": True}]}), \
              patch.object(server, "_detect_hw_profile", return_value=HW), \
-             patch.object(server, "_engine_running_procs", side_effect=running), \
+             patch.object(server, "_scan_all_engine_procs", return_value={"wizza": [{"pid": 900}]}), \
              patch.object(server, "_find_engine_path", return_value="mock-bin"), \
              patch.object(server, "engine_start", side_effect=fake_start):
             result = await server._run_node_auto_selection()
