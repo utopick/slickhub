@@ -697,6 +697,16 @@ _DASHBOARD_HTML = """<!doctype html>
         </table>
       </div>
     </div>
+    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:stretch;min-height:0;flex:1">
+      <div class="card">
+        <div class="card-title"><span>SWARM TOPOLOGY // RADAR</span><span class="badge ok">LIVE</span></div>
+        <svg id="wyMiniSwarmSvg" viewBox="0 0 600 175" style="width:100%;height:100%;min-height:150px;display:block;background:var(--deep);border:1px solid var(--border)"></svg>
+      </div>
+      <div class="card">
+        <div class="card-title"><span>LIVE UPLINK // NETWORK FLOW</span><span class="mono muted" id="wyNetMeta" style="font-size:10.5px">0 LINKS</span></div>
+        <svg id="wyMiniNetSvg" viewBox="0 0 600 175" style="width:100%;height:100%;min-height:150px;display:block;background:var(--deep);border:1px solid var(--border)"></svg>
+      </div>
+    </div>
   </div>
 </div>
 <script>
@@ -985,6 +995,8 @@ _DASHBOARD_HTML = """<!doctype html>
       }
       renderWyGauges(linkPct, vramPct, intPct, online, allNodes.length, totalVram, usedVram);
       renderWyHist(trEvts);
+      renderWyMiniSwarm(allNodes, pending);
+      renderWyMiniNet(trEvts);
       document.getElementById('stNodesCount').textContent = allNodes.length;
       document.getElementById('stNodesBody').innerHTML = allNodes.length ? allNodes.map(n => {
         const gt = gpuTot(n.gpu), gu = gpuUsed(n.gpu);
@@ -1250,6 +1262,79 @@ _DASHBOARD_HTML = """<!doctype html>
     out += `<text x="22" y="164" fill="${mut}" font-family="var(--mono)" font-size="9">-24m</text>` +
            `<text x="580" y="164" text-anchor="end" fill="${mut}" font-family="var(--mono)" font-size="9">NOW</text>`;
     svg.innerHTML = out;
+  }
+  function renderWyMiniSwarm(nodes, pending) {
+    const svg = document.getElementById('wyMiniSwarmSvg');
+    if (!svg) return;
+    const fg = cssVar('--mint', '#8dffc0'), cy = cssVar('--cy', '#5ef2ff'), amb = cssVar('--amber', '#ffb000'), line = cssVar('--border', '#1c4634'), txt = cssVar('--text', '#8dffc0'), mut = cssVar('--muted', '#3d8a66');
+    const W = 600, H = 175, cx = W / 2, cy0 = H / 2;
+    const items = [
+      ...nodes.map(n => ({ name: n.name || n.id, kind: n.online ? 'online' : 'offline' })),
+      ...pending.map(p => ({ name: p.name || p.id, kind: 'pending' })),
+    ];
+    const parts = [
+      `<circle cx="${cx}" cy="${cy0}" r="74" fill="none" stroke="${line}" stroke-dasharray="3 5" stroke-width="1"/>`,
+      `<circle cx="${cx}" cy="${cy0}" r="46" fill="none" stroke="${line}" stroke-width="1"/>`,
+      `<line x1="20" y1="${cy0}" x2="${W - 20}" y2="${cy0}" stroke="${line}" stroke-opacity="0.5" stroke-width="1"/>`,
+      `<line x1="${cx}" y1="12" x2="${cx}" y2="${H - 12}" stroke="${line}" stroke-opacity="0.5" stroke-width="1"/>`,
+    ];
+    items.forEach((it, idx) => {
+      const ang = (Math.PI * 2 * idx) / Math.max(1, items.length) - Math.PI / 4;
+      const rx = 185, ry = 56;
+      const nx = cx + rx * Math.cos(ang), ny = cy0 + ry * Math.sin(ang);
+      const col = it.kind === 'online' ? fg : (it.kind === 'pending' ? amb : mut);
+      parts.push(`<line x1="${cx}" y1="${cy0}" x2="${nx}" y2="${ny}" stroke="${col}" stroke-opacity="0.35" stroke-width="1.3"/>`);
+      if (it.kind !== 'offline') parts.push(`<line class="hub-edge-anim" x1="${cx}" y1="${cy0}" x2="${nx}" y2="${ny}" stroke="${col}" stroke-width="1.3"/>`);
+      parts.push(`<polygon points="${hexPts(nx, ny, 16)}" fill="${cssVar('--panel', '#0a1114')}" stroke="${col}" stroke-width="1.5"/>`);
+      parts.push(`<text x="${nx}" y="${ny + 28}" text-anchor="middle" fill="${txt}" font-family="var(--mono)" font-size="9">${esc(String(it.name).slice(0, 14))}</text>`);
+    });
+    parts.push(`<polygon points="${hexPts(cx, cy0, 22)}" fill="${cssVar('--deep', '#040709')}" stroke="${cy}" stroke-width="2"/>`);
+    parts.push(`<text x="${cx}" y="${cy0 + 3}" text-anchor="middle" fill="${cy}" font-family="var(--mono)" font-size="8.5" font-weight="600">HUB</text>`);
+    if (!items.length) parts.push(`<text x="${cx}" y="${H - 12}" text-anchor="middle" fill="${mut}" font-family="var(--mono)" font-size="9">NO CONTACTS</text>`);
+    svg.innerHTML = parts.join('');
+  }
+  function renderWyMiniNet(events) {
+    const svg = document.getElementById('wyMiniNetSvg');
+    const meta = document.getElementById('wyNetMeta');
+    if (!svg) return;
+    const fg = cssVar('--mint', '#8dffc0'), cy = cssVar('--cy', '#5ef2ff'), amb = cssVar('--amber', '#ffb000'), red = cssVar('--red', '#ff3d81'), line = cssVar('--border', '#1c4634'), txt = cssVar('--text', '#8dffc0'), mut = cssVar('--muted', '#3d8a66');
+    const cFor = a => a === 'block' ? red : (a === 'flag' ? amb : fg);
+    const byIp = new Map(), byTgt = new Map();
+    events.slice(0, 60).forEach(e => {
+      const rank = e.action === 'block' ? 3 : (e.action === 'flag' ? 2 : 1);
+      const im = byIp.get(e.ip) || { c: 0, r: 1, a: 'allow' };
+      im.c++; if (rank >= im.r) { im.r = rank; im.a = e.action; } byIp.set(e.ip, im);
+      const tm = byTgt.get(e.target) || { c: 0, r: 1, a: 'allow' };
+      tm.c++; if (rank >= tm.r) { tm.r = rank; tm.a = e.action; } byTgt.set(e.target, tm);
+    });
+    const ips = Array.from(byIp.entries()).slice(0, 4);
+    const tgts = Array.from(byTgt.entries()).slice(0, 4);
+    if (meta) meta.textContent = `${ips.length} SRC · ${tgts.length} DST`;
+    const W = 600, H = 175, cx = W / 2, cy0 = H / 2;
+    const parts = [
+      `<line x1="${cx}" y1="10" x2="${cx}" y2="${H - 10}" stroke="${line}" stroke-dasharray="2 4" stroke-width="1"/>`,
+    ];
+    ips.forEach(([ip, m], i) => {
+      const y = ips.length === 1 ? cy0 : 28 + (i * (H - 56)) / (ips.length - 1);
+      const col = cFor(m.a);
+      parts.push(`<path d="M 134 ${y} C ${cx - 80} ${y}, ${cx - 70} ${cy0}, ${cx - 26} ${cy0}" fill="none" stroke="${col}" stroke-opacity="0.3" stroke-width="1.5"/>`);
+      parts.push(`<path class="hub-edge-anim" d="M 134 ${y} C ${cx - 80} ${y}, ${cx - 70} ${cy0}, ${cx - 26} ${cy0}" fill="none" stroke="${col}" stroke-width="1.3"/>`);
+      parts.push(`<rect x="16" y="${y - 11}" width="118" height="22" fill="${cssVar('--panel', '#0a1114')}" stroke="${col}" stroke-width="1"/>`);
+      parts.push(`<text x="75" y="${y + 3}" text-anchor="middle" fill="${txt}" font-family="var(--mono)" font-size="9">${esc(ip)}</text>`);
+    });
+    tgts.forEach(([tgt, m], i) => {
+      const y = tgts.length === 1 ? cy0 : 28 + (i * (H - 56)) / (tgts.length - 1);
+      const col = cFor(m.a);
+      const lbl = tgt.length > 18 ? tgt.slice(0, 17) + '…' : tgt;
+      parts.push(`<path d="M ${cx + 26} ${cy0} C ${cx + 70} ${cy0}, ${cx + 80} ${y}, 452 ${y}" fill="none" stroke="${col}" stroke-opacity="0.3" stroke-width="1.5"/>`);
+      parts.push(`<path class="hub-edge-anim" d="M ${cx + 26} ${cy0} C ${cx + 70} ${cy0}, ${cx + 80} ${y}, 452 ${y}" fill="none" stroke="${col}" stroke-width="1.3"/>`);
+      parts.push(`<rect x="452" y="${y - 11}" width="132" height="22" fill="${cssVar('--panel', '#0a1114')}" stroke="${col}" stroke-width="1"/>`);
+      parts.push(`<text x="518" y="${y + 3}" text-anchor="middle" fill="${txt}" font-family="var(--mono)" font-size="8.5">${esc(lbl)}</text>`);
+    });
+    parts.push(`<circle cx="${cx}" cy="${cy0}" r="24" fill="${cssVar('--deep', '#040709')}" stroke="${cy}" stroke-width="2"/>`);
+    parts.push(`<text x="${cx}" y="${cy0 + 3}" text-anchor="middle" fill="${cy}" font-family="var(--mono)" font-size="8" font-weight="600">:8765</text>`);
+    if (!events.length) parts.push(`<text x="${cx}" y="${H - 12}" text-anchor="middle" fill="${mut}" font-family="var(--mono)" font-size="9">AWAITING TELEMETRY</text>`);
+    svg.innerHTML = parts.join('');
   }
   function cssVar(name, fallback) {
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
