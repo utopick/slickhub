@@ -28,6 +28,8 @@ services:
     restart: unless-stopped
     depends_on:
       - slickhub-hub
+    ports:
+      - "${HERMES_WEB_PORT:-9120}:9120"
     environment:
       OPENAI_BASE_URL: http://slickhub-hub:8765/v1
       OPENAI_API_KEY: ${HUB_API_KEY}
