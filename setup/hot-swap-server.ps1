@@ -9,6 +9,26 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+function Start-DetachedSidecar([string]$Executable, [string]$WorkingDir) {
+    # Start-Process children are killed with a Windows OpenSSH session's job.
+    # WMI starts an independent process; pass the caller's environment explicitly.
+    $environment = @(Get-ChildItem Env: | ForEach-Object { "$($_.Name)=$($_.Value)" })
+    if (-not $env:HUB_DATA_DIR) { $environment += 'HUB_DATA_DIR=' + (Join-Path $env:APPDATA 'SlickHub') }
+    $startup = New-CimInstance -ClassName Win32_ProcessStartup -Namespace root/cimv2 -ClientOnly -Property @{
+        ShowWindow = [uint16]0
+        CreateFlags = [uint32]0x08000000
+        EnvironmentVariables = [string[]]$environment
+    }
+    $created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+        CommandLine = ('"' + $Executable + '" --headless')
+        CurrentDirectory = $WorkingDir
+        ProcessStartupInformation = $startup
+    }
+    if ($created.ReturnValue -ne 0) { throw "Could not start detached SlickHub sidecar (Windows code $($created.ReturnValue))." }
+    return $created.ProcessId
+}
+
 $RepoRoot = (Resolve-Path $RepoRoot).Path
 $wizzaBefore = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'wizza*' } | Select-Object -ExpandProperty Id)
 Push-Location $RepoRoot
@@ -57,7 +77,7 @@ try {
     Start-Sleep -Seconds 2
     try {
         Move-Item $staged $installed -Force
-        Start-Process -FilePath $installed -ArgumentList '--headless' -WorkingDirectory $InstallDir -WindowStyle Hidden | Out-Null
+        Start-DetachedSidecar $installed $InstallDir | Out-Null
         $mode = $null
         for ($i = 0; $i -lt 45; $i++) {
             Start-Sleep -Seconds 1
@@ -78,7 +98,7 @@ try {
         } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
         Start-Sleep -Seconds 1
         Copy-Item $backup $installed -Force
-        Start-Process -FilePath $installed -ArgumentList '--headless' -WorkingDirectory $InstallDir -WindowStyle Hidden | Out-Null
+        Start-DetachedSidecar $installed $InstallDir | Out-Null
         throw "Hot-swap failed; previous sidecar restored. $failure"
     } finally {
         if (Test-Path $staged) { Remove-Item $staged -Force }

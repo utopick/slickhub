@@ -26,6 +26,9 @@ class HotSwapTests(unittest.TestCase):
         self.assertIn('previous sidecar restored', script)
         self.assertNotRegex(script, r'Stop-Process\s+-Name')
         self.assertNotIn('taskkill', script.lower())
+        self.assertIn('Invoke-CimMethod -ClassName Win32_Process -MethodName Create', script)
+        self.assertIn('EnvironmentVariables = [string[]]$environment', script)
+        self.assertNotIn('Start-Process -FilePath $installed', script)
 
 
 if __name__ == '__main__':
