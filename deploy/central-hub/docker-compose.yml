@@ -31,17 +31,14 @@ services:
     ports:
       - "${HERMES_WEB_PORT:-9120}:9120"
     environment:
+      HERMES_HOME: /opt/data
       OPENAI_BASE_URL: http://slickhub-hub:8765/v1
       OPENAI_API_KEY: ${HUB_API_KEY}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
-      HERMES_DASHBOARD: ${HERMES_DASHBOARD:-1}
-      HERMES_DASHBOARD_HOST: 0.0.0.0
-      HERMES_DASHBOARD_PORT: "9120"
-      HERMES_DASHBOARD_BASIC_AUTH_USERNAME: ${HERMES_DASHBOARD_BASIC_AUTH_USERNAME:-admin}
-      HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: ${HERMES_DASHBOARD_BASIC_AUTH_PASSWORD:-}
+      HERMES_DASHBOARD: "0"
     volumes:
-      - ./hermes-data:/root/.hermes
+      - ./hermes-data:/opt/data
 
 volumes:
   hub_data:
