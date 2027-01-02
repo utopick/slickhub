@@ -55,6 +55,9 @@ Resumen actualizado de lo completado y lo pendiente entre **Sprint 2** y **Sprin
     - Migración guiada desde un Hermes local (Windows / macOS / Linux).
     - Actualización de una instalación existente (`git pull` + rebuild sin perder datos).
     - Reparación / doctor (permisos `10000:10000`, `WIZZA_API_KEY`, header `/mcp`, URLs internas `slickhub-hub:8765`, rutas Windows residuales).
+- [ ] **Control de usuarios en el Hub Central (`user` / `password` / CAPTCHA)**
+  - Autenticación del frontal web del Hub Central con usuario, contraseña (hash seguro) y CAPTCHA anti-bot en el login, al estilo de `mainframe` / `family-forge`.
+  - Sesiones protegidas con expiración y cierre de sesión (en sustitución o complemento al pegado manual de `HUB_API_KEY`).
 
 ---
 
