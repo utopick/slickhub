@@ -4,6 +4,12 @@ Lightweight **Hub & Spoke** server that connects all your worker nodes (Windows,
 
 Includes a built-in web dashboard at `GET /` to **approve, reject, or revoke** nodes in one click and view live models and audit events.
 
+## Interactive deployment
+
+From the repository root, run `./deploy/central-hub/deploy.sh` for the bilingual terminal menu. It can create a private `.env` with random Hub tokens, add the optional Hermes service, hand a migration archive to the existing `migrate-hermes.sh`, update with `git pull --rebase` and rebuild, or run a doctor check. The doctor does not print secret values. Existing `.env` and Hermes configuration are preserved. For a brand-new Hermes data directory, the script asks for a Webapp username and hidden password and asks Hermes' own `plugins.dashboard_auth.basic.hash_password` helper to create the basic-auth hash.
+
+The usual non-interactive options are `--clean`, `--migrate`, `--update`, and `--doctor`. The macOS setup script also offers `--install-launchd`, `--ssh-prepare`, and `--enable-wake`; only the last option runs `sudo pmset -a autorestart 1`. SSH preparation does not change remote hosts.
+
 ## Deploy
 
 ```bash

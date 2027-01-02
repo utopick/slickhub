@@ -151,3 +151,62 @@ else
 fi
 echo
 echo "Tip: Abre la pestaña 'First Steps' para comprobar GPU, disco, motor y modelos."
+
+# Optional headless macOS setup; normal setup never changes power-management settings.
+if [ "$HOST_OS" = "macos" ]; then
+  ENABLE_WAKE=0
+  INSTALL_LAUNCHD=0
+  SSH_PREPARE=0
+  for arg in "$@"; do
+    case "$arg" in
+      --install-launchd) INSTALL_LAUNCHD=1 ;;
+      --enable-wake) ENABLE_WAKE=1 ;;
+      --ssh-prepare) SSH_PREPARE=1 ;;
+      *) echo "[AVISO] Opción desconocida: $arg" ;;
+    esac
+  done
+  if [ "$INSTALL_LAUNCHD" -eq 1 ]; then
+    LABEL="com.utopick.slickhub.headless"
+    PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+    if [ -e "$PLIST" ]; then
+      echo "[OK] $PLIST ya existe; no se sobrescribe."
+    else
+      mkdir -p "$HOME/Library/LaunchAgents"
+      UV_PATH="$(command -v "$UV_BIN")"
+      cat > "$PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>WorkingDirectory</key><string>$PWD</string>
+  <key>ProgramArguments</key><array><string>$UV_PATH</string><string>run</string><string>uvicorn</string><string>server:app</string><string>--host</string><string>0.0.0.0</string><string>--port</string><string>8765</string></array>
+  <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>$HOME/Library/Logs/slickhub-headless.log</string>
+  <key>StandardErrorPath</key><string>$HOME/Library/Logs/slickhub-headless.log</string>
+</dict></plist>
+EOF
+      chmod 600 "$PLIST"
+      echo "[OK] LaunchAgent creado. Actívalo con: launchctl load '$PLIST'"
+    fi
+  fi
+  if [ "$ENABLE_WAKE" -eq 1 ]; then
+    echo "Se solicitará sudo para habilitar autorestart de macOS. Wake-on-LAN depende del hardware/red."
+    sudo pmset -a autorestart 1
+    echo "[OK] pmset autorestart habilitado."
+  fi
+  if [ "$SSH_PREPARE" -eq 1 ]; then
+    SSH_KEY="$HOME/.ssh/id_ed25519"
+    mkdir -p "$HOME/.ssh"
+    chmod 700 "$HOME/.ssh"
+    if [ -e "$SSH_KEY" ] || [ -e "$SSH_KEY.pub" ]; then
+      echo "[OK] Ya hay una clave SSH en $SSH_KEY; no se sobrescribe."
+    else
+      ssh-keygen -t ed25519 -f "$SSH_KEY" -C "slickhub-headless" || exit 1
+    fi
+    echo "Para autorizar acceso, instala manualmente la clave pública en el Mac destino: ssh-copy-id usuario@host"
+    echo "Luego comprueba: ssh usuario@host 'uname -a' (no se ejecuta ningún cambio remoto)."
+  fi
+  if [ "$INSTALL_LAUNCHD" -eq 0 ] && [ "$ENABLE_WAKE" -eq 0 ] && [ "$SSH_PREPARE" -eq 0 ]; then
+    echo "Headless opcional: --install-launchd crea LaunchAgent; --ssh-prepare prepara SSH; --enable-wake aplica sudo pmset autorestart."
+  fi
+fi
