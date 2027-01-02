@@ -7,7 +7,9 @@ def test_hermes_tab_has_configurable_frame_and_fallback() -> None:
     assert 'id="page-hermes-web"' in html
     assert 'id="hermesWebFrame"' in html
     assert 'id="hermesWebOpen"' in html
-    assert "framing may be blocked" in html
+    assert 'src="/static/hermes-web.js"' in html
+    helper = (Path(__file__).resolve().parents[1] / 'static/hermes-web.js').read_text(encoding='utf-8')
+    assert 'CSP or X-Frame-Options' in helper
     assert "location.protocol === 'https:'" in html
 
 
