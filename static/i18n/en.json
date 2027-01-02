@@ -1296,8 +1296,12 @@
     "swmode_type_lbl": "Swarm topology",
     "swmode_adhoc": "Ad-hoc (LAN, serverless)",
     "swmode_hub": "Server-backed (Central Hub)",
+    "swmode_hub_host": "Hub IP or FQDN",
+    "swmode_hub_port": "Port",
+    "swmode_hub_tls": "Use TLS (wss://)",
     "swmode_hub_url": "Central Hub URL (WebSocket)",
     "swmode_hub_token": "Node token (optional)",
+    "swmode_hub_token_ph": "Empty = approve in Hub web UI",
     "swmode_branch_note": "In Central Hub mode this machine acts as a branch worker (outbound socket only) and hides Hub-managed tabs (Swarm & Traffic).",
     "swmode_save": "Save mode"
   },

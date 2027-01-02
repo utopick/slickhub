@@ -1296,8 +1296,12 @@
     "swmode_type_lbl": "Topología del enjambre",
     "swmode_adhoc": "Ad-hoc (LAN sin servidor)",
     "swmode_hub": "Con servidor (Hub central)",
+    "swmode_hub_host": "IP o FQDN del Hub",
+    "swmode_hub_port": "Puerto",
+    "swmode_hub_tls": "Usar TLS (wss://)",
     "swmode_hub_url": "URL del Hub central (WebSocket)",
     "swmode_hub_token": "Token del nodo (opcional)",
+    "swmode_hub_token_ph": "Vacío = aprobar en la web del Hub",
     "swmode_branch_note": "En modo Hub central este equipo actúa como nodo rama (solo socket saliente) y oculta las tabs gestionadas por el Hub (Swarm y Monitor).",
     "swmode_save": "Guardar modo"
   },

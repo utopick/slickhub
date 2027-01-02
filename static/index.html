@@ -280,6 +280,20 @@
     }
     @media (max-width: 860px) { .ep-row { grid-template-columns: 1fr 1fr; } .ep-row .ep-del { grid-column: span 2; justify-self: end; } }
     .ep-row .field label { font-size: 10.5px; color: var(--muted); }
+    .seg-group {
+      display: inline-flex; gap: 2px; padding: 3px; border-radius: 8px;
+      background: var(--bg-deep); border: 1px solid var(--border); flex-wrap: wrap;
+    }
+    .seg-group button {
+      border: 1px solid transparent; background: transparent; color: var(--muted);
+      font-size: 12px; font-weight: 500; padding: 6px 12px; border-radius: 6px;
+      cursor: pointer; transition: all 140ms ease;
+    }
+    .seg-group button:hover { color: var(--text); }
+    .seg-group button.seg-active {
+      background: var(--mint); color: #091310; font-weight: 600;
+      border-color: var(--mint);
+    }
     #page-settings .storage-card { display: flex; flex-direction: column; gap: 8px; }
     .drive-chips { display: flex; flex-wrap: wrap; gap: 8px; }
     .drive-chip {
@@ -1591,28 +1605,33 @@
               <span data-i18n="settings.swmode_title">Modo de operación (Swarm)</span>
               <span class="t-right badge ok mono" id="swModeBadge">AD-HOC</span>
             </div>
-            <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">
-              <button class="sm" type="button" id="btnSwStandalone" data-i18n="settings.swmode_standalone">Aislado (Standalone)</button>
-              <button class="sm" type="button" id="btnSwSwarm" data-i18n="settings.swmode_swarm">Enjambre (Swarm)</button>
+            <div class="seg-group" style="margin-bottom:10px">
+              <button type="button" id="btnSwStandalone" data-i18n="settings.swmode_standalone">Aislado (Standalone)</button>
+              <button type="button" id="btnSwSwarm" data-i18n="settings.swmode_swarm">Enjambre (Swarm)</button>
             </div>
             <div id="swTypeWrap" style="display:none;padding-top:10px;border-top:1px solid var(--border);margin-bottom:10px">
               <div class="muted" style="font-size:11.5px;margin-bottom:6px" data-i18n="settings.swmode_type_lbl">Topología del enjambre</div>
-              <div class="row" style="gap:8px;flex-wrap:wrap">
-                <button class="sm" type="button" id="btnSwAdhoc" data-i18n="settings.swmode_adhoc">Ad-hoc (LAN sin servidor)</button>
-                <button class="sm" type="button" id="btnSwHub" data-i18n="settings.swmode_hub">Con servidor (Hub central)</button>
+              <div class="seg-group">
+                <button type="button" id="btnSwAdhoc" data-i18n="settings.swmode_adhoc">Ad-hoc (LAN sin servidor)</button>
+                <button type="button" id="btnSwHub" data-i18n="settings.swmode_hub">Con servidor (Hub central)</button>
               </div>
             </div>
             <div id="swHubFields" style="display:none;padding-top:10px;border-top:1px solid var(--border)">
-              <div class="settings-grid2" style="gap:10px">
+              <div style="display:grid;grid-template-columns:minmax(0,1.6fr) 110px minmax(0,1.2fr);gap:10px;align-items:end">
                 <div class="field">
-                  <label for="swHubUrl" data-i18n="settings.swmode_hub_url">URL del Hub central (WebSocket)</label>
-                  <input id="swHubUrl" class="mono" placeholder="ws://192.168.100.10:8765/ws/node" style="width:100%" />
+                  <label for="swHubHost" data-i18n="settings.swmode_hub_host">IP o FQDN del Hub</label>
+                  <input id="swHubHost" class="mono" placeholder="hub.example.local" style="width:100%" />
+                </div>
+                <div class="field">
+                  <label for="swHubPort" data-i18n="settings.swmode_hub_port">Puerto</label>
+                  <input id="swHubPort" type="number" min="1" max="65535" class="mono" value="8765" style="width:100%" />
                 </div>
                 <div class="field">
                   <label for="swHubToken" data-i18n="settings.swmode_hub_token">Token del nodo (opcional)</label>
-                  <input id="swHubToken" type="password" class="mono" placeholder="Vacío = aprobar en la web del Hub" style="width:100%" />
+                  <input id="swHubToken" type="password" class="mono" data-i18n-placeholder="settings.swmode_hub_token_ph" placeholder="Vacío = aprobar en web" style="width:100%" />
                 </div>
               </div>
+              <label style="margin-top:8px;font-size:12px"><input type="checkbox" id="swHubTls" /><span data-i18n="settings.swmode_hub_tls"> Usar TLS (wss://)</span></label>
               <div class="muted" style="font-size:11px;margin-top:6px" data-i18n="settings.swmode_branch_note">En modo Hub central este equipo actúa como nodo rama (solo socket saliente) y oculta las tabs gestionadas por el Hub (Swarm y Monitor).</div>
             </div>
             <div class="row" style="margin-top:10px;gap:8px;align-items:center">
@@ -5779,7 +5798,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       const mark = (id, on) => {
         const b = $(id);
         if (!b) return;
-        b.classList.toggle('mint-btn', on);
+        b.classList.toggle('seg-active', on);
       };
       mark('btnSwStandalone', !isSwarm);
       mark('btnSwSwarm', isSwarm);
@@ -5798,12 +5817,38 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       });
     }
 
+    function _parseHubUrl(raw) {
+      const s = String(raw || '').trim();
+      if (!s) return { host: '', port: '8765', tls: false };
+      try {
+        const u = new URL(s.includes('://') ? s : 'ws://' + s);
+        return {
+          host: u.hostname || '',
+          port: u.port || (u.protocol === 'wss:' || u.protocol === 'https:' ? '443' : '8765'),
+          tls: u.protocol === 'wss:' || u.protocol === 'https:',
+        };
+      } catch (_) {
+        return { host: s, port: '8765', tls: false };
+      }
+    }
+
+    function _buildHubUrl(host, port, tls) {
+      const h = String(host || '').trim().replace(/^(?:wss?|https?):\/\//i, '').replace(/^(?:wss?|https?):\/\//i, '').replace(/\/.*$/, '').split(':')[0];
+      if (!h) return '';
+      const p = parseInt(String(port || '8765'), 10);
+      const safePort = (Number.isInteger(p) && p >= 1 && p <= 65535) ? p : 8765;
+      return `${tls ? 'wss' : 'ws'}://${h}:${safePort}/ws/node`;
+    }
+
     async function loadSwarmMode() {
       try {
         const res = await fetch('/api/swarm/mode');
         if (!res.ok) return;
         const d = await res.json();
-        if ($('swHubUrl') && document.activeElement !== $('swHubUrl')) $('swHubUrl').value = d.central_hub_url || '';
+        const parsed = _parseHubUrl(d.central_hub_url || '');
+        if ($('swHubHost') && document.activeElement !== $('swHubHost')) $('swHubHost').value = parsed.host;
+        if ($('swHubPort') && document.activeElement !== $('swHubPort')) $('swHubPort').value = parsed.port;
+        if ($('swHubTls')) $('swHubTls').checked = parsed.tls;
         _renderSwarmModeUi(d.swarm_mode || 'adhoc');
         if (d.swarm_mode === 'hub' && $('swModeMsg')) {
           const st = d.hub_status || 'disconnected';
@@ -5819,9 +5864,10 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
     if ($('btnSwHub')) $('btnSwHub').addEventListener('click', () => _renderSwarmModeUi('hub'));
     if ($('btnSwModeSave')) {
       $('btnSwModeSave').addEventListener('click', async () => {
+        const url = _buildHubUrl($('swHubHost')?.value, $('swHubPort')?.value, !!$('swHubTls')?.checked);
         const body = {
           swarm_mode: _swModeVal,
-          central_hub_url: ($('swHubUrl')?.value || '').trim(),
+          central_hub_url: url,
         };
         const tok = ($('swHubToken')?.value || '').trim();
         if (tok) body.central_hub_token = tok;
@@ -5832,7 +5878,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
           const d = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
           _renderSwarmModeUi(d.swarm_mode);
-          setText('swModeMsg', t('settings.saved'));
+          setText('swModeMsg', d.swarm_mode === 'hub' ? `Hub: ${d.hub_status || 'connecting'}` : t('settings.saved'));
           showInfoToast(t('settings.saved'));
         } catch (e) {
           setText('swModeMsg', e.message);
