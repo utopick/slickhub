@@ -530,6 +530,7 @@ _DASHBOARD_HTML = """<!doctype html>
     <span class="hdr-clock" id="hdrClock">--:--:--</span>
     <input id="apiKeyInput" type="password" placeholder="HUB_API_KEY (if set)" style="width:190px" />
     <button onclick="saveKey()" id="btnSaveKey">Save key</button>
+    <button onclick="openQrModal()" id="btnQr" title="QR Mobile Login">QR</button>
     <select id="themeSel" onchange="setTheme(this.value)" title="Theme">
       <option value="phosphor">PHOSPHOR</option>
       <option value="amber">AMBER</option>
@@ -732,6 +733,16 @@ _DASHBOARD_HTML = """<!doctype html>
     </div>
   </div>
 </div>
+<div id="qrModal" style="display:none;position:fixed;inset:0;z-index:130;background:rgba(0,0,0,0.78);align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)closeQrModal()">
+  <div class="card" style="width:min(360px,94vw);display:grid;gap:10px;text-align:center;border-color:var(--cy);box-shadow:0 0 28px color-mix(in srgb,var(--cy) 22%,transparent)">
+    <div class="card-title">
+      <span>MOBILE QR // AUTO-LOGIN</span>
+      <button class="danger" onclick="closeQrModal()">CLOSE</button>
+    </div>
+    <div id="qrBox" style="background:var(--deep);border:1px solid var(--border);padding:14px;display:grid;place-items:center;min-height:220px">Loading QR...</div>
+    <div class="muted mono" style="font-size:10.5px">Scan with your phone camera to open the PWA with HUB_API_KEY pre-filled.</div>
+  </div>
+</div>
 <div id="swarmTestModal" style="display:none;position:fixed;inset:0;z-index:120;background:rgba(0,0,0,0.72);align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)closeSwarmTestModal()">
   <div class="card" style="width:min(760px,96vw);max-height:86vh;display:grid;gap:10px;border-color:var(--cy);box-shadow:0 0 28px color-mix(in srgb,var(--cy) 22%,transparent)">
     <div class="card-title">
@@ -877,6 +888,12 @@ _DASHBOARD_HTML = """<!doctype html>
     refresh();
   }
   const keyEl = document.getElementById('apiKeyInput');
+  const urlParams = new URLSearchParams(location.search);
+  const urlKey = (urlParams.get('key') || '').trim();
+  if (urlKey) {
+    localStorage.setItem('slickhub_hub_api_key', urlKey);
+    history.replaceState(null, '', location.pathname);
+  }
   keyEl.value = localStorage.getItem('slickhub_hub_api_key') || '';
   applyLang();
   const savedTab = localStorage.getItem('slickhub_hub_tab');
@@ -1187,6 +1204,28 @@ _DASHBOARD_HTML = """<!doctype html>
     btn.textContent = t().mcp_copied;
     setTimeout(() => { btn.textContent = t().mcp_copy; }, 1400);
   }
+  function closeQrModal() {
+    const m = document.getElementById('qrModal');
+    if (m) m.style.display = 'none';
+  }
+  async function openQrModal() {
+    const m = document.getElementById('qrModal');
+    const box = document.getElementById('qrBox');
+    if (!m || !box) return;
+    m.style.display = 'flex';
+    box.innerHTML = '<span class="muted mono">Generating QR...</span>';
+    try {
+      const r = await fetch(`/api/qr?origin=${encodeURIComponent(location.origin)}`, { headers: hdrs() });
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        box.innerHTML = `<span class="mono" style="color:var(--red);font-size:11px">ERR ${r.status}: ${esc(j.detail || 'Set a valid HUB_API_KEY first')}</span>`;
+        return;
+      }
+      box.innerHTML = await r.text();
+    } catch (e) {
+      box.innerHTML = `<span class="mono" style="color:var(--red);font-size:11px">${esc(e.message)}</span>`;
+    }
+  }
   function openSwarmTestModal() {
     const m = document.getElementById('swarmTestModal');
     if (m) m.style.display = 'flex';
@@ -1195,7 +1234,7 @@ _DASHBOARD_HTML = """<!doctype html>
     const m = document.getElementById('swarmTestModal');
     if (m) m.style.display = 'none';
   }
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSwarmTestModal(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeSwarmTestModal(); closeQrModal(); } });
   async function runSwarmQuickTest(outId, modelId, promptId) {
     const out = document.getElementById(outId || 'qtOut');
     const model = (document.getElementById(modelId || 'qtModel')?.value || '').trim();
@@ -1648,6 +1687,24 @@ async def api_audit(req: Request, limit: int = 50) -> dict[str, Any]:
 async def api_traffic(req: Request, limit: int = 60) -> dict[str, Any]:
     _check_api_key(req)
     return {"ok": True, "events": _traffic_log[: max(1, min(_TRAFFIC_MAX, int(limit or 60)))]}
+
+
+@app.get("/api/qr")
+async def api_qr(req: Request, origin: str = "") -> HTMLResponse:
+    _check_api_key(req)
+    if not HUB_API_KEY:
+        raise HTTPException(status_code=400, detail="HUB_API_KEY is not set on the server")
+    base = (origin or "").strip().rstrip("/")
+    if not (base.startswith("http://") or base.startswith("https://")):
+        base = f"{req.url.scheme}://{req.headers.get('host', 'localhost:8765')}"
+    from urllib.parse import quote
+    target = f"{base}/?key={quote(HUB_API_KEY, safe='')}"
+    try:
+        import segno
+    except ImportError:
+        raise HTTPException(status_code=501, detail="segno is not installed")
+    svg = segno.make(target, error="m").svg_inline(scale=5, border=2, dark="#05080a", light="#8dffc0")
+    return HTMLResponse(svg, media_type="image/svg+xml")
 
 
 @app.get("/api/stats")

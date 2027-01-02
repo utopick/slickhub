@@ -28,6 +28,7 @@ def test_health_dashboard_and_auth() -> None:
     assert client.get("/icon.svg").status_code == 200
     assert client.get("/sw.js").status_code == 200
     assert client.get("/api/nodes").status_code == 401
+    assert client.get("/api/qr").status_code == 401
     assert client.get("/v1/models").status_code == 401
     assert client.get("/api/nodes", headers=AUTH).status_code == 200
 

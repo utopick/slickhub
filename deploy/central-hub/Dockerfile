@@ -2,7 +2,7 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir fastapi "uvicorn[standard]" websockets pydantic
+RUN pip install --no-cache-dir fastapi "uvicorn[standard]" websockets pydantic segno
 
 COPY hub_central.py /app/hub_central.py
 COPY core/ports/swarm_mcp_port.py /app/core/ports/swarm_mcp_port.py
