@@ -180,6 +180,17 @@ def test_mcp_info_tools_and_ask() -> None:
     asyncio.run(_run())
 
 
+def test_sqlite_history_persistence() -> None:
+    hub_central._record_audit("node_test_evt", node="win-rtx", ok=True)
+    hub_central._record_traffic(ip="192.168.100.49", target="win-rtx/qwen4-35b", node="win-rtx", action="flag", note="test")
+    assert hub_central.HISTORY_DB_PATH.is_file()
+    hub_central._audit_log.clear()
+    hub_central._traffic_log.clear()
+    hub_central._load_history()
+    assert any(e.get("event") == "node_test_evt" for e in hub_central._audit_log)
+    assert any(e.get("action") == "flag" and e.get("note") == "test" for e in hub_central._traffic_log)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

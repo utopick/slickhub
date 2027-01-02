@@ -25,6 +25,7 @@ import asyncio
 import json
 import os
 import secrets
+import sqlite3
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -39,6 +40,7 @@ HUB_API_KEY = (os.environ.get("HUB_API_KEY") or "").strip()
 HUB_INFER_TIMEOUT_S = float(os.environ.get("HUB_INFER_TIMEOUT_S") or "180")
 HUB_DATA_DIR = Path(os.environ.get("HUB_DATA_DIR") or "./data")
 STATE_PATH = HUB_DATA_DIR / "hub_state.json"
+HISTORY_DB_PATH = HUB_DATA_DIR / "hub_history.db"
 
 app = FastAPI(title="SlickHub Central Hub", version="0.2.2")
 
@@ -133,27 +135,106 @@ _pending_nodes: dict[str, PendingNode] = {}
 _pending_reqs: dict[str, asyncio.Queue[dict[str, Any]]] = {}
 _audit_log: list[dict[str, Any]] = []
 _traffic_log: list[dict[str, Any]] = []
-_AUDIT_MAX = 200
-_TRAFFIC_MAX = 150
+_AUDIT_MAX = 500
+_TRAFFIC_MAX = 500
+_DB_KEEP_MAX = 10000
+
+
+def _history_conn() -> sqlite3.Connection:
+    HISTORY_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(HISTORY_DB_PATH), timeout=5.0)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS audit_events ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, event TEXT NOT NULL, detail_json TEXT NOT NULL)"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS traffic_events ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, ip TEXT NOT NULL, target TEXT NOT NULL, "
+        "node TEXT NOT NULL, action TEXT NOT NULL, note TEXT NOT NULL)"
+    )
+    return conn
+
+
+def _load_history() -> None:
+    try:
+        with _history_conn() as conn:
+            audit_rows = conn.execute(
+                "SELECT ts, event, detail_json FROM audit_events ORDER BY id DESC LIMIT ?", (_AUDIT_MAX,)
+            ).fetchall()
+            traffic_rows = conn.execute(
+                "SELECT ts, ip, target, node, action, note FROM traffic_events ORDER BY id DESC LIMIT ?", (_TRAFFIC_MAX,)
+            ).fetchall()
+        _audit_log.clear()
+        for ts, event, detail_json in audit_rows:
+            try:
+                detail = json.loads(detail_json) if detail_json else {}
+            except Exception:
+                detail = {}
+            _audit_log.append({"ts": float(ts), "event": str(event), **(detail if isinstance(detail, dict) else {})})
+        _traffic_log.clear()
+        for ts, ip, target, node, action, note in traffic_rows:
+            _traffic_log.append({
+                "ts": float(ts),
+                "ip": str(ip),
+                "target": str(target),
+                "node": str(node),
+                "action": str(action),
+                "note": str(note),
+            })
+    except Exception:
+        pass
+
+
+_load_history()
 
 
 def _record_audit(event: str, **fields: Any) -> None:
-    _audit_log.insert(0, {"ts": time.time(), "event": event, **fields})
+    ts = time.time()
+    rec = {"ts": ts, "event": event, **fields}
+    _audit_log.insert(0, rec)
     if len(_audit_log) > _AUDIT_MAX:
         del _audit_log[_AUDIT_MAX:]
+    try:
+        with _history_conn() as conn:
+            conn.execute(
+                "INSERT INTO audit_events (ts, event, detail_json) VALUES (?, ?, ?)",
+                (ts, event, json.dumps(fields, ensure_ascii=False)),
+            )
+            if len(_audit_log) % 100 == 0:
+                conn.execute(
+                    "DELETE FROM audit_events WHERE id NOT IN (SELECT id FROM audit_events ORDER BY id DESC LIMIT ?)",
+                    (_DB_KEEP_MAX,),
+                )
+    except Exception:
+        pass
 
 
 def _record_traffic(ip: str, target: str, node: str, action: str = "allow", note: str = "") -> None:
-    _traffic_log.insert(0, {
-        "ts": time.time(),
+    ts = time.time()
+    rec = {
+        "ts": ts,
         "ip": str(ip or "unknown"),
         "target": str(target or "hub"),
         "node": str(node or ""),
         "action": action if action in ("allow", "flag", "block") else "allow",
         "note": str(note or "")[:120],
-    })
+    }
+    _traffic_log.insert(0, rec)
     if len(_traffic_log) > _TRAFFIC_MAX:
         del _traffic_log[_TRAFFIC_MAX:]
+    try:
+        with _history_conn() as conn:
+            conn.execute(
+                "INSERT INTO traffic_events (ts, ip, target, node, action, note) VALUES (?, ?, ?, ?, ?, ?)",
+                (ts, rec["ip"], rec["target"], rec["node"], rec["action"], rec["note"]),
+            )
+            if len(_traffic_log) % 100 == 0:
+                conn.execute(
+                    "DELETE FROM traffic_events WHERE id NOT IN (SELECT id FROM traffic_events ORDER BY id DESC LIMIT ?)",
+                    (_DB_KEEP_MAX,),
+                )
+    except Exception:
+        pass
 
 
 def _extract_bearer(header: str | None) -> str:
