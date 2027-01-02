@@ -28,7 +28,7 @@ Resumen actualizado de lo completado y lo pendiente entre **Sprint 2** y **Sprin
 
 ---
 
-## Pendiente — Sprint 2
+## Sprint 2 — implementado
 
 - [x] **Auto-selección de modelo eficiente por nodo**
   - Selección por hardware y perfil al conectar al Hub; conserva modelos/motores activos y nunca reinicia Wizza. MLX recibe carpetas completas con tamaño agregado de los shards. Tests con motores simulados.
@@ -70,7 +70,7 @@ Resumen actualizado de lo completado y lo pendiente entre **Sprint 2** y **Sprin
 
 ---
 
-## Pendiente — Sprint 3
+## Sprint 3 — implementado (updater preparado para firma)
 
 - [x] **Toggle Modo Sencillo / Modo Avanzado** con preferencias persistentes y asistente; verificado en Chrome a 390×844, ES/EN y CLASSIC.
 - [x] **Servicio de Scouting automático** cada seis horas, filtrado por hardware/perfil y con caché local. HF real devolvió recomendaciones; Reddit rechazó el acceso público (HTTP 403/429) y la interfaz muestra la limitación sin inventar resultados.
@@ -78,3 +78,13 @@ Resumen actualizado de lo completado y lo pendiente entre **Sprint 2** y **Sprin
 - [x] **Auto-updater firmado de Tauri (`tauri-plugin-updater`)**
   - Plugin y menú habilitados solo en builds firmadas; CI deriva la clave pública desde `TAURI_SIGNING_PRIVATE_KEY`, genera artefactos/manifest y rechaza secretos inválidos sin degradar a actualizaciones sin firma.
   - Esqueleto y prueba local de firma/verificación listos. Único requisito externo: añadir la clave privada de publicación a GitHub Secrets (y su contraseña si la clave está cifrada); la primera release firmada real todavía necesita publicarse. Ver `docs/updater.md`.
+
+## Validación y despliegue — 2027-01-02
+
+`uv run python tests/run_tests.py --browser` pasó en macOS: 25 módulos Python, 7 tests JavaScript, 2 pruebas Rust de firma/verificación y 2 recorridos Chrome reales con perfiles temporales. En Windows pasaron además los 12 chequeos del Hub y las 3 pruebas de respuesta del plano de control.
+
+El Hub Central y Hermes se actualizaron en `192.168.100.10`: Hub saludable, Webapp de Hermes con redirección de autenticación en `:9120` y tres herramientas MCP disponibles. Se conservaron los cambios concurrentes de Mesh, telemetría, PWA y QR; el QR usa ahora emparejamiento de una sola vez sin exponer la API key.
+
+En Windows se compiló `dist\\slickhub-server.exe` con los argumentos de release, se instaló en `%LOCALAPPDATA%\\SlickHub\\slickhub-server.exe` y se comprobaron hashes idénticos. Tras cerrar la sesión SSH, `GET /api/swarm/mode` confirmó `hub_status: connected` y modo rama. El Hub anunció el protocolo firmado del nodo y una inferencia real Hub → Windows → motor devolvió un resultado. Wizza Allbits mantuvo su PID `4128`; no se paró ni se reinició ningún proceso de Wizza.
+
+Solo quedan acciones del propietario: crear su primer usuario en el gate del Hub y añadir `TAURI_SIGNING_PRIVATE_KEY` antes de la próxima publicación firmada. Reddit está integrado, pero su servicio rechazó las peticiones públicas con HTTP 403/429; se muestra como no disponible mientras HF y la caché siguen funcionando.
