@@ -132,36 +132,52 @@ fn main() {
             }
 
             // Menú del tray icon (click derecho)
+            let spanish = std::env::var("LC_ALL")
+                .or_else(|_| std::env::var("LANG"))
+                .is_ok_and(|locale| locale.to_ascii_lowercase().starts_with("es"));
             let open_tauri = MenuItem::with_id(
                 app,
                 "open_tauri",
-                "Abrir SlickHub (Tauri)",
+                if spanish { "Abrir SlickHub (Tauri)" } else { "Open SlickHub (Tauri)" },
                 true,
                 None::<&str>,
             )?;
             let open_browser = MenuItem::with_id(
                 app,
                 "open_browser",
-                "Abrir en navegador",
+                if spanish { "Abrir en navegador" } else { "Open in browser" },
                 true,
                 None::<&str>,
             )?;
-            let restart_srv =
-                MenuItem::with_id(app, "restart_srv", "Reiniciar servidor", true, None::<&str>)?;
+            let restart_srv = MenuItem::with_id(
+                app,
+                "restart_srv",
+                if spanish { "Reiniciar servidor" } else { "Restart server" },
+                true,
+                None::<&str>,
+            )?;
             let update_enabled = cfg!(slickhub_signed_updater);
             let check_updates = MenuItem::with_id(
                 app,
                 "check_updates",
                 if update_enabled {
-                    "Buscar e instalar actualización firmada"
-                } else {
+                    if spanish { "Buscar e instalar actualización firmada" } else { "Check for and install signed update" }
+                } else if spanish {
                     "Actualizaciones firmadas no configuradas"
+                } else {
+                    "Signed updates not configured"
                 },
                 update_enabled,
                 None::<&str>,
             )?;
             let sep = PredefinedMenuItem::separator(app)?;
-            let quit_i = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
+            let quit_i = MenuItem::with_id(
+                app,
+                "quit",
+                if spanish { "Salir" } else { "Quit" },
+                true,
+                None::<&str>,
+            )?;
             let menu = Menu::with_items(
                 app,
                 &[

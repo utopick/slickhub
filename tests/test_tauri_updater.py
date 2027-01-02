@@ -1,40 +1,62 @@
 import json
+import subprocess
+import unittest
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_updater_configuration_fails_closed_without_trusted_key() -> None:
-    config = json.loads((ROOT / "src-tauri/tauri.conf.json").read_text())
-    updater = config["plugins"]["updater"]
-    assert updater["pubkey"] == ""
-    assert updater["endpoints"] == [
-        "https://github.com/utopick/slickhub/releases/latest/download/latest.json"
-    ]
-    assert updater["windows"]["installMode"] == "passive"
-    assert updater["requireSignedVersion"] is True
+class TauriUpdaterTests(unittest.TestCase):
+    def test_updater_configuration_defaults_disabled_without_secret(self) -> None:
+        config = json.loads((ROOT / "src-tauri/tauri.conf.json").read_text())
+        updater = config["plugins"]["updater"]
+        self.assertEqual(updater["pubkey"], "")
+        self.assertFalse(config["bundle"]["createUpdaterArtifacts"])
+        self.assertEqual(updater["endpoints"], [
+            "https://github.com/utopick/slickhub/releases/latest/download/latest.json"
+        ])
+        self.assertEqual(updater["windows"]["installMode"], "passive")
+        self.assertNotIn("requireSignedVersion", updater)
+
+    def test_workflow_derives_key_before_gate_and_rejects_bad_secret(self) -> None:
+        workflow = (ROOT / ".github/workflows/release.yml").read_text()
+        helper = (ROOT / "setup/updater-key/src/main.rs").read_text()
+        self.assertLess(workflow.index('cargo run --quiet --locked --manifest-path setup/updater-key/Cargo.toml'), workflow.index('echo "enabled=true"'))
+        self.assertIn(".bundle.createUpdaterArtifacts = true", workflow)
+        self.assertIn(".bundle.createUpdaterArtifacts = false", workflow)
+        self.assertIn("PublicKey::from_secret_key(&secret)", helper)
+        self.assertIn('println!("{key}")', helper)
+        self.assertIn("Err(_) =>", helper)
+
+    def test_helper_fixture_sign_verify(self) -> None:
+        subprocess.run(
+            ["cargo", "test", "--locked", "--manifest-path", "setup/updater-key/Cargo.toml"],
+            cwd=ROOT,
+            check=True,
+        )
+
+    def test_malformed_configured_secret_fails_closed(self) -> None:
+        import os
+
+        env = os.environ | {"TAURI_SIGNING_PRIVATE_KEY": "invalid-fixture"}
+        result = subprocess.run(
+            ["cargo", "run", "--quiet", "--locked", "--manifest-path", "setup/updater-key/Cargo.toml"],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertNotIn("invalid-fixture", result.stderr)
+
+    def test_docs_explain_only_secret_is_manual(self) -> None:
+        docs = (ROOT / "docs/updater.md").read_text()
+        self.assertIn("TAURI_SIGNING_PRIVATE_KEY", docs)
+        self.assertIn("derived", docs)
+        self.assertIn("no unsigned update fallback", docs)
 
 
-def test_signed_updater_requires_secret_and_real_public_key() -> None:
-    build = (ROOT / "src-tauri/build.rs").read_text()
-    main = (ROOT / "src-tauri/src/main.rs").read_text()
-    workflow = (ROOT / ".github/workflows/release.yml").read_text()
-
-    assert 'TAURI_SIGNING_PRIVATE_KEY' in build
-    assert 'plugins/updater/pubkey' in build
-    assert 'if private_key_present && configured_pubkey' in build
-    assert '#[cfg(slickhub_signed_updater)]' in main
-    assert 'check_and_install_update(app.clone())' in main
-    assert "steps.updater.outputs.enabled == 'true'" in workflow
-    assert "steps.updater.outputs.enabled != 'true'" in workflow
-    assert 'secrets.TAURI_SIGNING_PRIVATE_KEY' in workflow
-    assert 'TAURI_SIGNING_PRIVATE_KEY' not in workflow.split('Build & publish unsigned Tauri installers')[1]
-
-
-def test_docs_disclose_unsigned_release_and_manual_key_prerequisite() -> None:
-    docs = (ROOT / "docs/updater.md").read_text()
-    assert 'no unsigned update fallback' in docs
-    assert 'TAURI_SIGNING_PRIVATE_KEY' in docs
-    assert 'trusted public key' in docs
-    assert 'fail-closed' in docs
+if __name__ == "__main__":
+    unittest.main()

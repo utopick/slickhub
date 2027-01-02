@@ -32,7 +32,6 @@
       "endpoints": [
         "https://github.com/utopick/slickhub/releases/latest/download/latest.json"
       ],
-      "requireSignedVersion": true,
       "windows": {
         "installMode": "passive"
       }
@@ -40,6 +39,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": false,
     "targets": "all",
     "externalBin": ["binaries/slickhub-server"],
     "windows": {

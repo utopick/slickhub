@@ -58,17 +58,23 @@ jobs:
             --hidden-import uvicorn.lifespan.on \
             run_server.py
 
-      - name: Determine signed updater availability
+      - name: Derive updater public key and determine signed build
         id: updater
         shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          if [[ -n "$TAURI_SIGNING_PRIVATE_KEY" ]] && jq -e '.plugins.updater.pubkey | type == "string" and length > 0' src-tauri/tauri.conf.json >/dev/null; then
+          if [[ -n "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
+            pubkey="$(cargo run --quiet --locked --manifest-path setup/updater-key/Cargo.toml)"
+            jq --arg pubkey "$pubkey" '.plugins.updater.pubkey = $pubkey | .bundle.createUpdaterArtifacts = true' src-tauri/tauri.conf.json > src-tauri/tauri.conf.json.tmp
+            mv src-tauri/tauri.conf.json.tmp src-tauri/tauri.conf.json
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
+            jq '.plugins.updater.pubkey = "" | .bundle.createUpdaterArtifacts = false' src-tauri/tauri.conf.json > src-tauri/tauri.conf.json.tmp
+            mv src-tauri/tauri.conf.json.tmp src-tauri/tauri.conf.json
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "Building without updater signing; updater is not production-ready until a trusted public key is configured."
+            echo "No signing secret configured; building with updater disabled."
           fi
 
       - name: Build & publish signed Tauri installers
