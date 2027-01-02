@@ -5925,6 +5925,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
 
     /* ===== Modo de operación Swarm (Aislado / Ad-hoc / Hub central) ===== */
     let _swModeVal = 'adhoc';
+    let _swModeDirty = false;
     function _renderSwarmModeUi(mode) {
       _swModeVal = ['standalone', 'adhoc', 'hub'].includes(mode) ? mode : 'adhoc';
       const isSwarm = _swModeVal !== 'standalone';
@@ -5982,16 +5983,18 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
       return `${tls ? 'wss' : 'ws'}://${h}:${safePort}/ws/node`;
     }
 
-    async function loadSwarmMode() {
+    async function loadSwarmMode(pollOnly = false) {
       try {
         const res = await fetch('/api/swarm/mode');
         if (!res.ok) return;
         const d = await res.json();
-        const parsed = _parseHubUrl(d.central_hub_url || '');
-        if ($('swHubHost') && document.activeElement !== $('swHubHost')) $('swHubHost').value = parsed.host;
-        if ($('swHubPort') && document.activeElement !== $('swHubPort')) $('swHubPort').value = parsed.port;
-        if ($('swHubTls')) $('swHubTls').checked = parsed.tls;
-        _renderSwarmModeUi(d.swarm_mode || 'adhoc');
+        if (!pollOnly && !_swModeDirty) {
+          const parsed = _parseHubUrl(d.central_hub_url || '');
+          if ($('swHubHost')) $('swHubHost').value = parsed.host;
+          if ($('swHubPort')) $('swHubPort').value = parsed.port;
+          if ($('swHubTls')) $('swHubTls').checked = parsed.tls;
+          _renderSwarmModeUi(d.swarm_mode || 'adhoc');
+        }
         const hp = $('swarmHdrPill'), hd = $('swarmHdrDot'), ht = $('swarmHdrTxt');
         if (hp && hd && ht) {
           if (d.swarm_mode === 'hub') {
@@ -6019,12 +6022,18 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         }
       } catch (_) {}
     }
-    setInterval(loadSwarmMode, 5000);
+    setInterval(() => loadSwarmMode(true), 5000);
 
-    if ($('btnSwStandalone')) $('btnSwStandalone').addEventListener('click', () => _renderSwarmModeUi('standalone'));
-    if ($('btnSwSwarm')) $('btnSwSwarm').addEventListener('click', () => _renderSwarmModeUi(_swModeVal === 'standalone' ? 'adhoc' : _swModeVal));
-    if ($('btnSwAdhoc')) $('btnSwAdhoc').addEventListener('click', () => _renderSwarmModeUi('adhoc'));
-    if ($('btnSwHub')) $('btnSwHub').addEventListener('click', () => _renderSwarmModeUi('hub'));
+    if ($('btnSwStandalone')) $('btnSwStandalone').addEventListener('click', () => { _swModeDirty = true; _renderSwarmModeUi('standalone'); });
+    if ($('btnSwSwarm')) $('btnSwSwarm').addEventListener('click', () => { _swModeDirty = true; _renderSwarmModeUi(_swModeVal === 'standalone' ? 'adhoc' : _swModeVal); });
+    if ($('btnSwAdhoc')) $('btnSwAdhoc').addEventListener('click', () => { _swModeDirty = true; _renderSwarmModeUi('adhoc'); });
+    if ($('btnSwHub')) $('btnSwHub').addEventListener('click', () => { _swModeDirty = true; _renderSwarmModeUi('hub'); });
+    ['swHubHost', 'swHubPort', 'swHubTls', 'swHubToken'].forEach(id => {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener('input', () => { _swModeDirty = true; });
+      el.addEventListener('change', () => { _swModeDirty = true; });
+    });
     if ($('btnSwModeSave')) {
       $('btnSwModeSave').addEventListener('click', async () => {
         const url = _buildHubUrl($('swHubHost')?.value, $('swHubPort')?.value, !!$('swHubTls')?.checked);
@@ -6040,6 +6049,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
           });
           const d = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+          _swModeDirty = false;
           _renderSwarmModeUi(d.swarm_mode);
           setText('swModeMsg', d.swarm_mode === 'hub' ? `Hub: ${d.hub_status || 'connecting'}` : t('settings.saved'));
           showInfoToast(t('settings.saved'));
