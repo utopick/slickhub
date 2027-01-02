@@ -1,4 +1,6 @@
 import json
+import os
+import tempfile
 import subprocess
 import unittest
 from pathlib import Path
@@ -8,6 +10,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class TauriUpdaterTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.build_dir = tempfile.TemporaryDirectory(prefix="slickhub-updater-tests-")
+        cls.env = os.environ | {"CARGO_TARGET_DIR": cls.build_dir.name}
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.build_dir.cleanup()
+
     def test_updater_configuration_defaults_disabled_without_secret(self) -> None:
         config = json.loads((ROOT / "src-tauri/tauri.conf.json").read_text())
         updater = config["plugins"]["updater"]
@@ -33,13 +44,14 @@ class TauriUpdaterTests(unittest.TestCase):
         subprocess.run(
             ["cargo", "test", "--locked", "--manifest-path", "setup/updater-key/Cargo.toml"],
             cwd=ROOT,
+            env=self.env,
             check=True,
         )
 
     def test_malformed_configured_secret_fails_closed(self) -> None:
         import os
 
-        env = os.environ | {"TAURI_SIGNING_PRIVATE_KEY": "invalid-fixture"}
+        env = self.env | {"TAURI_SIGNING_PRIVATE_KEY": "invalid-fixture"}
         result = subprocess.run(
             ["cargo", "run", "--quiet", "--locked", "--manifest-path", "setup/updater-key/Cargo.toml"],
             cwd=ROOT,

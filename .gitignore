@@ -51,6 +51,7 @@ dist/
 build/
 *.spec
 src-tauri/target/
+setup/updater-key/target/
 src-tauri/binaries/
 src-tauri/gen/
 
