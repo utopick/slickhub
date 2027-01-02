@@ -63,14 +63,15 @@ async def exercise(debug_port: int, hub_port: int):
         await rpc('Runtime.enable')
         await rpc('Page.enable')
         await rpc('Page.navigate', {'url': f'http://127.0.0.1:{hub_port}/'})
-        await until('!!document.getElementById("gsigil") && document.getElementById("gsigil").textContent.trim() !== "----"')
+        await until('!!document.getElementById("gsigil") && !!document.getElementById("gsigil").src && document.getElementById("gsigil").complete')
+        assert await js('/challenge|reto/i.test(document.getElementById("gsigil").alt)')
         # A dashboard refresh while anonymous must not change first-run setup to login.
         await js('refresh()')
         assert await js('document.getElementById("gk").style.display !== "none"')
         await js('''document.getElementById('gu').value='browser-test';
             document.getElementById('gp').value='browser-test-password';
             document.getElementById('gk').value='browser-test-bootstrap';
-            document.getElementById('gc').value=document.getElementById('gsigil').textContent.replace(/ /g,'');
+            document.getElementById('gc').value='AX47';
             document.getElementById('gateform').requestSubmit();''')
         await until('document.getElementById("gate").style.display === "none"')
         assert 'slickhub_session' not in await js('document.cookie')
@@ -84,10 +85,10 @@ async def exercise(debug_port: int, hub_port: int):
         await rpc('Network.clearBrowserCookies')
         await js('refresh()')
         await until('document.getElementById("gate").style.display !== "none"')
-        await until('document.getElementById("gsigil").textContent.trim() !== "----"')
+        await until('!!document.getElementById("gsigil") && !!document.getElementById("gsigil").src && document.getElementById("gsigil").complete')
         await js('''document.getElementById('gu').value='browser-test';
             document.getElementById('gp').value='browser-test-password';
-            document.getElementById('gc').value=document.getElementById('gsigil').textContent.replace(/ /g,'');
+            document.getElementById('gc').value='AX47';
             document.getElementById('gateform').requestSubmit();''')
         await until('document.getElementById("gate").style.display === "none"')
         await js("setTheme('classic')")
@@ -110,7 +111,9 @@ def main():
         port = unused_port()
         env = dict(os.environ, HUB_DATA_DIR=str(scratch / 'data'), HUB_API_KEY='browser-test-bootstrap')
         with (scratch / 'server.log').open('w') as log:
-            server = subprocess.Popen([sys.executable, '-m', 'uvicorn', 'hub_central:app', '--host', '127.0.0.1', '--port', str(port)], cwd=ROOT, env=env, stdout=log, stderr=log)
+            runner = "import hub_central, uvicorn; hub_central._new_captcha_answer = lambda: 'AX47'; uvicorn.run(hub_central.app, host='127.0.0.1', port=int(__import__('os').environ['TEST_HUB_PORT']))"
+            env['TEST_HUB_PORT'] = str(port)
+            server = subprocess.Popen([sys.executable, '-c', runner], cwd=ROOT, env=env, stdout=log, stderr=log)
             browser = None
             try:
                 for _ in range(100):

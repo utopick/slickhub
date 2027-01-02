@@ -325,6 +325,49 @@ def _check_api_key(req: Request) -> None:
     raise HTTPException(status_code=401, detail="Authentication required")
 
 
+def _new_captcha_answer() -> str:
+    return "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(4))
+
+
+_CAPTCHA_GLYPHS = {
+    "A": ("0E", "11", "11", "1F", "11", "11", "11"), "B": ("1E", "11", "11", "1E", "11", "11", "1E"),
+    "C": ("0F", "10", "10", "10", "10", "10", "0F"), "D": ("1E", "11", "11", "11", "11", "11", "1E"),
+    "E": ("1F", "10", "10", "1E", "10", "10", "1F"), "F": ("1F", "10", "10", "1E", "10", "10", "10"),
+    "G": ("0F", "10", "10", "13", "11", "11", "0F"), "H": ("11", "11", "11", "1F", "11", "11", "11"),
+    "J": ("07", "02", "02", "02", "02", "12", "0C"), "K": ("11", "12", "14", "18", "14", "12", "11"),
+    "L": ("10", "10", "10", "10", "10", "10", "1F"), "M": ("11", "1B", "15", "15", "11", "11", "11"),
+    "N": ("11", "19", "15", "13", "11", "11", "11"), "P": ("1E", "11", "11", "1E", "10", "10", "10"),
+    "Q": ("0E", "11", "11", "11", "15", "12", "0D"), "R": ("1E", "11", "11", "1E", "14", "12", "11"),
+    "S": ("0F", "10", "10", "0E", "01", "01", "1E"), "T": ("1F", "04", "04", "04", "04", "04", "04"),
+    "U": ("11", "11", "11", "11", "11", "11", "0E"), "V": ("11", "11", "11", "11", "11", "0A", "04"),
+    "W": ("11", "11", "11", "15", "15", "15", "0A"), "X": ("11", "11", "0A", "04", "0A", "11", "11"),
+    "Y": ("11", "11", "0A", "04", "04", "04", "04"), "Z": ("1F", "01", "02", "04", "08", "10", "1F"),
+    "2": ("0E", "11", "01", "02", "04", "08", "1F"), "3": ("1E", "01", "01", "0E", "01", "01", "1E"),
+    "4": ("02", "06", "0A", "12", "1F", "02", "02"), "5": ("1F", "10", "10", "1E", "01", "01", "1E"),
+    "6": ("0E", "10", "10", "1E", "11", "11", "0E"), "7": ("1F", "01", "02", "04", "08", "08", "08"),
+    "8": ("0E", "11", "11", "0E", "11", "11", "0E"), "9": ("0E", "11", "11", "0F", "01", "01", "0E"),
+}
+
+
+def _captcha_image(answer: str) -> str:
+    """Return a self-contained, font-free bitmap-style SVG data URI."""
+    parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="168" height="48" viewBox="0 0 168 48"><rect width="168" height="48" fill="#07110e"/>']
+    for _ in range(22):
+        x, y = secrets.randbelow(168), secrets.randbelow(48)
+        parts.append(f'<path d="M{x} {y}h2v1h-2z" fill="#246047"/>')
+    for index, char in enumerate(answer):
+        ox, oy = 10 + index * 39 + secrets.randbelow(5), 10 + secrets.randbelow(5)
+        rows = _CAPTCHA_GLYPHS[char]
+        for row, bits in enumerate(rows):
+            value = int(bits, 16)
+            for col in range(5):
+                if value & (1 << (4 - col)):
+                    parts.append(f'<path d="M{ox + col * 4} {oy + row * 4}h3v3h-3z" fill="#8dffc0"/>')
+    parts.append('</svg>')
+    import base64
+    return 'data:image/svg+xml;base64,' + base64.b64encode(''.join(parts).encode('ascii')).decode('ascii')
+
+
 def _verify_captcha(body: dict[str, Any]) -> bool:
     saved = _CAPTCHAS.pop(str(body.get("challenge") or ""), None)
     return bool(saved and saved[1] >= time.time() and _secure_equal(str(body.get("captcha") or "").replace(" ", "").upper(), saved[0]))
@@ -1661,9 +1704,9 @@ async def auth_challenge(req: Request) -> dict[str, str]:
     while len(_CAPTCHAS) >= _AUTH_MAX_TRACKED:
         _CAPTCHAS.pop(next(iter(_CAPTCHAS)))
     key = secrets.token_urlsafe(24)
-    answer = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789@#$%&*+") for _ in range(4))
+    answer = _new_captcha_answer()
     _CAPTCHAS[key] = (answer, now + 180)
-    return {"challenge": key, "sigil": " ".join(answer)}
+    return {"challenge": key, "image": _captcha_image(answer)}
 
 
 @app.get("/auth/status")
@@ -1750,7 +1793,7 @@ async def dashboard() -> HTMLResponse:
     gate = r'''<style>#gate{position:fixed;inset:0;z-index:200;background:#05080a;color:#8dffc0;display:grid;place-items:center;font:14px ui-monospace,monospace}.gatebox{width:min(440px,92vw);padding:24px;border:1px solid #1c4634;background:linear-gradient(145deg,#0b1717,#040709);box-shadow:0 0 42px #164c35}.gatebox pre{font-size:10px;overflow:hidden;color:#5ef2ff;background:linear-gradient(90deg,#0d241b,#102035,#220d26);padding:10px}.gatebox input{display:block;width:100%;margin:8px 0;padding:10px}.gatebox button{padding:10px;color:#8dffc0}.gateerr{color:#ff6b5e;min-height:20px}</style><section id="gate"><form class="gatebox" id="gateform"><pre>╔══════════════════════════════════╗
 ║  SLICKHUB // CENTRAL MAINFRAME  ║
 ║  AUTHENTICATED CONTROL CHANNEL  ║
-╚══════════════════════════════════╝</pre><h2 id="gt">Hub access</h2><p id="gd">Create the first administrator or sign in.</p><input id="gu" autocomplete="username"><input id="gp" type="password" autocomplete="current-password"><input id="gk" type="password" autocomplete="off" style="display:none"><div style="display:flex;align-items:center;gap:8px"><pre id="gsigil">----</pre><button type="button" id="gr">↻</button></div><input id="gc" autocomplete="off"><div class="gateerr" id="ge"></div><button id="gb" type="submit">Continue / Continuar</button><button type="button" id="gl">EN / ES</button></form></section><script>(async()=>{let es=(navigator.language||"").toLowerCase().startsWith("es"),setup=false,ch="";const $=id=>document.getElementById(id);function lang(){$("gt").textContent=setup?(es?"Crear administrador":"Create administrator"):(es?"Acceso al Hub":"Hub access");$("gd").textContent=setup?(es?"Crea una contraseña distinta de la clave de bootstrap (mínimo 12 caracteres). La clave de bootstrap solo autoriza el primer registro.":"Choose a password distinct from the bootstrap key (at least 12 characters). The bootstrap key only authorizes initial setup."):(es?"Inicia sesión para continuar.":"Sign in to continue.");$("gu").placeholder=es?"Usuario":"User";$("gp").placeholder=es?"Contraseña":"Password";$("gc").placeholder=es?"Escribe los cuatro sigilos":"Enter the four sigils";$("gk").placeholder=es?"Clave de bootstrap":"Bootstrap key";$("gb").textContent=es?"Continuar":"Continue"}async function challenge(){const d=await fetch("/auth/challenge").then(r=>r.json());ch=d.challenge;$("gsigil").textContent=d.sigil;$("gc").value=""}$("gr").onclick=challenge;$("gl").onclick=()=>{es=!es;lang()};const st=await fetch("/auth/status").then(r=>r.json());window.showAuthGate=()=>{if($("gate").style.display!=="none")return;$("gate").style.display="grid";$("btnLogout").style.display="none";setup=false;$("gk").style.display="none";lang();challenge()};if(st.authenticated){$("gate").style.display="none";$("btnLogout").style.display="";}setup=!st.configured;$("gk").style.display=setup&&st.bootstrap_required?"block":"none";lang();await challenge();$("gateform").onsubmit=async e=>{e.preventDefault();const body={user:$("gu").value,password:$("gp").value,challenge:ch,captcha:$("gc").value,bootstrap_key:$("gk").value};const r=await fetch(setup?"/auth/setup":"/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});if(!r.ok){$("ge").textContent=(es?"Error de acceso: ":"Access error: ")+r.status;await challenge();return}setup=false;$("gp").value="";$("gk").value="";$("gate").style.display="none";$("btnLogout").style.display="";refresh()}})();async function hubLogout(){await fetch("/auth/logout",{method:"POST",credentials:"same-origin"});location.reload()}</script>'''
+╚══════════════════════════════════╝</pre><h2 id="gt">Hub access</h2><p id="gd">Create the first administrator or sign in.</p><input id="gu" autocomplete="username"><input id="gp" type="password" autocomplete="current-password"><input id="gk" type="password" autocomplete="off" style="display:none"><div style="display:flex;align-items:center;gap:8px"><img id="gsigil" width="168" height="48" alt="Reto visual: lee los cuatro sigilos / Visual challenge: read the four sigils"><button type="button" id="gr">↻</button></div><input id="gc" autocomplete="off"><div class="gateerr" id="ge"></div><button id="gb" type="submit">Continue / Continuar</button><button type="button" id="gl">EN / ES</button></form></section><script>(async()=>{let es=(navigator.language||"").toLowerCase().startsWith("es"),setup=false,ch="";const $=id=>document.getElementById(id);function lang(){$("gt").textContent=setup?(es?"Crear administrador":"Create administrator"):(es?"Acceso al Hub":"Hub access");$("gd").textContent=setup?(es?"Crea una contraseña distinta de la clave de bootstrap (mínimo 12 caracteres). La clave de bootstrap solo autoriza el primer registro.":"Choose a password distinct from the bootstrap key (at least 12 characters). The bootstrap key only authorizes initial setup."):(es?"Inicia sesión para continuar.":"Sign in to continue.");$("gu").placeholder=es?"Usuario":"User";$("gp").placeholder=es?"Contraseña":"Password";$("gc").placeholder=es?"Escribe los cuatro sigilos":"Enter the four sigils";$("gsigil").alt=es?"Reto visual: lee los cuatro sigilos":"Visual challenge: read the four sigils";$("gk").placeholder=es?"Clave de bootstrap":"Bootstrap key";$("gb").textContent=es?"Continuar":"Continue"}async function challenge(){ch="";$("gb").disabled=true;try{const r=await fetch("/auth/challenge");if(!r.ok){$("ge").textContent=(es?"No se pudo cargar el reto (límite de solicitudes).":"Challenge unavailable (request limit reached).");return}const d=await r.json();ch=d.challenge;$("gsigil").src=d.image;$("gc").value="";$("ge").textContent="";$("gb").disabled=false}catch(_){$("ge").textContent=es?"No se pudo cargar el reto.":"Could not load challenge."}}$("gr").onclick=challenge;$("gl").onclick=()=>{es=!es;lang()};const st=await fetch("/auth/status").then(r=>r.json());window.showAuthGate=()=>{if($("gate").style.display!=="none")return;$("gate").style.display="grid";$("btnLogout").style.display="none";setup=false;$("gk").style.display="none";lang();challenge()};if(st.authenticated){$("gate").style.display="none";$("btnLogout").style.display="";}setup=!st.configured;$("gk").style.display=setup&&st.bootstrap_required?"block":"none";lang();await challenge();$("gateform").onsubmit=async e=>{e.preventDefault();if(!ch)return;const body={user:$("gu").value,password:$("gp").value,challenge:ch,captcha:$("gc").value,bootstrap_key:$("gk").value};const r=await fetch(setup?"/auth/setup":"/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});if(!r.ok){$("ge").textContent=(es?"Error de acceso: ":"Access error: ")+r.status;await challenge();return}setup=false;$("gp").value="";$("gk").value="";$("gate").style.display="none";$("btnLogout").style.display="";refresh()}})();async function hubLogout(){await fetch("/auth/logout",{method:"POST",credentials:"same-origin"});location.reload()}</script>'''
     return HTMLResponse(_DASHBOARD_HTML.replace("</body>", gate + "</body>"), headers={"Cache-Control": "no-store"})
 
 

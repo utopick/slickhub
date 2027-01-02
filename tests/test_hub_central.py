@@ -366,7 +366,14 @@ def test_first_user_bootstrap_sessions_and_lockout() -> None:
 
     def captcha(target: TestClient = client) -> tuple[str, str]:
         data = target.get('/auth/challenge').json()
-        return data['challenge'], data['sigil'].replace(' ', '')
+        challenge = data['challenge']
+        answer = hub_central._CAPTCHAS[challenge][0]
+        assert len(answer) == 4 and set(answer) <= set(hub_central._CAPTCHA_GLYPHS)
+        assert 'sigil' not in data and answer not in str(data)
+        assert data['image'].startswith('data:image/svg+xml;base64,')
+        svg = __import__('base64').b64decode(data['image'].split(',', 1)[1]).decode('ascii')
+        assert '<text' not in svg and answer not in svg
+        return challenge, answer
 
     try:
         challenge, answer = captcha()
@@ -489,9 +496,11 @@ def test_unicode_passwords_and_invalid_unicode_input() -> None:
         client = TestClient(hub_central.app)
         def payload(password="contraseña-segura-123"):
             challenge = client.get("/auth/challenge").json()
+            answer = hub_central._CAPTCHAS[challenge["challenge"]][0]
+            assert "sigil" not in challenge and answer not in str(challenge)
             return {"user": "administración", "password": password,
                     "bootstrap_key": "api-secret-test", "challenge": challenge["challenge"],
-                    "captcha": challenge["sigil"].replace(" ", "")}
+                    "captcha": answer}
         try:
             bad = payload()
             bad["captcha"] = "ññññ"
