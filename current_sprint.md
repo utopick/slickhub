@@ -49,6 +49,12 @@ Resumen actualizado de lo completado y lo pendiente entre **Sprint 2** y **Sprin
     2. Elección de perfil (**Velocidad / Equilibrio / Precisión**) con recomendación automática.
     3. Descarga guiada + preparación del motor.
     4. Lanzar y probar con chat rápido integrado.
+- [ ] **Script interactivo todo-en-uno de despliegue (`deploy.sh`)**
+  - Menú de usuario en terminal para:
+    - Despliegue limpio desde cero (Hub Central + opción de Hermes Central + `.env` automático + Webapp y auth).
+    - Migración guiada desde un Hermes local (Windows / macOS / Linux).
+    - Actualización de una instalación existente (`git pull` + rebuild sin perder datos).
+    - Reparación / doctor (permisos `10000:10000`, `WIZZA_API_KEY`, header `/mcp`, URLs internas `slickhub-hub:8765`, rutas Windows residuales).
 
 ---
 
