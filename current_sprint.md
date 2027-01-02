@@ -30,12 +30,13 @@ Resumen actualizado de lo completado y lo pendiente entre **Sprint 2** y **Sprin
 
 ## Pendiente — Sprint 2
 
-- [ ] **Auto-selección de modelo eficiente por nodo**
-  - Reutilizar `core/domain/hardware.py` para elegir y arrancar automáticamente el motor y modelo óptimo disponible en disco al unirse al Swarm.
-- [ ] **Sandboxing estricto + cola de tareas en el Hub Central**
+- [x] **Auto-selección de modelo eficiente por nodo**
+  - Selección por hardware y perfil al conectar al Hub; conserva modelos/motores activos y nunca reinicia Wizza. MLX recibe carpetas completas con tamaño agregado de los shards. Tests con motores simulados.
+- [x] **Sandboxing estricto + cola de tareas en el Hub Central**
   - Cola de tareas firmadas, cuotas de tokens/concurrencia y timeout por nodo.
   - Propagar flags de `proxy_guard` / histórico de alertas al Hub Central.
-  - *Kill-switch* local explícito por nodo ("solo inferencia").
+  - *Kill-switch* local explícito; protocolo firmado por nodo, anti-replay, cola acotada, cuotas y cancelación comprobados en HTTP/MCP/worker.
+  - El worker solo reenvía inferencia normalizada a loopback. Las definiciones de herramientas son datos JSON y no se ejecutan. El runtime local debe ser de confianza o aislarse por separado; no se presenta este filtro como un sandbox del sistema operativo. Ver `docs/remote-tasks.md`.
 - [x] **Hermes / Pi como punto único + rol reviewer vía MCP (`/mcp`)**
   - Conexión MCP nativa de Hermes/Pi y herramienta `swarm_review` con instrucciones de revisión de solo lectura, límites de entrada y separación opcional autor/reviewer; el resultado es consultivo y no publica ni ejecuta código.
   - `/mcp` expone `swarm_list_models`, `swarm_ask` y `swarm_review`; la sincronización conserva las cabeceras de autenticación existentes.
@@ -46,7 +47,7 @@ Resumen actualizado de lo completado y lo pendiente entre **Sprint 2** y **Sprin
 - [x] **Gestión remota de nodos headless (2× Mac mini M4)**
   - `setup/setup.sh` genera/activa el LaunchAgent y ofrece `--enable-wake` explícito para `pmset autorestart/womp`, además de preparar SSH sin reemplazar claves.
   - `--remote-update user@host` valida el destino, actualiza el repo sin pisar cambios locales y reinicia únicamente el LaunchAgent de SlickHub. Tests con SSH simulado; no se han cambiado ajustes de energía ni servicios de los Macs reales.
-- [ ] **Asistente guiado paso a paso (objetivo: "chaval de 12 años")**
+- [x] **Asistente guiado paso a paso (objetivo: "chaval de 12 años")**
   - 4 pantallas simples con barra persistente de recursos del equipo:
     1. Escaneo del equipo (GPU/VRAM, RAM, disco).
     2. Elección de perfil (**Velocidad / Equilibrio / Precisión**) con recomendación automática.
@@ -62,7 +63,7 @@ Resumen actualizado de lo completado y lo pendiente entre **Sprint 2** y **Sprin
   - Autenticación del frontal web del Hub Central con usuario, contraseña (hash seguro) y CAPTCHA anti-bot en el login, al estilo de `mainframe` / `family-forge`.
   - Sesiones `HttpOnly` de 12 horas, cierre de sesión, protección de origen y límites de intentos; primer registro autorizado por `HUB_API_KEY` o restringido a loopback si no existe clave.
   - Verificado con `tests/test_hub_central.py` y Chrome real en `tests/test_browser_smoke.py`, incluidos alta, recarga, expiración, reentrada, cierre, MCP y tema CLASSIC.
-- [ ] **Tab `Hermes` embebida (iframe) en los nodos**
+- [x] **Tab `Hermes` embebida (iframe) en los nodos**
   - Mostrar la Webapp de Hermes directamente dentro de una tab en la app de cada nodo (Tauri / navegador) sin salir a otra ventana.
   - En modo `branch`, apuntar automáticamente a `http://<hub-host>:9120` (configurable); en modo `Standalone`/`Ad-hoc`, apuntar al Hermes local (`http://127.0.0.1:9120`).
   - Manejar aviso claro y botón *Abrir en navegador* si el servidor remoto bloquea framing (`X-Frame-Options` / CSP) o si es HTTP mixto.
@@ -71,9 +72,9 @@ Resumen actualizado de lo completado y lo pendiente entre **Sprint 2** y **Sprin
 
 ## Pendiente — Sprint 3
 
-- [ ] **Toggle Modo Sencillo / Modo Avanzado** (apoyado en el asistente guiado).
-- [ ] **Servicio de Scouting automático** (HuggingFace + Reddit) filtrado por hardware con caché local.
-- [ ] **Carga rápida (Quick Load)** en 1 clic: sugerencia → descarga → arranque → sync Hermes/Pi.
+- [x] **Toggle Modo Sencillo / Modo Avanzado** con preferencias persistentes y asistente; verificado en Chrome a 390×844, ES/EN y CLASSIC.
+- [x] **Servicio de Scouting automático** cada seis horas, filtrado por hardware/perfil y con caché local. HF real devolvió recomendaciones; Reddit rechazó el acceso público (HTTP 403/429) y la interfaz muestra la limitación sin inventar resultados.
+- [x] **Carga rápida (Quick Load)**: sugerencia validada → descarga reanudable → preparación/arranque → sync Hermes/Pi, con progreso y protección de motores activos. Tests de contrato de la sugerencia y pipeline simulado, sin descargar pesos reales.
 - [x] **Auto-updater firmado de Tauri (`tauri-plugin-updater`)**
   - Plugin y menú habilitados solo en builds firmadas; CI deriva la clave pública desde `TAURI_SIGNING_PRIVATE_KEY`, genera artefactos/manifest y rechaza secretos inválidos sin degradar a actualizaciones sin firma.
   - Esqueleto y prueba local de firma/verificación listos. Único requisito externo: añadir la clave privada de publicación a GitHub Secrets (y su contraseña si la clave está cifrada); la primera release firmada real todavía necesita publicarse. Ver `docs/updater.md`.

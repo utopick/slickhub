@@ -28,6 +28,8 @@
 
 ---
 
+For the guided setup and its current limits, see [node setup](docs/node-setup.md). The [remote inference boundary](docs/remote-tasks.md), [MCP reviewer workflow](docs/reviewer.md), [Docker deployment](deploy/central-hub/README.md) and [signed updater setup](docs/updater.md) describe how these pieces are configured and tested.
+
 ## Features
 
 - **Unified Dashboard** — Live GPU, VRAM, RAM, CPU, and disk telemetry with history charts.
