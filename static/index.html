@@ -9144,48 +9144,50 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
 
         init();
       </script>
+  <script src="/static/hermes-web.js"></script>
   <script>
     (() => {
       const frame = document.getElementById('hermesWebFrame');
       const input = document.getElementById('hermesWebHost');
       const notice = document.getElementById('hermesWebNotice');
+      const openButton = document.getElementById('hermesWebOpen');
       const key = 'slickhub_hermes_web_url';
-      let loadTimer;
+      const api = window.SlickHubHermesWeb;
+      let activeUrl = '';
+      function language() { return document.documentElement.lang === 'es' ? 'es' : 'en'; }
       function showNotice(message) {
         notice.textContent = message;
         notice.style.display = 'block';
       }
-      function connect(url) {
+      function connect(url, saveOverride = false) {
         let parsed;
-        try { parsed = new URL(url); } catch { showNotice('Enter a valid HTTP(S) address.'); return; }
+        try { parsed = new URL(url); } catch { showNotice(api.invalidUrlNotice(language())); return false; }
         if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
-          showNotice('Only HTTP(S) addresses without embedded credentials are allowed.'); return;
+          showNotice(api.unsafeUrlNotice(language())); return false;
         }
-        if (location.protocol === 'https:' && parsed.protocol === 'http:') {
-          showNotice(document.documentElement.lang === 'es'
-            ? 'El contenido HTTP de Hermes puede estar bloqueado en esta página segura. Usa Abrir en navegador o configura HTTPS.'
-            : 'HTTP Hermes content may be blocked on this secure page. Use Open in browser or configure HTTPS.');
-        } else {
-          notice.style.display = 'none';
-        }
-        localStorage.setItem(key, parsed.href);
+        const info = `${api.frameNotice(language())}${location.protocol === 'https:' && parsed.protocol === 'http:' ? ' ' + api.mixedContentNotice(language()) : ''}`;
+        showNotice(info);
+        if (saveOverride) localStorage.setItem(key, parsed.href);
         input.value = parsed.href;
-        document.getElementById('hermesWebOpen').onclick = () => window.open(parsed.href, '_blank', 'noopener,noreferrer');
-        frame.src = parsed.href;
-        clearTimeout(loadTimer);
-        loadTimer = setTimeout(() => showNotice(document.documentElement.lang === 'es'
-          ? 'La app integrada no confirmó la carga; puede estar bloqueado el iframe. Usa Abrir en navegador.'
-          : 'The embedded app did not confirm loading; framing may be blocked. Use Open in browser.'), 7000);
+        openButton.onclick = () => window.open(parsed.href, '_blank', 'noopener,noreferrer');
+        if (activeUrl !== parsed.href) frame.src = parsed.href;
+        activeUrl = parsed.href;
+        return true;
       }
-      frame.addEventListener('load', () => clearTimeout(loadTimer));
-      document.getElementById('hermesWebApply').addEventListener('click', () => connect(input.value.trim()));
-      fetch('/api/swarm/mode').then(r => r.ok ? r.json() : null).then(mode => {
-        let defaultUrl = 'http://127.0.0.1:9120/';
-        if (mode?.swarm_mode === 'hub' && mode.central_hub_url) {
-          try { const h = new URL(mode.central_hub_url); defaultUrl = `${h.protocol === 'wss:' ? 'https:' : 'http:'}//${h.host}:9120/`; } catch {}
+      document.getElementById('hermesWebApply').addEventListener('click', () => connect(input.value.trim(), true));
+      async function refreshTarget() {
+        try {
+          const response = await fetch('/api/swarm/mode');
+          if (!response.ok) return;
+          const mode = await response.json();
+          const override = localStorage.getItem(key);
+          connect(api.resolveHermesUrl(mode, override));
+        } catch {
+          if (!localStorage.getItem(key)) connect(api.automaticHermesUrl(null));
         }
-        connect(localStorage.getItem(key) || defaultUrl);
-      }).catch(() => connect(localStorage.getItem(key) || 'http://127.0.0.1:9120/'));
+      }
+      refreshTarget();
+      setInterval(refreshTarget, 5000);
     })();
   </script>
 </body>
