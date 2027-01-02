@@ -1,0 +1,58 @@
+# Current Sprint — SlickHub
+
+Resumen actualizado de lo completado y lo pendiente entre **Sprint 2** y **Sprint 3** (ver también [docs/roadmap.md](docs/roadmap.md)).
+
+---
+
+## Completado recientemente
+
+- **Hub Central en Docker (sin GPU)** (`hub_central.py`, `deploy/central-hub/`, `.github/workflows/publish-hub-docker.yml`)
+  - Conexión saliente `WS /ws/node` (cero puertos abiertos en los nodos rama).
+  - Flujo de adhesión sin tokens: estado `pending` + botones **Aprobar / Rechazar / Revocar** con tokens únicos persistidos (`hub_state.json`).
+  - Perfil opcional `--profile hermes` en `docker-compose.yml` para **Hermes Central**.
+  - Frontal web en `GET /` con toggle `ES`/`EN` y 4 tabs: **Swarm Map** (hexagonal SVG + inspector), **Traffic Monitor** (pulsos en vivo + feed), **Nodes & Network** y **Flags & Audit**.
+  - Imagen multi-arch automática en `ghcr.io/utopick/slickhub-hub:latest`.
+- **Cliente WebSocket saliente y modo `branch`** (`core/adapters/hub_ws_client.py`, `server.py`, `static/index.html`)
+  - Toggles segmentados claros en **Ajustes → Red y Swarm**: **Aislado** / **Enjambre** → **Ad-hoc (LAN)** / **Con servidor (Hub central)**.
+  - Inputs simples: **IP o FQDN**, **Puerto**, **Token opcional** y checkbox **TLS (`wss://`)**.
+  - Indicador en vivo **`#swarmHdrPill`** en el header y ocultado automático de `Swarm` y `Traffic` en modo `branch`.
+- **Desktop Tauri v2 + Modo Headless** (`src-tauri/`, `run_server.py`, `.github/workflows/release.yml`)
+  - Release `v0.2.3` con iconos desde `macos/icon-1024.png`, tray icon (`--tray`, *Abrir SlickHub (Tauri) / Abrir en navegador / Reiniciar servidor / Salir*), sin ventanas negras (`_NoWindowPopen`).
+  - Persistencia automática de `HUB_DATA_DIR` (`%APPDATA%\SlickHub`, `~/Library/Application Support/SlickHub`, `~/.local/share/slickhub`) en binarios PyInstaller.
+  - Exportar / Importar backup `.json` (`config.json`, `swarm_peers.json`, `downloads.json`).
+- **Ajustes y Seguridad**
+  - Menú lateral por categorías (11 secciones), `hub_host` (`127.0.0.1` / `0.0.0.0`) y puertos editables, editor visual de endpoints, estado real de Pirate Face y tabla de Mirror local (abrir / borrar).
+  - `proxy_guard` (`flag` / `block`), histórico persistente en SQLite (`security_events`) con `snippet` del contenido flageado.
+  - Monitor de **Tasks activas** (Hermes y motores) con barra segmentada de RAM y botón *Matar*.
+  - **Soft-Steer** anti-bucle (1 reintento guiado) + simulador sin modelo.
+
+---
+
+## Pendiente — Sprint 2
+
+- [ ] **Auto-selección de modelo eficiente por nodo**
+  - Reutilizar `core/domain/hardware.py` para elegir y arrancar automáticamente el motor y modelo óptimo disponible en disco al unirse al Swarm.
+- [ ] **Sandboxing estricto + cola de tareas en el Hub Central**
+  - Cola de tareas firmadas, cuotas de tokens/concurrencia y timeout por nodo.
+  - Propagar flags de `proxy_guard` / histórico de alertas al Hub Central.
+  - *Kill-switch* local explícito por nodo ("solo inferencia").
+- [ ] **Hermes / Pi como punto único + rol reviewer vía MCP (`/mcp`)**
+  - Plugin nativo y flujo dedicado de *reviewer* externo como par en el Swarm.
+- [ ] **Gestión remota de nodos headless (2× Mac mini M4)**
+  - Automatización `launchd`, `pmset` (WoL / `autorestart`) y actualización remota por SSH (`setup/setup.sh`).
+- [ ] **Asistente guiado paso a paso (objetivo: "chaval de 12 años")**
+  - 4 pantallas simples con barra persistente de recursos del equipo:
+    1. Escaneo del equipo (GPU/VRAM, RAM, disco).
+    2. Elección de perfil (**Velocidad / Equilibrio / Precisión**) con recomendación automática.
+    3. Descarga guiada + preparación del motor.
+    4. Lanzar y probar con chat rápido integrado.
+
+---
+
+## Pendiente — Sprint 3
+
+- [ ] **Toggle Modo Sencillo / Modo Avanzado** (apoyado en el asistente guiado).
+- [ ] **Servicio de Scouting automático** (HuggingFace + Reddit) filtrado por hardware con caché local.
+- [ ] **Carga rápida (Quick Load)** en 1 clic: sugerencia → descarga → arranque → sync Hermes/Pi.
+- [ ] **Auto-updater firmado de Tauri (`tauri-plugin-updater`)**
+  - Configurar `TAURI_SIGNING_PRIVATE_KEY` en GitHub Secrets + clave pública en `src-tauri/tauri.conf.json` y activar el plugin en `src-tauri/src/main.rs` para actualizar sin pasar por NSIS.
