@@ -35,7 +35,14 @@ telemetry.db*
 db/*.db*
 !db/.gitkeep
 
+# Hub runtime state contains node tokens, password hashes, and private audit data.
+data/
+hub_auth.json
+hub_state.json
+hub_history.db*
+
 # Internal design docs, mockups, and handovers (kept locally)
+IDEA.md
 swar_design.md
 prompts/
 
