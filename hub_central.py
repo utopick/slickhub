@@ -1192,26 +1192,37 @@ _DASHBOARD_HTML = """<!doctype html>
         ? `Reply briefly with "${nodeName} READY" and a short greeting.`
         : `Previous node said: "${relay.slice(0, 180)}". Reply briefly confirming "${nodeName} RECEIVED".`;
       const t0 = performance.now();
+      const idxLabel = `[${i + 1}/${targets.length}] ${nodeName}`;
+      lines.push(`${idxLabel} waiting via WS tunnel...`);
+      out.textContent = lines.join('\\n');
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), 45000);
       try {
         const r = await fetch('/v1/chat/completions', {
           method: 'POST',
           headers: { ...hdrs(), 'Content-Type': 'application/json' },
           body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: 256, stream: false }),
+          signal: ac.signal,
         });
         const ms = Math.round(performance.now() - t0);
         const j = await r.json().catch(() => ({}));
         if (!r.ok) {
-          lines.push(`[${i + 1}/${targets.length}] ${nodeName} ERR ${r.status} (${ms}ms)`);
+          lines[lines.length - 1] = `${idxLabel} ERR ${r.status} (${ms}ms)`;
         } else {
           const msg = j.choices?.[0]?.message || {};
           const txt = ((msg.content || '').trim() || (msg.reasoning_content || '').trim() || '(empty)').replace(/\\s+/g, ' ').slice(0, 140);
           const tok = j.usage?.total_tokens ? ` · ${j.usage.total_tokens} tok` : '';
           relay = txt;
           okCount++;
-          lines.push(`[${i + 1}/${targets.length}] ${nodeName} OK (${ms}ms${tok}) -> ${txt}`);
+          lines[lines.length - 1] = `${idxLabel} OK (${ms}ms${tok}) -> ${txt}`;
         }
       } catch (e) {
-        lines.push(`[${i + 1}/${targets.length}] ${nodeName} FAIL: ${e.message}`);
+        const ms = Math.round(performance.now() - t0);
+        lines[lines.length - 1] = e.name === 'AbortError'
+          ? `${idxLabel} TIMEOUT (${ms}ms)`
+          : `${idxLabel} FAIL: ${e.message}`;
+      } finally {
+        clearTimeout(timer);
       }
       out.textContent = lines.join('\\n');
     }
