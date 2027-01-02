@@ -135,6 +135,7 @@ _pending_nodes: dict[str, PendingNode] = {}
 _pending_reqs: dict[str, asyncio.Queue[dict[str, Any]]] = {}
 _audit_log: list[dict[str, Any]] = []
 _traffic_log: list[dict[str, Any]] = []
+_token_stats: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "total_requests": 0}
 _AUDIT_MAX = 500
 _TRAFFIC_MAX = 500
 _DB_KEEP_MAX = 10000
@@ -152,7 +153,28 @@ def _history_conn() -> sqlite3.Connection:
         "id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, ip TEXT NOT NULL, target TEXT NOT NULL, "
         "node TEXT NOT NULL, action TEXT NOT NULL, note TEXT NOT NULL)"
     )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS stats_kv (k TEXT PRIMARY KEY, v INTEGER NOT NULL)"
+    )
     return conn
+
+
+def _record_tokens(usage: Any, *, inc_req: bool = True) -> None:
+    if inc_req:
+        _token_stats["total_requests"] += 1
+    if isinstance(usage, dict):
+        pt = int(usage.get("prompt_tokens") or 0)
+        ct = int(usage.get("completion_tokens") or 0)
+        tt = int(usage.get("total_tokens") or (pt + ct))
+        _token_stats["prompt_tokens"] += max(0, pt)
+        _token_stats["completion_tokens"] += max(0, ct)
+        _token_stats["total_tokens"] += max(0, tt)
+    try:
+        with _history_conn() as conn:
+            for k, v in _token_stats.items():
+                conn.execute("INSERT INTO stats_kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", (k, int(v)))
+    except Exception:
+        pass
 
 
 def _load_history() -> None:
@@ -181,6 +203,10 @@ def _load_history() -> None:
                 "action": str(action),
                 "note": str(note),
             })
+        with _history_conn() as conn:
+            for k, v in conn.execute("SELECT k, v FROM stats_kv").fetchall():
+                if k in _token_stats:
+                    _token_stats[k] = int(v)
     except Exception:
         pass
 
@@ -625,36 +651,50 @@ _DASHBOARD_HTML = """<!doctype html>
   </div>
 
   <div class="pane" id="hpane-stats">
-    <div class="kpis">
-      <div class="kpi"><span id="lblStAllow">Allowed</span><b id="stAllow">0</b></div>
-      <div class="kpi"><span id="lblStFlag">Flagged</span><b id="stFlag" style="color:var(--amber)">0</b></div>
-      <div class="kpi"><span id="lblStBlock">Blocked</span><b id="stBlock" style="color:var(--red)">0</b></div>
-      <div class="kpi"><span id="lblStAudit">Audit Events</span><b id="stAudit">0</b></div>
-    </div>
-    <div class="card">
-      <div class="card-title"><span id="lblStBarTitle">Traffic breakdown (persisted SQLite)</span><span class="mono muted" id="stBarMeta" style="font-size:11px">hub_history.db</span></div>
-      <div style="display:flex;height:14px;width:100%;border:1px solid var(--border);background:var(--deep);overflow:hidden">
-        <div id="stSegAllow" style="background:var(--mint);width:0%;transition:width .25s"></div>
-        <div id="stSegFlag" style="background:var(--amber);width:0%;transition:width .25s"></div>
-        <div id="stSegBlock" style="background:var(--red);width:0%;transition:width .25s"></div>
+    <div style="display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1.35fr);gap:10px;align-items:stretch;min-height:0" id="wyTopGrid">
+      <div class="card" style="justify-content:space-between">
+        <div class="card-title"><span id="lblWyCond">MU-TH-UR 6000 // SWARM STATUS</span><span class="badge ok" id="wyCondBadge">NOMINAL</span></div>
+        <svg id="wyGaugesSvg" viewBox="0 0 600 185" style="width:100%;height:auto;display:block"></svg>
+        <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:6px">
+          <div class="insp-box"><span>TOTAL TOKENS</span><b id="wyTokens" style="color:var(--cy)">0</b></div>
+          <div class="insp-box"><span>REQS SERVED</span><b id="wyReqs">0</b></div>
+          <div class="insp-box"><span>VRAM POOL</span><b id="wyVram">0 GB</b></div>
+          <div class="insp-box"><span id="lblStAudit">AUDIT</span><b id="stAudit">0</b></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title"><span id="lblStBarTitle">SIGNAL TELEMETRY // ALLOW · FLAG · BLOCK</span><span class="mono muted" id="stBarMeta" style="font-size:10.5px">hub_history.db</span></div>
+        <svg id="wyHistSvg" viewBox="0 0 600 175" style="width:100%;height:auto;display:block;background:var(--deep);border:1px solid var(--border)"></svg>
+        <div style="display:flex;height:10px;width:100%;border:1px solid var(--border);background:var(--deep);overflow:hidden;margin-top:8px">
+          <div id="stSegAllow" style="background:var(--mint);width:0%;transition:width .25s"></div>
+          <div id="stSegFlag" style="background:var(--amber);width:0%;transition:width .25s"></div>
+          <div id="stSegBlock" style="background:var(--red);width:0%;transition:width .25s"></div>
+        </div>
+        <div class="row mono" style="justify-content:space-between;margin-top:5px;font-size:10.5px">
+          <span style="color:var(--mint)"><span id="lblStAllow">Allowed</span>: <b id="stAllow">0</b></span>
+          <span style="color:var(--amber)"><span id="lblStFlag">Flagged</span>: <b id="stFlag">0</b></span>
+          <span style="color:var(--red)"><span id="lblStBlock">Blocked</span>: <b id="stBlock">0</b></span>
+        </div>
       </div>
     </div>
-    <div class="card">
-      <div class="card-title"><span id="lblDiagTitle">Diagnostics &amp; Smoke Tests</span><span class="mono muted" id="diagBadge" style="font-size:11px">READY</span></div>
-      <div class="row" style="margin-bottom:8px">
-        <button onclick="diagCheck('/health','GET /health')" id="btnDiagHealth">Test /health</button>
-        <button onclick="diagCheck('/v1/models','GET /v1/models')" id="btnDiagModels">Test /v1/models</button>
-        <button onclick="diagCheck('/mcp','GET /mcp')" id="btnDiagMcp">Test /mcp</button>
-        <button class="ok" onclick="runSwarmQuickTest('diagOut')" id="btnDiagInfer">Test Inference</button>
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:10px;align-items:stretch;min-height:0">
+      <div class="card">
+        <div class="card-title"><span id="lblDiagTitle">Diagnostics &amp; Smoke Tests</span><span class="badge ok" id="diagBadge">READY</span></div>
+        <div class="row" style="margin-bottom:8px">
+          <button onclick="diagCheck('/health','GET /health')" id="btnDiagHealth">Test /health</button>
+          <button onclick="diagCheck('/v1/models','GET /v1/models')" id="btnDiagModels">Test /v1/models</button>
+          <button onclick="diagCheck('/mcp','GET /mcp')" id="btnDiagMcp">Test /mcp</button>
+          <button class="ok" onclick="runSwarmQuickTest('diagOut')" id="btnDiagInfer">Test Inference</button>
+        </div>
+        <pre class="mono" id="diagOut" style="margin:0;background:var(--deep);border:1px solid var(--border);padding:8px 10px;font-size:11px;min-height:84px;max-height:140px;overflow:auto;white-space:pre-wrap;color:var(--muted)">--</pre>
       </div>
-      <pre class="mono" id="diagOut" style="margin:0;background:var(--deep);border:1px solid var(--border);padding:8px 10px;font-size:11px;max-height:150px;overflow:auto;white-space:pre-wrap;color:var(--muted)">--</pre>
-    </div>
-    <div class="card">
-      <div class="card-title"><span id="lblStNodes">Per-node statistics</span><span class="mono muted" id="stNodesCount" style="font-size:11px">0</span></div>
-      <table>
-        <thead><tr><th>Node</th><th>Status</th><th>OS</th><th>GPU</th><th>Models</th><th>Reqs</th></tr></thead>
-        <tbody id="stNodesBody"><tr><td colspan="6" class="muted">No nodes.</td></tr></tbody>
-      </table>
+      <div class="card">
+        <div class="card-title"><span id="lblStNodes">Per-node telemetry</span><span class="mono muted" id="stNodesCount" style="font-size:11px">0</span></div>
+        <table>
+          <thead><tr><th>Node</th><th>Status</th><th>GPU / VRAM</th><th>Models</th><th>Reqs</th></tr></thead>
+          <tbody id="stNodesBody"><tr><td colspan="5" class="muted">No nodes.</td></tr></tbody>
+        </table>
+      </div>
     </div>
   </div>
 </div>
@@ -911,7 +951,7 @@ _DASHBOARD_HTML = """<!doctype html>
           : '<option value="">-- no models online --</option>';
         if (prev && smList.some(m => m.id === prev)) qtSel.value = prev;
       }
-      // Update Stats tab
+      // Update Stats tab (Weyland-Yutani telemetry)
       const trEvts = td.events || [];
       const nAllow = trEvts.filter(e => e.action === 'allow').length;
       const nFlag = trEvts.filter(e => e.action === 'flag').length;
@@ -924,15 +964,35 @@ _DASHBOARD_HTML = """<!doctype html>
       document.getElementById('stSegAllow').style.width = ((nAllow / nTot) * 100).toFixed(1) + '%';
       document.getElementById('stSegFlag').style.width = ((nFlag / nTot) * 100).toFixed(1) + '%';
       document.getElementById('stSegBlock').style.width = ((nBlock / nTot) * 100).toFixed(1) + '%';
+      const totalVram = online.reduce((a, n) => a + Number(n.gpu?.vram_gb || 0), 0);
+      const usedVram = online.reduce((a, n) => a + Number(n.gpu?.vram_used_gb || 0), 0);
+      const linkPct = allNodes.length ? (online.length / allNodes.length) * 100 : 0;
+      const vramPct = totalVram > 0 ? Math.min(100, (usedVram / totalVram) * 100) : (online.length ? 35 : 0);
+      const intPct = (nAllow / nTot) * 100;
+      const stData = await fetch('/api/stats', { headers: hdrs() }).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+      const tokTot = Number(stData.total_tokens || 0);
+      document.getElementById('wyTokens').textContent = tokTot >= 1000 ? (tokTot / 1000).toFixed(1) + 'k' : tokTot;
+      document.getElementById('wyReqs').textContent = Number(stData.total_requests || reqsCount);
+      document.getElementById('wyVram').textContent = totalVram > 0 ? `${totalVram.toFixed(0)} GB` : '--';
+      const condBadge = document.getElementById('wyCondBadge');
+      if (condBadge) {
+        if (!online.length) { condBadge.className = 'badge err'; condBadge.textContent = 'OFFLINE'; }
+        else if (nBlock > 0 || pending.length > 0) { condBadge.className = 'badge warn'; condBadge.textContent = 'CAUTION'; }
+        else { condBadge.className = 'badge ok'; condBadge.textContent = 'NOMINAL'; }
+      }
+      renderWyGauges(linkPct, vramPct, intPct, online.length, allNodes.length, totalVram, usedVram);
+      renderWyHist(trEvts);
       document.getElementById('stNodesCount').textContent = allNodes.length;
-      document.getElementById('stNodesBody').innerHTML = allNodes.length ? allNodes.map(n => `<tr>
-        <td class="mono"><b>${esc(n.name)}</b></td>
-        <td><span class="badge ${n.online ? 'ok' : 'off'}">${n.online ? 'ONLINE' : 'OFFLINE'}</span></td>
-        <td class="mono muted">${esc(n.os)}</td>
-        <td class="mono muted">${esc(n.gpu?.name || '--')}</td>
-        <td class="mono">${(n.models || []).length}</td>
-        <td class="mono">${n.requests_served || 0}</td>
-      </tr>`).join('') : '<tr><td colspan="6" class="muted">No nodes.</td></tr>';
+      document.getElementById('stNodesBody').innerHTML = allNodes.length ? allNodes.map(n => {
+        const vg = n.gpu?.vram_gb ? `${n.gpu.vram_gb} GB` : '--';
+        return `<tr>
+          <td class="mono"><b>${esc(n.name)}</b></td>
+          <td><span class="badge ${n.online ? 'ok' : 'off'}">${n.online ? 'ONLINE' : 'OFFLINE'}</span></td>
+          <td class="mono muted">${esc(n.gpu?.name || '--')} · ${esc(vg)}</td>
+          <td class="mono">${(n.models || []).length}</td>
+          <td class="mono">${n.requests_served || 0}</td>
+        </tr>`;
+      }).join('') : '<tr><td colspan="5" class="muted">No nodes.</td></tr>';
       led('stats', online.length ? 'led-ok' : '');
       led('security', evts.some(e => e.event && (e.event.includes('fail') || e.event.includes('reject') || e.event.includes('revoke'))) ? 'led-err' : (evts.length ? 'led-ok' : ''));
     } catch (e) { showErr(e.message); }
@@ -1038,7 +1098,7 @@ _DASHBOARD_HTML = """<!doctype html>
     const out = document.getElementById('mcpOut');
     const b = document.getElementById('mcpBadge');
     try {
-      const r = await fetch('/mcp', { headers: headers() });
+      const r = await fetch('/mcp', { headers: hdrs() });
       const txt = await r.text();
       b.className = 'badge ' + (r.ok ? 'ok' : 'err');
       b.textContent = r.ok ? 'OK · ' + r.status : 'ERR · ' + r.status;
@@ -1052,7 +1112,7 @@ _DASHBOARD_HTML = """<!doctype html>
     try {
       const r = await fetch('/mcp', {
         method: 'POST',
-        headers: { ...headers(), 'Content-Type': 'application/json' },
+        headers: { ...hdrs(), 'Content-Type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'swarm_list_models', arguments: { include_offline: true } } }),
       });
       const txt = await r.text();
@@ -1082,7 +1142,7 @@ _DASHBOARD_HTML = """<!doctype html>
     try {
       const r = await fetch('/v1/chat/completions', {
         method: 'POST',
-        headers: { ...headers(), 'Content-Type': 'application/json' },
+        headers: { ...hdrs(), 'Content-Type': 'application/json' },
         body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: 64, stream: false }),
       });
       const ms = Math.round(performance.now() - t0);
@@ -1098,13 +1158,66 @@ _DASHBOARD_HTML = """<!doctype html>
     const b = document.getElementById('diagBadge');
     const t0 = performance.now();
     try {
-      const r = await fetch(path, { headers: headers() });
+      const r = await fetch(path, { headers: hdrs() });
       const ms = Math.round(performance.now() - t0);
       const txt = await r.text();
       b.textContent = r.ok ? `OK · ${ms}ms` : `ERR ${r.status}`;
       out.style.color = r.ok ? 'var(--mint)' : 'var(--red)';
       out.textContent = `${label} -> HTTP ${r.status} (${ms}ms)\n${txt.slice(0, 600)}`;
     } catch (e) { b.textContent = 'ERR'; out.style.color = 'var(--red)'; out.textContent = e.message; }
+  }
+  function renderWyGauges(linkPct, vramPct, intPct, on, tot, totalVram, usedVram) {
+    const svg = document.getElementById('wyGaugesSvg');
+    if (!svg) return;
+    const fg = cssVar('--mint', '#8dffc0'), cy = cssVar('--cy', '#5ef2ff'), amb = cssVar('--amber', '#ffb000'), red = cssVar('--red', '#ff3d81'), line = cssVar('--border', '#1c4634'), txt = cssVar('--text', '#8dffc0'), mut = cssVar('--muted', '#3d8a66');
+    const gauge = (cx, pct, col, title, sub) => {
+      const r = 52, C = 2 * Math.PI * r, off = C * (1 - Math.max(0, Math.min(100, pct)) / 100);
+      return `<circle cx="${cx}" cy="84" r="${r}" fill="none" stroke="${line}" stroke-width="10"/>` +
+             `<circle cx="${cx}" cy="84" r="${r}" fill="none" stroke="${col}" stroke-width="10" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" transform="rotate(-90 ${cx} 84)"/>` +
+             `<circle cx="${cx}" cy="84" r="39" fill="none" stroke="${line}" stroke-dasharray="3 4" stroke-width="1"/>` +
+             `<text x="${cx}" y="82" text-anchor="middle" fill="${txt}" font-family="var(--mono)" font-size="18" font-weight="600">${Math.round(pct)}%</text>` +
+             `<text x="${cx}" y="99" text-anchor="middle" fill="${col}" font-family="var(--mono)" font-size="9">${esc(sub)}</text>` +
+             `<text x="${cx}" y="158" text-anchor="middle" fill="${mut}" font-family="var(--mono)" font-size="10" letter-spacing="1.2">${esc(title)}</text>`;
+    };
+    const vCol = vramPct > 90 ? red : (vramPct > 70 ? amb : cy);
+    const iCol = intPct < 80 ? amb : fg;
+    svg.innerHTML =
+      gauge(100, linkPct, on ? fg : red, 'SWARM LINK', `${on}/${tot} ON`) +
+      gauge(300, vramPct, vCol, 'VRAM POOL', totalVram > 0 ? `${usedVram.toFixed(0)}/${totalVram.toFixed(0)}G` : 'READY') +
+      gauge(500, intPct, iCol, 'INTEGRITY', 'ALLOW %');
+  }
+  function renderWyHist(events) {
+    const svg = document.getElementById('wyHistSvg');
+    if (!svg) return;
+    const fg = cssVar('--mint', '#8dffc0'), amb = cssVar('--amber', '#ffb000'), red = cssVar('--red', '#ff3d81'), line = cssVar('--border', '#1c4634'), mut = cssVar('--muted', '#3d8a66');
+    const bins = Array.from({ length: 24 }, () => ({ a: 0, f: 0, b: 0 }));
+    const now = Date.now() / 1000;
+    events.forEach(e => {
+      const ageMin = Math.floor((now - Number(e.ts || now)) / 60);
+      if (ageMin >= 0 && ageMin < 24) {
+        const idx = 23 - ageMin;
+        if (e.action === 'block') bins[idx].b++;
+        else if (e.action === 'flag') bins[idx].f++;
+        else bins[idx].a++;
+      }
+    });
+    const maxV = Math.max(1, ...bins.map(x => x.a + x.f + x.b));
+    let out = '';
+    for (let y = 25; y <= 145; y += 30) {
+      out += `<line x1="20" y1="${y}" x2="580" y2="${y}" stroke="${line}" stroke-dasharray="2 4" stroke-width="1"/>`;
+    }
+    const bw = 18, gap = 5.2;
+    bins.forEach((b, i) => {
+      const x = 22 + i * (bw + gap);
+      const ha = (b.a / maxV) * 116, hf = (b.f / maxV) * 116, hb = (b.b / maxV) * 116;
+      let y = 145;
+      if (ha > 0) { y -= ha; out += `<rect x="${x}" y="${y.toFixed(1)}" width="${bw}" height="${ha.toFixed(1)}" fill="${fg}" opacity="0.88"/>`; }
+      if (hf > 0) { y -= hf; out += `<rect x="${x}" y="${y.toFixed(1)}" width="${bw}" height="${hf.toFixed(1)}" fill="${amb}"/>`; }
+      if (hb > 0) { y -= hb; out += `<rect x="${x}" y="${y.toFixed(1)}" width="${bw}" height="${hb.toFixed(1)}" fill="${red}"/>`; }
+    });
+    out += `<text x="22" y="164" fill="${mut}" font-family="var(--mono)" font-size="9">-24m</text>` +
+           `<text x="580" y="164" text-anchor="end" fill="${mut}" font-family="var(--mono)" font-size="9">NOW</text>`;
+    svg.innerHTML = out;
   }
   function cssVar(name, fallback) {
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
@@ -1249,6 +1362,27 @@ async def api_traffic(req: Request, limit: int = 60) -> dict[str, Any]:
     return {"ok": True, "events": _traffic_log[: max(1, min(_TRAFFIC_MAX, int(limit or 60)))]}
 
 
+@app.get("/api/stats")
+async def api_stats(req: Request) -> dict[str, Any]:
+    _check_api_key(req)
+    online = list(_nodes.values())
+    total_vram = sum(float((n.gpu or {}).get("vram_gb") or 0.0) for n in online)
+    used_vram = sum(float((n.gpu or {}).get("vram_used_gb") or 0.0) for n in online)
+    return {
+        "ok": True,
+        **_token_stats,
+        "nodes_online": len(online),
+        "nodes_total": len(set(_nodes.keys()) | set(_approved.keys())),
+        "pending_count": len(_pending_nodes),
+        "total_vram_gb": round(total_vram, 2),
+        "used_vram_gb": round(used_vram, 2),
+        "allow_count": sum(1 for e in _traffic_log if e.get("action") == "allow"),
+        "flag_count": sum(1 for e in _traffic_log if e.get("action") == "flag"),
+        "block_count": sum(1 for e in _traffic_log if e.get("action") == "block"),
+        "audit_count": len(_audit_log),
+    }
+
+
 # ---------------------------------------------------------------------------
 # API compatible con OpenAI (/v1/*)
 # ---------------------------------------------------------------------------
@@ -1353,7 +1487,9 @@ async def v1_chat_completions(req: Request):
                 raise HTTPException(status_code=504, detail=f"Node '{node.name}' timed out")
             mtype = msg.get("type")
             if mtype == "infer_result":
-                return JSONResponse(msg.get("data") or {})
+                data = msg.get("data") or {}
+                _record_tokens(data.get("usage") if isinstance(data, dict) else None)
+                return JSONResponse(data)
             if mtype == "infer_error":
                 raise HTTPException(status_code=502, detail=str(msg.get("error") or "node error"))
             if mtype == "infer_done":
@@ -1540,6 +1676,7 @@ class _CentralSwarmCatalog:
                 mtype = msg.get("type")
                 if mtype in ("infer_result", "infer_done"):
                     data = msg.get("data") or {}
+                    _record_tokens(data.get("usage") if isinstance(data, dict) else None)
                     choices = data.get("choices") or []
                     content = ""
                     if choices and isinstance(choices[0], dict):
