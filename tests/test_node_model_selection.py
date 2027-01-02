@@ -1,0 +1,38 @@
+"""Pure tests for on-disk node model selection; never starts an engine."""
+from core.domain.node_model_selection import select_node_model
+
+
+def test_prefers_loaded_model_even_when_disk_model_is_better_fit() -> None:
+    choice = select_node_model(
+        [{"name": "new.gguf", "path": "/models/new.gguf", "ext": ".gguf", "size_bytes": 1_000_000_000, "loadable": True}],
+        {"gpu_arch": {"arch": "ada", "label": "Ada"}, "vram_gb": 24, "ram_gb": 64},
+        {"llama-server"}, set(), [{"id": "active-qwen", "formula": "ollama", "loaded": True}],
+    )
+    assert choice == {"action": "keep_loaded", "engine": "ollama", "model": "active-qwen", "model_path": ""}
+
+
+def test_selects_fitting_local_gguf_and_avoids_running_or_wizza_engine() -> None:
+    choice = select_node_model(
+        [
+            {"name": "small.gguf", "path": "/models/small.gguf", "ext": ".gguf", "size_bytes": 2 * 1024**3, "loadable": True, "modified": 1},
+            {"name": "too-big.gguf", "path": "/models/big.gguf", "ext": ".gguf", "size_bytes": 100 * 1024**3, "loadable": True, "modified": 2},
+        ],
+        {"gpu_arch": {"arch": "ada", "label": "Ada"}, "vram_gb": 12, "ram_gb": 32},
+        {"llama-server", "wizza"}, set(), [],
+    )
+    assert choice and choice["engine"] == "llama-server"
+    assert choice["model_path"] == "/models/small.gguf"
+    assert choice["action"] == "start_engine"
+    assert select_node_model(
+        [{"name": "small.gguf", "path": "/models/small.gguf", "ext": ".gguf", "size_bytes": 2 * 1024**3, "loadable": True}],
+        {"gpu_arch": {"arch": "ada", "label": "Ada"}, "vram_gb": 12, "ram_gb": 32},
+        {"llama-server"}, {"llama-server"}, [],
+    ) is None
+
+
+def test_no_safe_engine_means_no_start() -> None:
+    assert select_node_model(
+        [{"name": "x.gguf", "path": "/x.gguf", "ext": ".gguf", "size_bytes": 2 * 1024**3, "loadable": True}],
+        {"gpu_arch": {"arch": "cpu", "label": "CPU"}, "vram_gb": 0, "ram_gb": 2},
+        {"wizza"}, set(), [],
+    ) is None

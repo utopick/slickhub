@@ -31,6 +31,7 @@ from core.adapters.mcp_http import create_mcp_router
 from core.adapters.os import get_os_adapter
 from core.adapters.os._posix import ALLOWED_HUB_HOSTS, normalize_hub_host
 from core.domain import hardware as hw_domain
+from core.domain.node_model_selection import select_node_model
 from core.domain import proxy_guard
 from core.domain.swarm_mcp import build_swarm_sync_provider
 
@@ -164,6 +165,9 @@ def load_config() -> dict[str, Any]:
         "max_concurrent_downloads": 2,
         "hub_host": "127.0.0.1",
         "central_hub_inference_enabled": True,
+        "node_auto_model_selection": True,
+        "node_auto_selected_engine": "",
+        "node_auto_selected_model": "",
         "hub_port": 8765,
         "basalt_port": 8080,
     }
@@ -4005,6 +4009,103 @@ _CENTRAL_HUB_CLIENT = CentralHubClient(
     save_token=_save_central_hub_token,
     log=_log_gpu,
 )
+
+
+_NODE_SELECTION_STATE: dict[str, Any] = {"last_status": "", "last_result": None, "last_error": ""}
+
+
+async def _run_node_auto_selection() -> dict[str, Any]:
+    cfg = load_config()
+    if not bool(cfg.get("node_auto_model_selection", True)):
+        return {"ok": True, "action": "disabled"}
+    dl_dir = Path(str(cfg.get("download_dir") or _default_download_dir()))
+    hardware, local_data, live_data = await asyncio.gather(
+        asyncio.to_thread(_detect_hw_profile, dl_dir),
+        asyncio.to_thread(scan_local_models, cfg),
+        models(),
+    )
+    loaded = [
+        {"id": model_id, "formula": endpoint.get("formula", ""), "loaded": True}
+        for endpoint in (live_data.get("endpoints") or [])
+        for model_id in (endpoint.get("loaded_models") or [])
+    ]
+    safe_engines = {"llama-server", "mlx-lm"}
+    running = {eid for eid in safe_engines if _engine_running_procs(eid)}
+    if loaded:
+        choice = select_node_model(local_data.get("models", []), hardware, set(), running, loaded)
+    elif running:
+        choice = {"action": "keep_running", "engine": sorted(running)[0], "model": "", "model_path": ""}
+    else:
+        installed = {eid for eid in safe_engines if _find_engine_path(eid)}
+        choice = select_node_model(local_data.get("models", []), hardware, installed, running, [])
+    if not choice:
+        result = {"ok": True, "action": "no_compatible_model", "hardware": hardware}
+    elif choice["action"] == "start_engine":
+        engine = str(choice["engine"])
+        model_path = str(choice["model_path"])
+        cfg = load_config()
+        cfg["llama_model" if engine == "llama-server" else "mlx_lm_model"] = model_path
+        cfg["node_auto_selected_engine"] = engine
+        cfg["node_auto_selected_model"] = model_path
+        save_config(cfg)
+        try:
+            started = await engine_start(engine)
+            result = {"ok": True, "action": "started", "engine": engine, "model": model_path, "engine_result": started}
+        except Exception as exc:
+            result = {"ok": False, "action": "start_failed", "engine": engine, "model": model_path, "error": str(exc)}
+    else:
+        cfg["node_auto_selected_engine"] = str(choice.get("engine") or "")
+        cfg["node_auto_selected_model"] = str(choice.get("model") or "")
+        save_config(cfg)
+        result = {"ok": True, **choice}
+    _NODE_SELECTION_STATE["last_result"] = result
+    _NODE_SELECTION_STATE["last_error"] = str(result.get("error") or "")
+    return result
+
+
+@app.get("/api/node/model-selection")
+async def get_node_model_selection() -> dict[str, Any]:
+    cfg = load_config()
+    dl_dir = Path(str(cfg.get("download_dir") or _default_download_dir()))
+    hardware = await asyncio.to_thread(_detect_hw_profile, dl_dir)
+    return {
+        "ok": True,
+        "enabled": bool(cfg.get("node_auto_model_selection", True)),
+        "engine": str(cfg.get("node_auto_selected_engine") or ""),
+        "model": str(cfg.get("node_auto_selected_model") or ""),
+        "last_result": _NODE_SELECTION_STATE.get("last_result"),
+        "last_error": _NODE_SELECTION_STATE.get("last_error", ""),
+        "hardware": hardware,
+    }
+
+
+@app.post("/api/node/model-selection/run")
+async def run_node_model_selection() -> dict[str, Any]:
+    return await _run_node_auto_selection()
+
+
+async def _node_selection_on_hub_join_loop() -> None:
+    while True:
+        try:
+            status = str(_CENTRAL_HUB_CLIENT.snapshot().get("hub_status") or "disconnected")
+            mode = _get_swarm_mode_cfg().get("swarm_mode")
+            if mode != "hub":
+                _NODE_SELECTION_STATE["last_status"] = ""
+            elif status == "connected" and _NODE_SELECTION_STATE.get("last_status") != "connected":
+                _NODE_SELECTION_STATE["last_status"] = "connected"
+                await _run_node_auto_selection()
+            else:
+                _NODE_SELECTION_STATE["last_status"] = status
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            _NODE_SELECTION_STATE["last_error"] = str(exc)
+        await asyncio.sleep(2)
+
+
+@app.on_event("startup")
+async def _startup_node_model_selection() -> None:
+    asyncio.create_task(_node_selection_on_hub_join_loop())
 
 
 @app.on_event("startup")
