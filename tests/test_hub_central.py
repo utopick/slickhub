@@ -521,6 +521,42 @@ def test_unicode_passwords_and_invalid_unicode_input() -> None:
             hub_central._AUTH_CHALLENGE_HITS.clear()
 
 
+def test_qr_pairing_is_one_use_expiring_and_never_exposes_master_key() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from urllib.parse import urlparse, parse_qs
+    import time
+    captured = []
+    def make_qr(target, **_kwargs):
+        captured.append(target)
+        return SimpleNamespace(svg_inline=lambda **_kw: '<svg xmlns="http://www.w3.org/2000/svg"/>')
+    state = dict(hub_central._AUTH_STATE)
+    hub_central._AUTH_STATE.update({'user': 'pair-test'})
+    try:
+        admin = TestClient(hub_central.app)
+        phone = TestClient(hub_central.app)
+        with patch.dict(sys.modules, {'segno': SimpleNamespace(make=make_qr)}):
+            assert phone.get('/api/qr').status_code == 401
+            assert admin.get('/api/qr?origin=https://other.invalid', headers=AUTH).status_code == 400
+            image = admin.get('/api/qr?origin=http://testserver', headers=AUTH)
+            assert image.status_code == 200 and image.headers['cache-control'] == 'no-store'
+            assert 'api-secret-test' not in captured[-1] and '?key=' not in captured[-1]
+            token = parse_qs(urlparse(captured[-1]).fragment)['pair'][0]
+            assert phone.post('/auth/pair/consume', json={'token': token}, headers={'Origin': 'https://other.invalid'}).status_code == 403
+            consumed = phone.post('/auth/pair/consume', json={'token': token}, headers={'Origin': 'http://testserver'})
+            assert consumed.status_code == 200 and 'HttpOnly' in consumed.headers['set-cookie']
+            assert phone.get('/api/nodes').status_code == 200
+            assert phone.post('/auth/pair/consume', json={'token': token}).status_code == 401
+            hub_central._PAIR_TOKENS['expired-fixture'] = time.time() - 1
+            assert phone.post('/auth/pair/consume', json={'token': 'expired-fixture'}).status_code == 401
+    finally:
+        hub_central._AUTH_STATE.clear()
+        hub_central._AUTH_STATE.update(state)
+        hub_central._PAIR_TOKENS.clear()
+        hub_central._SESSIONS.clear()
+        hub_central._AUTH_FAILURES.clear()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

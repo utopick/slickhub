@@ -31,7 +31,7 @@ docker compose --profile hermes up -d
 cd slickhub && git pull && cd deploy/central-hub && docker compose up -d --build
 ```
 
-Open `http://<SERVER-IP>:8765/`. On first use, authorize account creation with your existing `HUB_API_KEY`, choose a separate password and complete the visual challenge. Later visits use the account and an expiring HttpOnly session. API clients keep their Bearer key. Use HTTPS beyond a trusted local network.
+Open `http://<SERVER-IP>:8765/`. On first use, authorize account creation with your existing `HUB_API_KEY`, choose a separate password and complete the visual challenge. Later visits use the account and an expiring HttpOnly session. API clients keep their Bearer key. Use HTTPS beyond a trusted local network. The mobile QR button now creates a one-use, two-minute pairing link rather than exposing the master API key; scanning it creates the same HttpOnly session.
 
 ## Push Image to Docker Hub or GHCR
 

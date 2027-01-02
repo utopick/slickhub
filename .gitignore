@@ -33,6 +33,7 @@ Thumbs.db
 # Runtime telemetry DB
 telemetry.db*
 db/*.db*
+db/model_scout_cache.json
 !db/.gitkeep
 
 # Hub runtime state contains node tokens, password hashes, and private audit data.

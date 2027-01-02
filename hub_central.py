@@ -55,6 +55,8 @@ _AUTH_CHALLENGE_HITS: dict[str, list[float]] = {}
 _AUTH_MAX_BODY = 8192
 _AUTH_MAX_TRACKED = 4096
 _AUTH_WINDOW_S = 900
+_PAIR_TOKENS: dict[str, float] = {}
+_PAIR_TTL_S = 120
 
 app = FastAPI(title="SlickHub Central Hub", version="0.2.2")
 try:
@@ -911,7 +913,7 @@ _DASHBOARD_HTML = """<!doctype html>
       <button class="danger" onclick="closeQrModal()">CLOSE</button>
     </div>
     <div id="qrBox" style="background:var(--deep);border:1px solid var(--border);padding:14px;display:grid;place-items:center;min-height:220px">Loading QR...</div>
-    <div class="muted mono" style="font-size:10.5px">Scan with your phone camera to open the PWA with HUB_API_KEY pre-filled.</div>
+    <div class="muted mono" style="font-size:10.5px">Scan to sign in once within two minutes. / Escanea para iniciar sesión una vez en dos minutos.</div>
   </div>
 </div>
 <div id="swarmTestModal" style="display:none;position:fixed;inset:0;z-index:120;background:rgba(0,0,0,0.72);align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)closeSwarmTestModal()">
@@ -1065,6 +1067,12 @@ _DASHBOARD_HTML = """<!doctype html>
   applyLang();
   const savedTab = localStorage.getItem('slickhub_hub_tab');
   if (savedTab && document.getElementById('hpane-' + savedTab)) setTab(savedTab);
+  async function consumePairing() {
+    const token = new URLSearchParams(location.hash.slice(1)).get('pair');
+    if (!token) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    await fetch('/auth/pair/consume', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({token})});
+  }
   function hdrs() { return { 'Content-Type': 'application/json' }; }
   function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
   async function decide(id, action) {
@@ -1793,7 +1801,7 @@ async def dashboard() -> HTMLResponse:
     gate = r'''<style>#gate{position:fixed;inset:0;z-index:200;background:#05080a;color:#8dffc0;display:grid;place-items:center;font:14px ui-monospace,monospace}.gatebox{width:min(440px,92vw);padding:24px;border:1px solid #1c4634;background:linear-gradient(145deg,#0b1717,#040709);box-shadow:0 0 42px #164c35}.gatebox pre{font-size:10px;overflow:hidden;color:#5ef2ff;background:linear-gradient(90deg,#0d241b,#102035,#220d26);padding:10px}.gatebox input{display:block;width:100%;margin:8px 0;padding:10px}.gatebox button{padding:10px;color:#8dffc0}.gateerr{color:#ff6b5e;min-height:20px}</style><section id="gate"><form class="gatebox" id="gateform"><pre>╔══════════════════════════════════╗
 ║  SLICKHUB // CENTRAL MAINFRAME  ║
 ║  AUTHENTICATED CONTROL CHANNEL  ║
-╚══════════════════════════════════╝</pre><h2 id="gt">Hub access</h2><p id="gd">Create the first administrator or sign in.</p><input id="gu" autocomplete="username"><input id="gp" type="password" autocomplete="current-password"><input id="gk" type="password" autocomplete="off" style="display:none"><div style="display:flex;align-items:center;gap:8px"><img id="gsigil" width="168" height="48" alt="Reto visual: lee los cuatro sigilos / Visual challenge: read the four sigils"><button type="button" id="gr">↻</button></div><input id="gc" autocomplete="off"><div class="gateerr" id="ge"></div><button id="gb" type="submit">Continue / Continuar</button><button type="button" id="gl">EN / ES</button></form></section><script>(async()=>{let es=(navigator.language||"").toLowerCase().startsWith("es"),setup=false,ch="";const $=id=>document.getElementById(id);function lang(){$("gt").textContent=setup?(es?"Crear administrador":"Create administrator"):(es?"Acceso al Hub":"Hub access");$("gd").textContent=setup?(es?"Crea una contraseña distinta de la clave de bootstrap (mínimo 12 caracteres). La clave de bootstrap solo autoriza el primer registro.":"Choose a password distinct from the bootstrap key (at least 12 characters). The bootstrap key only authorizes initial setup."):(es?"Inicia sesión para continuar.":"Sign in to continue.");$("gu").placeholder=es?"Usuario":"User";$("gp").placeholder=es?"Contraseña":"Password";$("gc").placeholder=es?"Escribe los cuatro sigilos":"Enter the four sigils";$("gsigil").alt=es?"Reto visual: lee los cuatro sigilos":"Visual challenge: read the four sigils";$("gk").placeholder=es?"Clave de bootstrap":"Bootstrap key";$("gb").textContent=es?"Continuar":"Continue"}async function challenge(){ch="";$("gb").disabled=true;try{const r=await fetch("/auth/challenge");if(!r.ok){$("ge").textContent=(es?"No se pudo cargar el reto (límite de solicitudes).":"Challenge unavailable (request limit reached).");return}const d=await r.json();ch=d.challenge;$("gsigil").src=d.image;$("gc").value="";$("ge").textContent="";$("gb").disabled=false}catch(_){$("ge").textContent=es?"No se pudo cargar el reto.":"Could not load challenge."}}$("gr").onclick=challenge;$("gl").onclick=()=>{es=!es;lang()};const st=await fetch("/auth/status").then(r=>r.json());window.showAuthGate=()=>{if($("gate").style.display!=="none")return;$("gate").style.display="grid";$("btnLogout").style.display="none";setup=false;$("gk").style.display="none";lang();challenge()};if(st.authenticated){$("gate").style.display="none";$("btnLogout").style.display="";}setup=!st.configured;$("gk").style.display=setup&&st.bootstrap_required?"block":"none";lang();await challenge();$("gateform").onsubmit=async e=>{e.preventDefault();if(!ch)return;const body={user:$("gu").value,password:$("gp").value,challenge:ch,captcha:$("gc").value,bootstrap_key:$("gk").value};const r=await fetch(setup?"/auth/setup":"/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});if(!r.ok){$("ge").textContent=(es?"Error de acceso: ":"Access error: ")+r.status;await challenge();return}setup=false;$("gp").value="";$("gk").value="";$("gate").style.display="none";$("btnLogout").style.display="";refresh()}})();async function hubLogout(){await fetch("/auth/logout",{method:"POST",credentials:"same-origin"});location.reload()}</script>'''
+╚══════════════════════════════════╝</pre><h2 id="gt">Hub access</h2><p id="gd">Create the first administrator or sign in.</p><input id="gu" autocomplete="username"><input id="gp" type="password" autocomplete="current-password"><input id="gk" type="password" autocomplete="off" style="display:none"><div style="display:flex;align-items:center;gap:8px"><img id="gsigil" width="168" height="48" alt="Reto visual: lee los cuatro sigilos / Visual challenge: read the four sigils"><button type="button" id="gr">↻</button></div><input id="gc" autocomplete="off"><div class="gateerr" id="ge"></div><button id="gb" type="submit">Continue / Continuar</button><button type="button" id="gl">EN / ES</button></form></section><script>(async()=>{let es=(navigator.language||"").toLowerCase().startsWith("es"),setup=false,ch="";const $=id=>document.getElementById(id);function lang(){$("gt").textContent=setup?(es?"Crear administrador":"Create administrator"):(es?"Acceso al Hub":"Hub access");$("gd").textContent=setup?(es?"Crea una contraseña distinta de la clave de bootstrap (mínimo 12 caracteres). La clave de bootstrap solo autoriza el primer registro.":"Choose a password distinct from the bootstrap key (at least 12 characters). The bootstrap key only authorizes initial setup."):(es?"Inicia sesión para continuar.":"Sign in to continue.");$("gu").placeholder=es?"Usuario":"User";$("gp").placeholder=es?"Contraseña":"Password";$("gc").placeholder=es?"Escribe los cuatro sigilos":"Enter the four sigils";$("gsigil").alt=es?"Reto visual: lee los cuatro sigilos":"Visual challenge: read the four sigils";$("gk").placeholder=es?"Clave de bootstrap":"Bootstrap key";$("gb").textContent=es?"Continuar":"Continue"}async function challenge(){ch="";$("gb").disabled=true;try{const r=await fetch("/auth/challenge");if(!r.ok){$("ge").textContent=(es?"No se pudo cargar el reto (límite de solicitudes).":"Challenge unavailable (request limit reached).");return}const d=await r.json();ch=d.challenge;$("gsigil").src=d.image;$("gc").value="";$("ge").textContent="";$("gb").disabled=false}catch(_){$("ge").textContent=es?"No se pudo cargar el reto.":"Could not load challenge."}}$("gr").onclick=challenge;$("gl").onclick=()=>{es=!es;lang()};await consumePairing();const st=await fetch("/auth/status").then(r=>r.json());window.showAuthGate=()=>{if($("gate").style.display!=="none")return;$("gate").style.display="grid";$("btnLogout").style.display="none";setup=false;$("gk").style.display="none";lang();challenge()};if(st.authenticated){$("gate").style.display="none";$("btnLogout").style.display="";}setup=!st.configured;$("gk").style.display=setup&&st.bootstrap_required?"block":"none";lang();await challenge();$("gateform").onsubmit=async e=>{e.preventDefault();if(!ch)return;const body={user:$("gu").value,password:$("gp").value,challenge:ch,captcha:$("gc").value,bootstrap_key:$("gk").value};const r=await fetch(setup?"/auth/setup":"/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});if(!r.ok){$("ge").textContent=(es?"Error de acceso: ":"Access error: ")+r.status;await challenge();return}setup=false;$("gp").value="";$("gk").value="";$("gate").style.display="none";$("btnLogout").style.display="";refresh()}})();async function hubLogout(){await fetch("/auth/logout",{method:"POST",credentials:"same-origin"});location.reload()}</script>'''
     return HTMLResponse(_DASHBOARD_HTML.replace("</body>", gate + "</body>"), headers={"Cache-Control": "no-store"})
 
 
@@ -1956,19 +1964,40 @@ async def api_traffic(req: Request, limit: int = 60) -> dict[str, Any]:
 @app.get("/api/qr")
 async def api_qr(req: Request, origin: str = "") -> HTMLResponse:
     _check_api_key(req)
-    if not HUB_API_KEY:
-        raise HTTPException(status_code=400, detail="HUB_API_KEY is not set on the server")
-    base = (origin or "").strip().rstrip("/")
-    if not (base.startswith("http://") or base.startswith("https://")):
-        base = f"{req.url.scheme}://{req.headers.get('host', 'localhost:8765')}"
-    from urllib.parse import quote
-    target = f"{base}/?key={quote(HUB_API_KEY, safe='')}"
+    if not _AUTH_STATE:
+        raise HTTPException(status_code=409, detail="Create the administrator account before pairing")
+    base = str(req.base_url).rstrip('/')
+    if origin and origin.rstrip('/') != base:
+        raise HTTPException(status_code=400, detail="Pairing origin must match this Hub")
     try:
         import segno
     except ImportError:
         raise HTTPException(status_code=501, detail="segno is not installed")
+    now = time.time()
+    for key, expiry in list(_PAIR_TOKENS.items()):
+        if expiry <= now:
+            _PAIR_TOKENS.pop(key, None)
+    while len(_PAIR_TOKENS) >= 64:
+        _PAIR_TOKENS.pop(next(iter(_PAIR_TOKENS)))
+    token = secrets.token_urlsafe(32)
+    _PAIR_TOKENS[token] = now + _PAIR_TTL_S
+    target = f'{base}/#pair={token}'
     svg = segno.make(target, error="m").svg_inline(scale=5, border=2, dark="#05080a", light="#8dffc0")
-    return HTMLResponse(svg, media_type="image/svg+xml")
+    return HTMLResponse(svg, media_type="image/svg+xml", headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'})
+
+
+@app.post('/auth/pair/consume')
+async def consume_pair(req: Request) -> JSONResponse:
+    body = await _read_auth_body(req)
+    ip = req.client.host if req.client else 'unknown'
+    if _auth_limited(ip):
+        raise HTTPException(status_code=429, detail='Too many attempts')
+    token = body.get('token')
+    expiry = _PAIR_TOKENS.pop(token, 0) if isinstance(token, str) and len(token) <= 128 else 0
+    if not _AUTH_STATE or expiry <= time.time():
+        _auth_fail(ip)
+        raise HTTPException(status_code=401, detail='Pairing expired or already used')
+    return _issue_session(_AUTH_STATE['user'], secure=req.url.scheme == 'https')
 
 
 @app.get("/api/stats")
