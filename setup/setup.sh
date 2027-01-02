@@ -4,6 +4,28 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR/.."
 
+# Update only an explicitly named Mac's SlickHub LaunchAgent, never its engines.
+if [[ "${1:-}" == "--remote-update" ]]; then
+  TARGET="${2:-}"
+  [[ "$TARGET" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$ ]] || {
+    echo 'Use a plain user@host SSH target; options and shell text are not accepted.' >&2
+    exit 2
+  }
+  exec ssh -o BatchMode=yes -o ConnectTimeout=10 "$TARGET" '
+    set -eu
+    [ "$(uname -s)" = Darwin ] || { echo "Remote headless update requires macOS." >&2; exit 1; }
+    export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+    cd "$HOME/slickhub"
+    git diff --quiet && git diff --cached --quiet || { echo "Remote checkout has local edits; refusing update." >&2; exit 1; }
+    git pull --rebase
+    uv sync --locked
+    service="gui/$(id -u)/com.utopick.slickhub.headless"
+    launchctl print "$service" >/dev/null
+    launchctl kickstart -k "$service"
+    echo "SlickHub LaunchAgent updated; no engine process was targeted."
+  '
+fi
+
 UNAME_S="$(uname -s 2>/dev/null || echo unknown)"
 case "$UNAME_S" in
   Linux*)               HOST_OS="linux" ;;
