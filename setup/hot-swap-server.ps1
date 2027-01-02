@@ -17,7 +17,6 @@ function Start-DetachedSidecar([string]$Executable, [string]$WorkingDir) {
     if (-not $env:HUB_DATA_DIR) { $environment += 'HUB_DATA_DIR=' + (Join-Path $env:APPDATA 'SlickHub') }
     $startup = New-CimInstance -ClassName Win32_ProcessStartup -Namespace root/cimv2 -ClientOnly -Property @{
         ShowWindow = [uint16]0
-        CreateFlags = [uint32]0x08000000
         EnvironmentVariables = [string[]]$environment
     }
     $created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{

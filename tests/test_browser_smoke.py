@@ -63,7 +63,7 @@ async def exercise(debug_port: int, hub_port: int):
         await rpc('Runtime.enable')
         await rpc('Page.enable')
         await rpc('Page.navigate', {'url': f'http://127.0.0.1:{hub_port}/'})
-        await until('!!document.getElementById("gsigil") && !!document.getElementById("gsigil").src && document.getElementById("gsigil").complete')
+        await until('!!document.getElementById("gsigil") && !!document.getElementById("gsigil").src && document.getElementById("gsigil").complete && !document.getElementById("gb").disabled && !!document.getElementById("gateform").onsubmit')
         assert await js('/challenge|reto/i.test(document.getElementById("gsigil").alt)')
         # A dashboard refresh while anonymous must not change first-run setup to login.
         await js('refresh()')
@@ -96,11 +96,11 @@ async def exercise(debug_port: int, hub_port: int):
         })()''')
         # Reload into an existing session, then emulate expiry by removing its cookie.
         await rpc('Page.reload')
-        await until('!!window.showAuthGate && document.getElementById("gate").style.display === "none"')
+        await until('!!window.showAuthGate && document.getElementById("gate").style.display === "none" && !!document.getElementById("gateform").onsubmit && !document.getElementById("gb").disabled')
         await rpc('Network.clearBrowserCookies')
         await js('refresh()')
         await until('document.getElementById("gate").style.display !== "none"')
-        await until('!!document.getElementById("gsigil") && !!document.getElementById("gsigil").src && document.getElementById("gsigil").complete')
+        await until('!!document.getElementById("gsigil") && !!document.getElementById("gsigil").src && document.getElementById("gsigil").complete && !document.getElementById("gb").disabled')
         await js('''document.getElementById('gu').value='browser-test';
             document.getElementById('gp').value='browser-test-password';
             document.getElementById('gc').value='AX47';
