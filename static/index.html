@@ -1036,6 +1036,7 @@
         <button class="navtab" data-tab="traffic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg><span data-i18n="nav.traffic">Monitor</span></button>
         <button class="navtab" data-tab="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg><span data-i18n="nav.history">Historial</span></button>
         <button class="navtab" data-tab="bench"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg><span data-i18n="nav.bench">Benchmark &amp; Agentes</span></button>
+        <button class="navtab" data-tab="hermes-web"><span data-i18n="nav.hermes_web">Hermes Web</span></button>
         <button class="navtab" data-tab="gpu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="8" cy="12" r="2.5"/><circle cx="16" cy="12" r="2.5"/><path d="M6 18v2M10 18v2M14 18v2M18 18v2"/></svg><span data-i18n="nav.gpu">GPU</span></button>
         <button class="navtab" data-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span data-i18n="nav.settings">Ajustes</span></button>
       </nav>
@@ -1043,6 +1044,18 @@
   </header>
 
   <main>
+    <section class="page" id="page-hermes-web" style="grid-template-rows:auto minmax(0,1fr)">
+      <div class="card" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px">
+        <label for="hermesWebHost" data-i18n="hermes_web.host">Hermes address</label>
+        <input id="hermesWebHost" type="url" inputmode="url" style="flex:1;min-width:220px" placeholder="http://127.0.0.1:9120" />
+        <button class="sm" id="hermesWebApply" data-i18n="hermes_web.apply">Connect</button>
+        <button class="sm" id="hermesWebOpen" data-i18n="hermes_web.open">Open in browser</button>
+      </div>
+      <div class="card" style="min-height:0;position:relative;padding:0;overflow:hidden">
+        <div id="hermesWebNotice" role="status" style="display:none;padding:12px;color:var(--text-sec);background:var(--bg-raised)"></div>
+        <iframe id="hermesWebFrame" title="Hermes Webapp" referrerpolicy="no-referrer" style="width:100%;height:100%;min-height:360px;border:0;background:#fff" allow="clipboard-read; clipboard-write"></iframe>
+      </div>
+    </section>
     <!-- ================= TAB 1 · PANEL DE CONTROL ================= -->
     <section class="page active" id="page-panel">
       <!-- Columna izquierda: Hardware & Memoria -->
@@ -1766,6 +1779,8 @@
                 </div>
               </div>
               <label style="margin-top:8px;font-size:12px"><input type="checkbox" id="swHubTls" /><span data-i18n="settings.swmode_hub_tls"> Usar TLS (wss://)</span></label>
+              <label style="display:block;margin-top:10px;font-size:12px"><input type="checkbox" id="centralHubInferenceEnabled" checked /><span data-i18n="settings.remote_inference_enabled"> Accept remote inference</span></label>
+              <div class="muted" style="font-size:11px;margin-top:4px" data-i18n="settings.remote_inference_note">Remote tasks are limited to text or structured JSON responses; this switch blocks remote inference requests.</div>
               <div class="muted" style="font-size:11px;margin-top:6px" data-i18n="settings.swmode_branch_note">En modo Hub central este equipo actúa como nodo rama (solo socket saliente) y oculta las tabs gestionadas por el Hub (Swarm y Monitor).</div>
             </div>
             <div class="row" style="margin-top:10px;gap:8px;align-items:center">
@@ -5993,6 +6008,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
           if ($('swHubHost')) $('swHubHost').value = parsed.host;
           if ($('swHubPort')) $('swHubPort').value = parsed.port;
           if ($('swHubTls')) $('swHubTls').checked = parsed.tls;
+          if ($('centralHubInferenceEnabled')) $('centralHubInferenceEnabled').checked = d.central_hub_inference_enabled !== false;
           _renderSwarmModeUi(d.swarm_mode || 'adhoc');
         }
         const hp = $('swarmHdrPill'), hd = $('swarmHdrDot'), ht = $('swarmHdrTxt');
@@ -6028,7 +6044,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
     if ($('btnSwSwarm')) $('btnSwSwarm').addEventListener('click', () => { _swModeDirty = true; _renderSwarmModeUi(_swModeVal === 'standalone' ? 'adhoc' : _swModeVal); });
     if ($('btnSwAdhoc')) $('btnSwAdhoc').addEventListener('click', () => { _swModeDirty = true; _renderSwarmModeUi('adhoc'); });
     if ($('btnSwHub')) $('btnSwHub').addEventListener('click', () => { _swModeDirty = true; _renderSwarmModeUi('hub'); });
-    ['swHubHost', 'swHubPort', 'swHubTls', 'swHubToken'].forEach(id => {
+    ['swHubHost', 'swHubPort', 'swHubTls', 'swHubToken', 'centralHubInferenceEnabled'].forEach(id => {
       const el = $(id);
       if (!el) return;
       el.addEventListener('input', () => { _swModeDirty = true; });
@@ -6040,6 +6056,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         const body = {
           swarm_mode: _swModeVal,
           central_hub_url: url,
+          central_hub_inference_enabled: !!$('centralHubInferenceEnabled')?.checked,
         };
         const tok = ($('swHubToken')?.value || '').trim();
         if (tok) body.central_hub_token = tok;
@@ -9127,5 +9144,49 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
 
         init();
       </script>
+  <script>
+    (() => {
+      const frame = document.getElementById('hermesWebFrame');
+      const input = document.getElementById('hermesWebHost');
+      const notice = document.getElementById('hermesWebNotice');
+      const key = 'slickhub_hermes_web_url';
+      let loadTimer;
+      function showNotice(message) {
+        notice.textContent = message;
+        notice.style.display = 'block';
+      }
+      function connect(url) {
+        let parsed;
+        try { parsed = new URL(url); } catch { showNotice('Enter a valid HTTP(S) address.'); return; }
+        if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+          showNotice('Only HTTP(S) addresses without embedded credentials are allowed.'); return;
+        }
+        if (location.protocol === 'https:' && parsed.protocol === 'http:') {
+          showNotice(document.documentElement.lang === 'es'
+            ? 'El contenido HTTP de Hermes puede estar bloqueado en esta página segura. Usa Abrir en navegador o configura HTTPS.'
+            : 'HTTP Hermes content may be blocked on this secure page. Use Open in browser or configure HTTPS.');
+        } else {
+          notice.style.display = 'none';
+        }
+        localStorage.setItem(key, parsed.href);
+        input.value = parsed.href;
+        document.getElementById('hermesWebOpen').onclick = () => window.open(parsed.href, '_blank', 'noopener,noreferrer');
+        frame.src = parsed.href;
+        clearTimeout(loadTimer);
+        loadTimer = setTimeout(() => showNotice(document.documentElement.lang === 'es'
+          ? 'La app integrada no confirmó la carga; puede estar bloqueado el iframe. Usa Abrir en navegador.'
+          : 'The embedded app did not confirm loading; framing may be blocked. Use Open in browser.'), 7000);
+      }
+      frame.addEventListener('load', () => clearTimeout(loadTimer));
+      document.getElementById('hermesWebApply').addEventListener('click', () => connect(input.value.trim()));
+      fetch('/api/swarm/mode').then(r => r.ok ? r.json() : null).then(mode => {
+        let defaultUrl = 'http://127.0.0.1:9120/';
+        if (mode?.swarm_mode === 'hub' && mode.central_hub_url) {
+          try { const h = new URL(mode.central_hub_url); defaultUrl = `${h.protocol === 'wss:' ? 'https:' : 'http:'}//${h.host}:9120/`; } catch {}
+        }
+        connect(localStorage.getItem(key) || defaultUrl);
+      }).catch(() => connect(localStorage.getItem(key) || 'http://127.0.0.1:9120/'));
+    })();
+  </script>
 </body>
 </html>

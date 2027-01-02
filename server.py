@@ -163,6 +163,7 @@ def load_config() -> dict[str, Any]:
         "pirateface_max_download_mbs": 0,
         "max_concurrent_downloads": 2,
         "hub_host": "127.0.0.1",
+        "central_hub_inference_enabled": True,
         "hub_port": 8765,
         "basalt_port": 8080,
     }
@@ -3949,6 +3950,7 @@ def _get_swarm_mode_cfg(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
         "swarm_mode": mode,
         "central_hub_url": str(c.get("central_hub_url") or "").strip(),
         "central_hub_token": str(c.get("central_hub_token") or "").strip(),
+        "central_hub_inference_enabled": bool(c.get("central_hub_inference_enabled", True)),
     }
 
 
@@ -4018,6 +4020,7 @@ async def get_swarm_mode() -> dict[str, Any]:
         "swarm_mode": sm["swarm_mode"],
         "central_hub_url": sm["central_hub_url"],
         "has_token": bool(sm["central_hub_token"]),
+        "central_hub_inference_enabled": sm["central_hub_inference_enabled"],
         "branch_mode": sm["swarm_mode"] == "hub",
         **_CENTRAL_HUB_CLIENT.snapshot(),
     }
@@ -4039,6 +4042,10 @@ async def set_swarm_mode(req: Request) -> dict[str, Any]:
         cfg["central_hub_url"] = str(body.get("central_hub_url") or "").strip()
     if "central_hub_token" in body and body.get("central_hub_token") is not None:
         cfg["central_hub_token"] = str(body.get("central_hub_token") or "").strip()
+    if "central_hub_inference_enabled" in body:
+        if not isinstance(body["central_hub_inference_enabled"], bool):
+            raise HTTPException(status_code=400, detail="central_hub_inference_enabled debe ser booleano.")
+        cfg["central_hub_inference_enabled"] = body["central_hub_inference_enabled"]
     save_config(cfg)
     _CENTRAL_HUB_CLIENT.restart()
     return {
@@ -4046,6 +4053,7 @@ async def set_swarm_mode(req: Request) -> dict[str, Any]:
         "swarm_mode": mode,
         "central_hub_url": cfg.get("central_hub_url", ""),
         "has_token": bool(cfg.get("central_hub_token")),
+        "central_hub_inference_enabled": bool(cfg.get("central_hub_inference_enabled", True)),
         "branch_mode": mode == "hub",
         **_CENTRAL_HUB_CLIENT.snapshot(),
     }

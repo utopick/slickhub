@@ -1012,7 +1012,14 @@
     "missing_install_title": "Install {label} from the Engines tab",
     "missing_install": "Missing {label}"
   },
+  "hermes_web": {
+    "host": "Hermes Webapp address",
+    "apply": "Connect",
+    "open": "Open in browser",
+    "blocked": "The embedded app did not confirm loading. Hermes may block framing with CSP or X-Frame-Options, or HTTP content may be blocked on this secure page. Use Open in browser and check the Hermes server settings."
+  },
   "nav": {
+    "hermes_web": "Hermes Web",
     "bench": "Benchmark & agents",
     "cpu_pill": "CPU: --",
     "dashboard": "Control Panel",
@@ -1079,6 +1086,8 @@
     "routes_btn": "Global paths & config.json ›"
   },
   "settings": {
+    "remote_inference_enabled": "Accept remote inference",
+    "remote_inference_note": "Remote tasks are limited to text or structured JSON responses; this switch blocks remote inference requests.",
     "autostart_updated": "Autostart updated",
     "browse": "Browse…",
     "cancel_shutdown": "Cancel shutdown",

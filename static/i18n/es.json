@@ -1012,7 +1012,14 @@
     "missing_install_title": "Instala {label} desde la pestaña Motores",
     "missing_install": "Falta {label}"
   },
+  "hermes_web": {
+    "host": "Dirección de Hermes Webapp",
+    "apply": "Conectar",
+    "open": "Abrir en navegador",
+    "blocked": "La app integrada no confirmó la carga. Hermes puede bloquear el iframe mediante CSP o X-Frame-Options, o el contenido HTTP puede estar bloqueado en esta página segura. Usa Abrir en navegador y revisa la configuración del servidor Hermes."
+  },
   "nav": {
+    "hermes_web": "Hermes Web",
     "bench": "Benchmark y agentes",
     "cpu_pill": "CPU: --",
     "dashboard": "Panel de Control",
@@ -1079,6 +1086,8 @@
     "routes_btn": "Rutas globales y config.json ›"
   },
   "settings": {
+    "remote_inference_enabled": "Aceptar inferencia remota",
+    "remote_inference_note": "Las tareas remotas solo devuelven texto o JSON estructurado; este interruptor bloquea las solicitudes de inferencia remota.",
     "autostart_updated": "Inicio automático actualizado",
     "browse": "Elegir…",
     "cancel_shutdown": "Cancelar apagado",
