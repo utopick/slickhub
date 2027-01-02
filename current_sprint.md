@@ -40,17 +40,19 @@ Resumen actualizado de lo completado y lo pendiente entre **Sprint 2** y **Sprin
   - Conexión MCP nativa de Hermes/Pi y herramienta `swarm_review` con instrucciones de revisión de solo lectura, límites de entrada y separación opcional autor/reviewer; el resultado es consultivo y no publica ni ejecuta código.
   - `/mcp` expone `swarm_list_models`, `swarm_ask` y `swarm_review`; la sincronización conserva las cabeceras de autenticación existentes.
   - Flujo ES/EN en `docs/reviewer.md`; verificado con `tests/test_swarm_mcp.py` y los tests del Hub.
-- [ ] **Bootstrap automático de Webapp para instalaciones limpias de `hermes-central`**
-  - Preconfigurar `webapp.enabled: true` (`:9120`) y `dashboard.basic_auth` en el primer arranque cuando no se migra un `config.yaml` existente.
-- [ ] **Gestión remota de nodos headless (2× Mac mini M4)**
-  - Automatización `launchd`, `pmset` (WoL / `autorestart`) y actualización remota por SSH (`setup/setup.sh`).
+- [x] **Bootstrap automático de Webapp para instalaciones limpias de `hermes-central`**
+  - Entry point con API nativa de Hermes: Webapp `:9120`, plugin de auth, hash scrypt, secreto de sesión, proveedor y MCP autenticado; no reemplaza configuraciones migradas.
+  - Sin credenciales explícitas genera una contraseña en un archivo privado, nunca en logs. Verificado contra la imagen Hermes instalada en un contenedor temporal sin red y con tests de primer arranque/migración.
+- [x] **Gestión remota de nodos headless (2× Mac mini M4)**
+  - `setup/setup.sh` genera/activa el LaunchAgent y ofrece `--enable-wake` explícito para `pmset autorestart/womp`, además de preparar SSH sin reemplazar claves.
+  - `--remote-update user@host` valida el destino, actualiza el repo sin pisar cambios locales y reinicia únicamente el LaunchAgent de SlickHub. Tests con SSH simulado; no se han cambiado ajustes de energía ni servicios de los Macs reales.
 - [ ] **Asistente guiado paso a paso (objetivo: "chaval de 12 años")**
   - 4 pantallas simples con barra persistente de recursos del equipo:
     1. Escaneo del equipo (GPU/VRAM, RAM, disco).
     2. Elección de perfil (**Velocidad / Equilibrio / Precisión**) con recomendación automática.
     3. Descarga guiada + preparación del motor.
     4. Lanzar y probar con chat rápido integrado.
-- [ ] **Script interactivo todo-en-uno de despliegue (`deploy.sh`)**
+- [x] **Script interactivo todo-en-uno de despliegue (`deploy.sh`)**
   - Menú de usuario en terminal para:
     - Despliegue limpio desde cero (Hub Central + opción de Hermes Central + `.env` automático + Webapp y auth).
     - Migración guiada desde un Hermes local (Windows / macOS / Linux).
@@ -72,5 +74,6 @@ Resumen actualizado de lo completado y lo pendiente entre **Sprint 2** y **Sprin
 - [ ] **Toggle Modo Sencillo / Modo Avanzado** (apoyado en el asistente guiado).
 - [ ] **Servicio de Scouting automático** (HuggingFace + Reddit) filtrado por hardware con caché local.
 - [ ] **Carga rápida (Quick Load)** en 1 clic: sugerencia → descarga → arranque → sync Hermes/Pi.
-- [ ] **Auto-updater firmado de Tauri (`tauri-plugin-updater`)**
-  - Configurar `TAURI_SIGNING_PRIVATE_KEY` en GitHub Secrets + clave pública en `src-tauri/tauri.conf.json` y activar el plugin en `src-tauri/src/main.rs` para actualizar sin pasar por NSIS.
+- [x] **Auto-updater firmado de Tauri (`tauri-plugin-updater`)**
+  - Plugin y menú habilitados solo en builds firmadas; CI deriva la clave pública desde `TAURI_SIGNING_PRIVATE_KEY`, genera artefactos/manifest y rechaza secretos inválidos sin degradar a actualizaciones sin firma.
+  - Esqueleto y prueba local de firma/verificación listos. Único requisito externo: añadir la clave privada de publicación a GitHub Secrets (y su contraseña si la clave está cifrada); la primera release firmada real todavía necesita publicarse. Ver `docs/updater.md`.
