@@ -524,12 +524,12 @@ _DASHBOARD_HTML = """<!doctype html>
   </div>
 </header>
 <nav class="tabs">
-  <button class="tab active" data-htab="swarm" onclick="setTab('swarm')"><span class="tidx">[01]</span><span id="tabSwarm">Swarm Map</span><span class="tled">●</span></button>
-  <button class="tab" data-htab="traffic" onclick="setTab('traffic')"><span class="tidx">[02]</span><span id="tabTraffic">Traffic Monitor</span><span class="tled">●</span></button>
-  <button class="tab" data-htab="nodes" onclick="setTab('nodes')"><span class="tidx">[03]</span><span id="tabNodes">Nodes &amp; Network</span><span class="tled">●</span></button>
-  <button class="tab" data-htab="mcp" onclick="setTab('mcp')"><span class="tidx">[04]</span><span id="tabMcp">MCP</span><span class="tled">●</span></button>
-  <button class="tab" data-htab="security" onclick="setTab('security')"><span class="tidx">[05]</span><span id="tabSecurity">Flags &amp; Audit</span><span class="tled">●</span></button>
-  <button class="tab" data-htab="stats" onclick="setTab('stats')"><span class="tidx">[06]</span><span id="tabStats">Stats</span><span class="tled">●</span></button>
+  <button class="tab active" data-htab="stats" onclick="setTab('stats')"><span class="tidx">[01]</span><span id="tabStats">Stats</span><span class="tled">●</span></button>
+  <button class="tab" data-htab="swarm" onclick="setTab('swarm')"><span class="tidx">[02]</span><span id="tabSwarm">Swarm Map</span><span class="tled">●</span></button>
+  <button class="tab" data-htab="traffic" onclick="setTab('traffic')"><span class="tidx">[03]</span><span id="tabTraffic">Traffic Monitor</span><span class="tled">●</span></button>
+  <button class="tab" data-htab="nodes" onclick="setTab('nodes')"><span class="tidx">[04]</span><span id="tabNodes">Nodes &amp; Network</span><span class="tled">●</span></button>
+  <button class="tab" data-htab="mcp" onclick="setTab('mcp')"><span class="tidx">[05]</span><span id="tabMcp">MCP</span><span class="tled">●</span></button>
+  <button class="tab" data-htab="security" onclick="setTab('security')"><span class="tidx">[06]</span><span id="tabSecurity">Flags &amp; Audit</span><span class="tled">●</span></button>
 </nav>
 <div class="wrap">
   <div class="err-box" id="errBox"></div>
@@ -562,7 +562,7 @@ _DASHBOARD_HTML = """<!doctype html>
     </div>
   </div>
 
-  <div class="pane active" id="hpane-swarm">
+  <div class="pane" id="hpane-swarm">
     <div class="split">
       <div class="card">
         <div class="card-title"><span id="lblHexTitle">Swarm hexagonal map</span><span class="badge ok" id="hexBadge">LIVE</span></div>
@@ -586,6 +586,7 @@ _DASHBOARD_HTML = """<!doctype html>
             <input id="qtPrompt" type="text" value="Reply with: SWARM OK" style="flex:1;min-width:0" />
             <button class="ok" onclick="runSwarmQuickTest()" id="btnQtRun">Run</button>
             <button onclick="runSwarmMeshTest('qtOut')" id="btnQtMesh" title="Dialog across all online nodes">Mesh</button>
+            <button onclick="openSwarmTestModal()" id="btnQtModal" title="Open full Swarm test modal">Modal</button>
           </div>
           <pre class="mono" id="qtOut" style="margin:0;background:var(--deep);border:1px solid var(--border);padding:7px 9px;font-size:10.5px;max-height:92px;overflow:auto;white-space:pre-wrap;color:var(--muted)">--</pre>
         </div>
@@ -656,7 +657,7 @@ _DASHBOARD_HTML = """<!doctype html>
     </div>
   </div>
 
-  <div class="pane" id="hpane-stats">
+  <div class="pane active" id="hpane-stats">
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:stretch;min-height:0" id="wyTopGrid">
       <div class="card" style="justify-content:space-between">
         <div class="card-title"><span id="lblWyCond">MU-TH-UR 6000 // SWARM STATUS</span><span class="badge ok" id="wyCondBadge">NOMINAL</span></div>
@@ -708,6 +709,21 @@ _DASHBOARD_HTML = """<!doctype html>
         <svg id="wyMiniNetSvg" viewBox="0 0 600 175" style="width:100%;height:100%;min-height:150px;display:block;background:var(--deep);border:1px solid var(--border)"></svg>
       </div>
     </div>
+  </div>
+</div>
+<div id="swarmTestModal" style="display:none;position:fixed;inset:0;z-index:120;background:rgba(0,0,0,0.72);align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)closeSwarmTestModal()">
+  <div class="card" style="width:min(760px,96vw);max-height:86vh;display:grid;gap:10px;border-color:var(--cy);box-shadow:0 0 28px color-mix(in srgb,var(--cy) 22%,transparent)">
+    <div class="card-title">
+      <span>SWARM TEST CONSOLE // DIRECT &amp; INTERNODE MESH</span>
+      <button class="danger" onclick="closeSwarmTestModal()">CLOSE [ESC]</button>
+    </div>
+    <div class="row" style="flex-wrap:wrap">
+      <select id="qtModalModel" style="flex:1;min-width:220px"></select>
+      <button class="ok" onclick="runSwarmQuickTest('qtModalOut','qtModalModel','qtModalPrompt')">Direct Test (1 Node)</button>
+      <button onclick="runSwarmMeshTest('qtModalOut')">Mesh Dialog (All Nodes)</button>
+    </div>
+    <input id="qtModalPrompt" type="text" value="Reply with: SWARM OK" style="width:100%" />
+    <pre class="mono" id="qtModalOut" style="margin:0;background:var(--deep);border:1px solid var(--border);padding:10px;font-size:11.5px;min-height:220px;max-height:48vh;overflow:auto;white-space:pre-wrap;color:var(--muted)">Ready. Choose Direct Test or Mesh Dialog.</pre>
   </div>
 </div>
 <script>
@@ -956,13 +972,15 @@ _DASHBOARD_HTML = """<!doctype html>
       led('mcp', 'led-ok');
       // Populate Quick Test model selector without losing selection
       const qtSel = document.getElementById('qtModel');
-      if (qtSel) {
-        const prev = qtSel.value;
-        qtSel.innerHTML = smList.length
+      const qtMSel = document.getElementById('qtModalModel');
+      [qtSel, qtMSel].forEach(sel => {
+        if (!sel) return;
+        const prev = sel.value;
+        sel.innerHTML = smList.length
           ? smList.map(m => `<option value="${esc(m.id)}">${esc(m.id)}</option>`).join('')
           : '<option value="">-- no models online --</option>';
-        if (prev && smList.some(m => m.id === prev)) qtSel.value = prev;
-      }
+        if (prev && smList.some(m => m.id === prev)) sel.value = prev;
+      });
       // Update Stats tab (Weyland-Yutani telemetry)
       const trEvts = td.events || [];
       const nAllow = trEvts.filter(e => e.action === 'allow').length;
@@ -1148,10 +1166,19 @@ _DASHBOARD_HTML = """<!doctype html>
     btn.textContent = t().mcp_copied;
     setTimeout(() => { btn.textContent = t().mcp_copy; }, 1400);
   }
-  async function runSwarmQuickTest(outId) {
+  function openSwarmTestModal() {
+    const m = document.getElementById('swarmTestModal');
+    if (m) m.style.display = 'flex';
+  }
+  function closeSwarmTestModal() {
+    const m = document.getElementById('swarmTestModal');
+    if (m) m.style.display = 'none';
+  }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSwarmTestModal(); });
+  async function runSwarmQuickTest(outId, modelId, promptId) {
     const out = document.getElementById(outId || 'qtOut');
-    const model = (document.getElementById('qtModel')?.value || '').trim();
-    const prompt = (document.getElementById('qtPrompt')?.value || 'Reply with: SWARM OK').trim();
+    const model = (document.getElementById(modelId || 'qtModel')?.value || '').trim();
+    const prompt = (document.getElementById(promptId || 'qtPrompt')?.value || 'Reply with: SWARM OK').trim();
     if (!model) { out.style.color = 'var(--amber)'; out.textContent = 'No online model selected.'; return; }
     out.style.color = 'var(--cy)';
     out.textContent = `Testing ${model}...`;
