@@ -17,6 +17,11 @@ class HotSwapTests(unittest.TestCase):
             self.assertIn(flag, script)
         self.assertIn('run_server.py', script)
 
+    def test_repo_root_is_resolved_after_parameter_binding(self):
+        script = (ROOT / 'setup/hot-swap-server.ps1').read_text()
+        self.assertIn("[string]$RepoRoot = '',", script)
+        self.assertIn('$RepoRoot = Split-Path -Parent $PSScriptRoot', script)
+
     def test_hot_swap_is_path_scoped_and_checks_wizza(self):
         script = (ROOT / 'setup/hot-swap-server.ps1').read_text()
         self.assertIn("$_.Name -eq 'slickhub-server.exe'", script)

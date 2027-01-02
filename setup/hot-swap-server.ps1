@@ -1,7 +1,7 @@
 # Rebuild and replace only SlickHub's Python sidecar. Wizza is never stopped.
 [CmdletBinding()]
 param(
-    [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot),
+    [string]$RepoRoot = '',
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'SlickHub'),
     [int]$Port = 8765,
     [switch]$BuildOnly,
@@ -9,6 +9,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
+    $RepoRoot = Split-Path -Parent $PSScriptRoot
+}
 
 function Start-DetachedSidecar([string]$Executable, [string]$WorkingDir) {
     # Start-Process children are killed with a Windows OpenSSH session's job.
