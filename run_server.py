@@ -10,11 +10,31 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import platform
 import socket
 import subprocess
+import sys
 import threading
 import webbrowser
 from pathlib import Path
+
+
+def _default_data_dir() -> Path:
+    """Persistent user data directory when running as a frozen PyInstaller binary."""
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+        return Path(base) / "SlickHub"
+    if platform.system() == "Darwin":
+        return Path.home() / "Library" / "Application Support" / "SlickHub"
+    xdg = os.environ.get("XDG_DATA_HOME")
+    return (Path(xdg) if xdg else Path.home() / ".local" / "share") / "slickhub"
+
+
+if getattr(sys, "frozen", False) and not os.environ.get("HUB_DATA_DIR"):
+    _data_dir = _default_data_dir()
+    (_data_dir / "config").mkdir(parents=True, exist_ok=True)
+    (_data_dir / "db").mkdir(parents=True, exist_ok=True)
+    os.environ["HUB_DATA_DIR"] = str(_data_dir)
 
 # Evita que nvidia-smi / powershell / cmd abran ventanas negras flash al correr
 # como sidecar compilado con PyInstaller --noconsole en Windows.
@@ -38,7 +58,8 @@ if os.name == "nt" and not getattr(subprocess.Popen, "_slickhub_no_window", Fals
 from core.adapters.os._posix import ALLOWED_HUB_HOSTS, normalize_hub_host
 
 BASE_DIR = Path(__file__).resolve().parent
-CONFIG_PATH = BASE_DIR / "config" / "config.json"
+DATA_DIR = Path(os.environ.get("HUB_DATA_DIR") or BASE_DIR).expanduser()
+CONFIG_PATH = DATA_DIR / "config" / "config.json"
 
 
 def _load_network_defaults() -> tuple[str, int]:
