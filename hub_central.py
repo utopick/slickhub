@@ -662,7 +662,7 @@ _DASHBOARD_HTML = """<!doctype html>
       <div class="card" style="justify-content:space-between">
         <div class="card-title"><span id="lblWyCond">MU-TH-UR 6000 // SWARM STATUS</span><span class="badge ok" id="wyCondBadge">NOMINAL</span></div>
         <svg id="wyGaugesSvg" viewBox="0 0 600 185" style="width:100%;flex:1;min-height:155px;display:block"></svg>
-        <div class="row mono" id="wyVramLegend" style="gap:10px;font-size:10px;margin-top:4px;min-height:16px;flex-wrap:wrap"></div>
+        <div class="row mono" id="wyVramLegend" style="justify-content:center;gap:12px;font-size:10.5px;padding:4px 6px;margin-top:2px;border-top:1px dashed var(--border);flex-wrap:wrap"></div>
       </div>
       <div class="card">
         <div class="card-title"><span id="lblStBarTitle">SIGNAL TELEMETRY // ALLOW · FLAG · BLOCK</span><span class="mono muted" id="stBarMeta" style="font-size:10.5px">hub_history.db</span></div>
@@ -1303,13 +1303,17 @@ _DASHBOARD_HTML = """<!doctype html>
       const len = Math.max(0, frac * COut);
       const col = pal[idx % pal.length];
       if (len > 0.5) {
-        vSvg += `<circle cx="${vx}" cy="${vy}" r="${rOut}" fill="none" stroke="${col}" stroke-width="6" stroke-dasharray="${len.toFixed(1)} ${COut.toFixed(1)}" stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 ${vx} ${vy})" style="cursor:pointer"><title>${esc(n.name)}: ${nu.toFixed(1)} / ${nt.toFixed(1)} GB (${Math.round((nu / nt) * 100)}% local)</title></circle>`;
+        const segLen = Math.max(1, len - (onlineNodes.length > 1 ? 2.5 : 0));
+        const pctLocal = Math.round((nu / nt) * 100);
+        const hoverIn = `onmouseenter="document.getElementById('wyVramMain').textContent='${pctLocal}%';document.getElementById('wyVramSub').textContent='${esc(n.name).slice(0, 12)}';this.setAttribute('stroke-width','9')"`;
+        const hoverOut = `onmouseleave="document.getElementById('wyVramMain').textContent='${Math.round(vramPct)}%';document.getElementById('wyVramSub').textContent='${usedVram.toFixed(1)}/${totalVram.toFixed(0)}G';this.setAttribute('stroke-width','6')"`;
+        vSvg += `<circle cx="${vx}" cy="${vy}" r="${rOut}" fill="none" stroke="${col}" stroke-width="6" stroke-dasharray="${segLen.toFixed(1)} ${COut.toFixed(1)}" stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 ${vx} ${vy})" style="cursor:pointer;transition:stroke-width .15s" ${hoverIn} ${hoverOut}><title>${esc(n.name)}: ${nu.toFixed(1)} / ${nt.toFixed(1)} GB (${pctLocal}% local)</title></circle>`;
         offset += len;
       }
-      legItems.push(`<span style="color:${col}" title="${esc(n.name)}: ${nu.toFixed(1)} / ${nt.toFixed(1)} GB">■ ${esc(n.name)} ${nu.toFixed(1)}/${nt.toFixed(0)}G</span>`);
+      legItems.push(`<span style="color:${col};display:inline-flex;align-items:center;gap:4px" title="${esc(n.name)}: ${nu.toFixed(1)} / ${nt.toFixed(1)} GB"><i style="display:inline-block;width:8px;height:8px;background:${col}"></i>[${idx + 1}] ${esc(n.name)} <b>${nu.toFixed(1)}/${nt.toFixed(0)}G</b></span>`);
     });
-    vSvg += `<text x="${vx}" y="82" text-anchor="middle" fill="${txt}" font-family="var(--mono)" font-size="16" font-weight="600">${totalVram > 0 ? Math.round(vramPct) + '%' : '--'}</text>` +
-            `<text x="${vx}" y="99" text-anchor="middle" fill="${vCol}" font-family="var(--mono)" font-size="8.5">${totalVram > 0 ? `${usedVram.toFixed(1)}/${totalVram.toFixed(0)}G` : 'NO GPU'}</text>` +
+    vSvg += `<text id="wyVramMain" x="${vx}" y="82" text-anchor="middle" fill="${txt}" font-family="var(--mono)" font-size="16" font-weight="600">${totalVram > 0 ? Math.round(vramPct) + '%' : '--'}</text>` +
+            `<text id="wyVramSub" x="${vx}" y="99" text-anchor="middle" fill="${vCol}" font-family="var(--mono)" font-size="8.5">${totalVram > 0 ? `${usedVram.toFixed(1)}/${totalVram.toFixed(0)}G` : 'NO GPU'}</text>` +
             `<text x="${vx}" y="160" text-anchor="middle" fill="${mut}" font-family="var(--mono)" font-size="10" letter-spacing="1.2">VRAM POOL</text>`;
     if (leg) leg.innerHTML = legItems.join('');
     const iCol = intPct < 80 ? amb : fg;
