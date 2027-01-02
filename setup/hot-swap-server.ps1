@@ -4,7 +4,8 @@ param(
     [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot),
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'SlickHub'),
     [int]$Port = 8765,
-    [switch]$BuildOnly
+    [switch]$BuildOnly,
+    [switch]$StartIfStopped
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -47,7 +48,11 @@ try {
         $_.Name -eq 'slickhub-server.exe' -and $_.ExecutablePath -and
         [string]::Equals($_.ExecutablePath, $installed, [StringComparison]::OrdinalIgnoreCase)
     })
-    if ($sidecars.Count -eq 0) { throw 'Cannot identify the installed sidecar process; refusing a blind hot-swap.' }
+    if ($sidecars.Count -eq 0) {
+        if (-not $StartIfStopped) { throw 'The installed sidecar is stopped; use -StartIfStopped to install and start it without stopping any process.' }
+        $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
+        if ($listeners.Count -gt 0) { throw 'The configured port belongs to another process; refusing to replace or stop it.' }
+    }
     foreach ($process in $sidecars) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }
     Start-Sleep -Seconds 2
     try {
