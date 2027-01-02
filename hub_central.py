@@ -311,7 +311,15 @@ _DASHBOARD_HTML = """<!doctype html>
 <html lang="es">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="theme-color" content="#05080a" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="SlickHub" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" type="image/svg+xml" href="/icon.svg" />
+<link rel="apple-touch-icon" href="/icon.svg" />
 <title>SlickHub Central Hub</title>
 <style>
   :root {
@@ -397,9 +405,22 @@ _DASHBOARD_HTML = """<!doctype html>
   .hdr-clock { font-family: var(--mono); font-size: 11px; color: var(--muted); }
   .wrap {
     width: 100%; height: 100%; min-height: 0;
-    padding: 10px clamp(12px, 1.8vw, 24px) 12px;
+    padding: 10px clamp(12px, 1.8vw, 24px) calc(12px + env(safe-area-inset-bottom));
     display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 10px;
     overflow: hidden;
+  }
+  @media (max-width: 640px) {
+    header { padding: calc(10px + env(safe-area-inset-top)) 12px 10px; gap: 8px; }
+    h1 { font-size: 13px; letter-spacing: .12em; }
+    #apiKeyInput { width: 100% !important; flex: 1 1 100%; }
+    header .row { width: 100%; justify-content: space-between; }
+    .tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 8px 10px 0; gap: 5px; }
+    .tab { padding: 9px 8px; font-size: 10.5px; }
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #wyTopGrid, #hpane-stats > div { grid-template-columns: 1fr !important; }
+    .insp-grid { grid-template-columns: 1fr 1fr; }
+    .card { padding: 10px; }
+    button, select, input { min-height: 36px; }
   }
   .wrap:has(.err-box[style*="block"]) { grid-template-rows: auto auto minmax(0, 1fr); }
   @media (max-width: 960px) { .wrap { height: auto; display: grid; grid-template-rows: none; overflow: visible; } }
@@ -1457,6 +1478,9 @@ _DASHBOARD_HTML = """<!doctype html>
   }
   updateClock();
   setInterval(updateClock, 1000);
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
   refresh();
   setInterval(refresh, 2000);
 </script>
@@ -1468,6 +1492,61 @@ _DASHBOARD_HTML = """<!doctype html>
 @app.get("/", response_class=HTMLResponse)
 async def dashboard() -> HTMLResponse:
     return HTMLResponse(_DASHBOARD_HTML)
+
+
+_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" fill="#05080a"/>
+  <polygon points="64,12 110,38 110,90 64,116 18,90 18,38" fill="#0a1114" stroke="#5ef2ff" stroke-width="5"/>
+  <polygon points="64,28 96,46 96,82 64,100 32,82 32,46" fill="none" stroke="#8dffc0" stroke-width="3" stroke-dasharray="6 4"/>
+  <circle cx="64" cy="64" r="14" fill="#05080a" stroke="#ff3d81" stroke-width="4"/>
+  <circle cx="64" cy="64" r="5" fill="#8dffc0"/>
+</svg>"""
+
+_MANIFEST_JSON = {
+    "name": "SlickHub Central Hub",
+    "short_name": "SlickHub",
+    "description": "MAINFRAME CRT control plane for SlickHub Swarm",
+    "start_url": "/",
+    "display": "standalone",
+    "background_color": "#05080a",
+    "theme_color": "#05080a",
+    "orientation": "any",
+    "icons": [
+        {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"},
+    ],
+}
+
+_SW_JS = """const CACHE = 'slickhub-hub-shell-v1';
+const SHELL = ['/icon.svg', '/manifest.webmanifest'];
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(self.clients.claim());
+});
+self.addEventListener('fetch', (e) => {
+  const u = new URL(e.request.url);
+  if (SHELL.includes(u.pathname)) {
+    e.respondWith(caches.match(e.request).then((r) => r || fetch(e.request)));
+    return;
+  }
+});
+"""
+
+
+@app.get("/icon.svg")
+async def pwa_icon() -> HTMLResponse:
+    return HTMLResponse(_ICON_SVG, media_type="image/svg+xml")
+
+
+@app.get("/manifest.webmanifest")
+async def pwa_manifest() -> JSONResponse:
+    return JSONResponse(_MANIFEST_JSON, media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+async def pwa_sw() -> HTMLResponse:
+    return HTMLResponse(_SW_JS, media_type="application/javascript")
 
 
 # ---------------------------------------------------------------------------

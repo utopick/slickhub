@@ -24,6 +24,9 @@ def test_health_dashboard_and_auth() -> None:
     assert r.status_code == 200 and r.json()["ok"] is True
     html = client.get("/")
     assert html.status_code == 200 and "SlickHub Central Hub" in html.text
+    assert client.get("/manifest.webmanifest").status_code == 200
+    assert client.get("/icon.svg").status_code == 200
+    assert client.get("/sw.js").status_code == 200
     assert client.get("/api/nodes").status_code == 401
     assert client.get("/v1/models").status_code == 401
     assert client.get("/api/nodes", headers=AUTH).status_code == 200
