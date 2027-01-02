@@ -904,6 +904,10 @@
         <span class="tel-pill dl" id="pillDl">↓ --</span>
       </div>
       <div class="header-right">
+        <button type="button" class="sm mono" id="swarmHdrPill" onclick="switchTab('settings');switchSettingsCategory('network')" style="display:none;gap:6px;align-items:center" title="Swarm status">
+          <i id="swarmHdrDot" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--mint)"></i>
+          <span id="swarmHdrTxt">Swarm</span>
+        </button>
         <button class="sm" id="btnRescan" title="Reescanear modelos en disco" data-i18n="common.rescan" data-i18n-title="nav.rescan_title">Reescanear</button>
         <button class="sm" id="btnRestartHub" title="Reiniciar el servidor de SlickHub" data-i18n="nav.restart" data-i18n-title="frontends.restart_title">Reiniciar Hub</button>
         <button class="sm mono" id="btnLang" type="button" title="Switch language (EN / ES)">EN</button>
@@ -5850,6 +5854,26 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         if ($('swHubPort') && document.activeElement !== $('swHubPort')) $('swHubPort').value = parsed.port;
         if ($('swHubTls')) $('swHubTls').checked = parsed.tls;
         _renderSwarmModeUi(d.swarm_mode || 'adhoc');
+        const hp = $('swarmHdrPill'), hd = $('swarmHdrDot'), ht = $('swarmHdrTxt');
+        if (hp && hd && ht) {
+          if (d.swarm_mode === 'hub') {
+            hp.style.display = 'inline-flex';
+            const st = d.hub_status || 'disconnected';
+            const col = st === 'connected' ? 'var(--mint)' : ((st === 'pending' || st === 'connecting') ? 'var(--amber)' : 'var(--red)');
+            hd.style.background = col;
+            ht.style.color = col;
+            ht.textContent = st === 'connected' ? 'Swarm' : (st === 'pending' ? 'Pending' : (st === 'connecting' ? 'Connecting…' : 'Hub off'));
+            hp.title = d.central_hub_url ? `Hub: ${d.central_hub_url} (${st})` : `Hub (${st})`;
+          } else if (d.swarm_mode === 'adhoc') {
+            hp.style.display = 'inline-flex';
+            hd.style.background = 'var(--mint)';
+            ht.style.color = 'var(--mint)';
+            ht.textContent = 'Swarm LAN';
+            hp.title = 'Swarm ad-hoc (LAN)';
+          } else {
+            hp.style.display = 'none';
+          }
+        }
         if (d.swarm_mode === 'hub' && $('swModeMsg')) {
           const st = d.hub_status || 'disconnected';
           const err = d.hub_error ? ` · ${d.hub_error}` : '';
@@ -5857,6 +5881,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         }
       } catch (_) {}
     }
+    setInterval(loadSwarmMode, 5000);
 
     if ($('btnSwStandalone')) $('btnSwStandalone').addEventListener('click', () => _renderSwarmModeUi('standalone'));
     if ($('btnSwSwarm')) $('btnSwSwarm').addEventListener('click', () => _renderSwarmModeUi(_swModeVal === 'standalone' ? 'adhoc' : _swModeVal));
