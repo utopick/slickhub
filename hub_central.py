@@ -403,11 +403,12 @@ _DASHBOARD_HTML = """<!doctype html>
   }
   .wrap:has(.err-box[style*="block"]) { grid-template-rows: auto auto minmax(0, 1fr); }
   @media (max-width: 960px) { .wrap { height: auto; display: grid; grid-template-rows: none; overflow: visible; } }
-  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-  @media (max-width: 720px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
-  .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-  .kpi span { display: block; font-size: 10.5px; color: var(--muted); letter-spacing: .12em; text-transform: uppercase; }
-  .kpi b { display: block; font-family: var(--mono); font-size: 18px; color: var(--cy); }
+  .kpis { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; }
+  @media (max-width: 1180px) { .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  @media (max-width: 640px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 10px; display: flex; align-items: baseline; justify-content: space-between; gap: 6px; min-width: 0; }
+  .kpi span { display: block; font-size: 9.5px; color: var(--muted); letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kpi b { display: block; font-family: var(--mono); font-size: 15px; color: var(--cy); white-space: nowrap; }
   [data-theme="classic"] .kpi span { letter-spacing: 0; text-transform: none; }
   [data-theme="classic"] .kpi b { color: var(--text); }
   .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; overflow-x: auto; display: flex; flex-direction: column; min-width: 0; }
@@ -537,6 +538,10 @@ _DASHBOARD_HTML = """<!doctype html>
     <div class="kpi"><span id="lblKPending">Pending</span><b id="kPending" style="color:var(--amber)">0</b></div>
     <div class="kpi"><span id="lblKModels">Models</span><b id="kModels">0</b></div>
     <div class="kpi"><span id="lblKReqs">Requests</span><b id="kReqs">0</b></div>
+    <div class="kpi"><span>Tokens</span><b id="wyTokens">0</b></div>
+    <div class="kpi"><span>Served</span><b id="wyReqs">0</b></div>
+    <div class="kpi"><span>VRAM</span><b id="wyVram">--</b></div>
+    <div class="kpi"><span id="lblStAudit">Audit</span><b id="stAudit">0</b></div>
   </div>
 
   <div class="pane" id="hpane-nodes">
@@ -654,14 +659,8 @@ _DASHBOARD_HTML = """<!doctype html>
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:stretch;min-height:0" id="wyTopGrid">
       <div class="card" style="justify-content:space-between">
         <div class="card-title"><span id="lblWyCond">MU-TH-UR 6000 // SWARM STATUS</span><span class="badge ok" id="wyCondBadge">NOMINAL</span></div>
-        <svg id="wyGaugesSvg" viewBox="0 0 600 185" style="width:100%;height:auto;display:block"></svg>
-        <div class="row mono" id="wyVramLegend" style="gap:10px;font-size:10px;margin-top:4px;min-height:14px"></div>
-        <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:6px">
-          <div class="insp-box"><span>TOTAL TOKENS</span><b id="wyTokens" style="color:var(--cy)">0</b></div>
-          <div class="insp-box"><span>REQS SERVED</span><b id="wyReqs">0</b></div>
-          <div class="insp-box"><span>VRAM POOL</span><b id="wyVram">0 GB</b></div>
-          <div class="insp-box"><span id="lblStAudit">AUDIT</span><b id="stAudit">0</b></div>
-        </div>
+        <svg id="wyGaugesSvg" viewBox="0 0 600 185" style="width:100%;flex:1;min-height:155px;display:block"></svg>
+        <div class="row mono" id="wyVramLegend" style="gap:10px;font-size:10px;margin-top:4px;min-height:16px;flex-wrap:wrap"></div>
       </div>
       <div class="card">
         <div class="card-title"><span id="lblStBarTitle">SIGNAL TELEMETRY // ALLOW · FLAG · BLOCK</span><span class="mono muted" id="stBarMeta" style="font-size:10.5px">hub_history.db</span></div>
