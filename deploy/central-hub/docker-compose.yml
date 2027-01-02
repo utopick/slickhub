@@ -17,10 +17,13 @@ services:
       - hub_data:/app/data
 
   # Opcional: Hermes centralizado apuntando al Hub (sin GPU local)
-  # Levantar con: docker compose --profile hermes up -d
+  # Construye desde el Dockerfile oficial de NousResearch/hermes-agent
+  # Levantar con: docker compose --profile hermes up -d --build
   hermes-central:
     profiles: ["hermes"]
-    image: ${HERMES_IMAGE:-ghcr.io/utopick/hermes-agent:latest}
+    build:
+      context: ${HERMES_REPO:-https://github.com/NousResearch/hermes-agent.git#main}
+      dockerfile: Dockerfile
     container_name: hermes-central
     restart: unless-stopped
     depends_on:
@@ -31,8 +34,7 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
     volumes:
-      - hermes_data:/root/.hermes
+      - ./hermes-data:/root/.hermes
 
 volumes:
   hub_data:
-  hermes_data:
