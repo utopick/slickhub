@@ -290,6 +290,14 @@ def _extract_bearer(header: str | None) -> str:
     return raw
 
 
+def _secure_equal(left: str, right: str) -> bool:
+    """Use byte comparison so valid Unicode passwords do not raise TypeError."""
+    try:
+        return secrets.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
+    except UnicodeEncodeError:
+        return False
+
+
 def _session_ok(req: Request) -> bool:
     token = req.cookies.get("slickhub_session", "")
     exp = _SESSIONS.get(token, 0)
@@ -301,7 +309,7 @@ def _session_ok(req: Request) -> bool:
 
 def _check_api_key(req: Request) -> None:
     tok = _extract_bearer(req.headers.get("authorization"))
-    if HUB_API_KEY and tok and secrets.compare_digest(tok, HUB_API_KEY):
+    if HUB_API_KEY and tok and _secure_equal(tok, HUB_API_KEY):
         return
     if _session_ok(req):
         if req.method not in ("GET", "HEAD", "OPTIONS"):
@@ -314,7 +322,7 @@ def _check_api_key(req: Request) -> None:
 
 def _verify_captcha(body: dict[str, Any]) -> bool:
     saved = _CAPTCHAS.pop(str(body.get("challenge") or ""), None)
-    return bool(saved and saved[1] >= time.time() and secrets.compare_digest(str(body.get("captcha") or "").replace(" ", "").upper(), saved[0]))
+    return bool(saved and saved[1] >= time.time() and _secure_equal(str(body.get("captcha") or "").replace(" ", "").upper(), saved[0]))
 
 
 def _prune_auth_state(now: float | None = None) -> None:
@@ -375,7 +383,11 @@ async def _read_auth_body(req: Request) -> dict[str, Any]:
 
 
 def _password_hash(password: str, salt: bytes) -> bytes:
-    return hashlib.scrypt(password.encode(), salt=salt, n=2**15, r=8, p=1, dklen=32, maxmem=64 * 1024 * 1024)
+    try:
+        encoded = password.encode("utf-8")
+    except UnicodeEncodeError:
+        raise HTTPException(400, "Invalid password encoding")
+    return hashlib.scrypt(encoded, salt=salt, n=2**15, r=8, p=1, dklen=32, maxmem=64 * 1024 * 1024)
 
 
 def _issue_session(user: str, *, secure: bool = False) -> JSONResponse:
@@ -392,11 +404,11 @@ def _issue_session(user: str, *, secure: bool = False) -> JSONResponse:
 def _is_valid_node_token(node_id: str, token: str) -> bool:
     if not token:
         return False
-    if HUB_NODE_TOKEN and secrets.compare_digest(token, HUB_NODE_TOKEN):
+    if HUB_NODE_TOKEN and _secure_equal(token, HUB_NODE_TOKEN):
         return True
     rec = _approved.get(node_id)
     if rec and rec.get("token"):
-        return secrets.compare_digest(token, str(rec["token"]))
+        return _secure_equal(token, str(rec["token"]))
     return False
 
 
@@ -1665,7 +1677,7 @@ async def auth_setup(req: Request) -> JSONResponse:
             raise HTTPException(409, "Hub is already configured")
         if HUB_API_KEY:
             bootstrap_key = body.get("bootstrap_key")
-            if not isinstance(bootstrap_key, str) or not secrets.compare_digest(bootstrap_key, HUB_API_KEY):
+            if not isinstance(bootstrap_key, str) or not _secure_equal(bootstrap_key, HUB_API_KEY):
                 _auth_fail(ip)
                 raise HTTPException(401, "Invalid bootstrap key")
         else:
@@ -1681,7 +1693,7 @@ async def auth_setup(req: Request) -> JSONResponse:
         if not isinstance(user, str) or not isinstance(password, str):
             raise HTTPException(400, "Username and password must be strings")
         user = user.strip()
-        if not user or len(user) > 80 or not 12 <= len(password) <= 1024 or (HUB_API_KEY and secrets.compare_digest(password, HUB_API_KEY)):
+        if not user or len(user) > 80 or not 12 <= len(password) <= 1024 or (HUB_API_KEY and _secure_equal(password, HUB_API_KEY)):
             raise HTTPException(400, "Choose a distinct password of at least 12 characters")
         salt = secrets.token_bytes(16)
         state = {"user": user, "salt": salt.hex(), "hash": _password_hash(password, salt).hex()}
@@ -2239,7 +2251,7 @@ class _CentralSwarmCatalog:
 
 def _mcp_is_allowed(req: Request) -> bool:
     tok = _extract_bearer(req.headers.get("authorization")) or req.headers.get("x-api-key", "").strip()
-    if HUB_API_KEY and tok and secrets.compare_digest(tok, HUB_API_KEY):
+    if HUB_API_KEY and tok and _secure_equal(tok, HUB_API_KEY):
         return True
     if not _session_ok(req):
         return False

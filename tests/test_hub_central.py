@@ -323,6 +323,40 @@ def test_first_user_bootstrap_sessions_and_lockout() -> None:
         hub_central._AUTH_FAILURES.clear()
         hub_central._AUTH_CHALLENGE_HITS.clear()
 
+def test_unicode_passwords_and_invalid_unicode_input() -> None:
+    old_path = hub_central.AUTH_PATH
+    old_state = dict(hub_central._AUTH_STATE)
+    with tempfile.TemporaryDirectory(prefix="slickhub-unicode-auth-") as directory:
+        hub_central.AUTH_PATH = Path(directory) / "hub_auth.json"
+        hub_central._AUTH_STATE.clear()
+        hub_central._AUTH_FAILURES.clear()
+        hub_central._AUTH_CHALLENGE_HITS.clear()
+        client = TestClient(hub_central.app)
+        def payload(password="contraseña-segura-123"):
+            challenge = client.get("/auth/challenge").json()
+            return {"user": "administración", "password": password,
+                    "bootstrap_key": "api-secret-test", "challenge": challenge["challenge"],
+                    "captcha": challenge["sigil"].replace(" ", "")}
+        try:
+            bad = payload()
+            bad["captcha"] = "ññññ"
+            assert client.post("/auth/setup", json=bad).status_code == 400
+            bad = payload()
+            bad["bootstrap_key"] = "contraseña incorrecta"
+            assert client.post("/auth/setup", json=bad).status_code == 401
+            assert client.post("/auth/setup", json=payload()).status_code == 200
+            assert client.post("/auth/login", json=payload()).status_code == 200
+            assert client.post("/auth/login", content=__import__('json').dumps(payload("\ud800")),
+                               headers={"Content-Type": "application/json"}).status_code == 400
+        finally:
+            hub_central.AUTH_PATH = old_path
+            hub_central._AUTH_STATE.clear()
+            hub_central._AUTH_STATE.update(old_state)
+            hub_central._SESSIONS.clear()
+            hub_central._AUTH_FAILURES.clear()
+            hub_central._AUTH_CHALLENGE_HITS.clear()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
