@@ -8,7 +8,7 @@ Includes a built-in web dashboard at `GET /` to **approve, reject, or revoke** n
 
 From the repository root, run `./deploy/central-hub/deploy.sh` for the bilingual terminal menu. It can create a private `.env` with random Hub tokens, add the optional Hermes service, hand a migration archive to the existing `migrate-hermes.sh`, update with `git pull --rebase` and rebuild, or run a doctor check. The doctor does not print secret values. Existing `.env` and Hermes configuration are preserved. For a brand-new Hermes data directory, the script asks for a Webapp username and hidden password and asks Hermes' own `plugins.dashboard_auth.basic.hash_password` helper to create the basic-auth hash.
 
-The options are `--clean`, `--migrate`, `--update`, `--doctor`, and `--repair`; `--remote-update user@host` performs a guarded SSH update under `~/slickhub` and restarts only the Compose services. Repair makes a config backup, updates known local Hub URLs and auth wiring, and syncs a missing WIZZA key without printing it; it does not guess replacements for Windows paths. The macOS setup script also offers `--install-launchd`, `--ssh-prepare`, and `--enable-wake`; only the last option runs `sudo pmset -a autorestart 1 womp 1`. SSH preparation does not change remote hosts.
+The options are `--clean`, `--migrate`, `--update`, `--doctor`, and `--repair`; `--remote-update user@host` performs a guarded SSH update under `~/slickhub` and restarts only the Compose services. Repair makes a config backup, updates known local Hub URLs and auth wiring, and synchronizes the WIZZA alias to the Hub key without printing it; it does not guess replacements for Windows paths. The macOS setup script also offers `--install-launchd`, `--ssh-prepare`, and `--enable-wake`; only the last option runs `sudo pmset -a autorestart 1 womp 1`. SSH preparation does not change remote hosts. To update a Mac node rather than the Central Hub, use `./setup/setup.sh --remote-update user@mini.local`; it updates `~/slickhub` and restarts only that node's named LaunchAgent.
 
 ## Deploy
 
@@ -31,7 +31,7 @@ docker compose --profile hermes up -d
 cd slickhub && git pull && cd deploy/central-hub && docker compose up -d --build
 ```
 
-Open `http://<SERVER-IP>:8765/` and enter your `HUB_API_KEY` at the top to access the dashboard and approve or reject node join requests.
+Open `http://<SERVER-IP>:8765/`. On first use, authorize account creation with your existing `HUB_API_KEY`, choose a separate password and complete the visual challenge. Later visits use the account and an expiring HttpOnly session. API clients keep their Bearer key. Use HTTPS beyond a trusted local network.
 
 ## Push Image to Docker Hub or GHCR
 
@@ -49,7 +49,7 @@ Then on your server, you only need `docker-compose.yml` + `.env` with `SLICKHUB_
 
 | Path | Auth | Purpose |
 | :--- | :--- | :--- |
-| `GET /` | `HUB_API_KEY` (in UI) | Built-in web dashboard & node approval |
+| `GET /` | User session after first-run account setup | Built-in web dashboard & node approval |
 | `GET /health` | None | Container healthcheck |
 | `WS /ws/node` | `HUB_NODE_TOKEN` or approval | Outbound connection from worker nodes |
 | `GET /api/nodes` | `HUB_API_KEY` | Live connected / approved / pending nodes |
@@ -64,7 +64,9 @@ Then on your server, you only need `docker-compose.yml` + `.env` with `SLICKHUB_
 
 `docker-compose.yml` mounts `./hermes-data:/opt/data` (the official `HERMES_HOME` in the upstream `NousResearch/hermes-agent` Docker image, UID `10000:10000`) and exposes the gateway's **Webapp** port (`${HERMES_WEB_PORT:-9120}:9120`). The legacy `HERMES_DASHBOARD` service is intentionally disabled (`"0"`) because Hermes replaced it with the gateway's built-in **Webapp**.
 
-For a **fresh install**, select Hermes in `./deploy/central-hub/deploy.sh --clean`. The setup asks for a username and hidden password, then a short-lived Hermes container creates `config.yaml` through Hermes' own config writer, scrypt helper, and basic-auth plugin enabler. It also adds the `slickhub` model provider and authenticated `slickhub_swarm` MCP server. Bootstrap refuses to create a config over non-empty Hermes data; migrated `config.yaml` files are left untouched. Direct `docker compose --profile hermes up` on an empty data directory fails closed until the interactive bootstrap has run.
+For a fresh install, `./deploy/central-hub/deploy.sh --clean` asks for a Hermes account and uses Hermes' native config writer, scrypt helper and authentication plugin. Plain `docker compose --profile hermes up -d --build` also bootstraps automatically: it generates a password and saves it without printing it in the private `hermes-data/bootstrap-credentials.json` file. Retrieve that file through your secure server connection and keep it out of logs and Git. The first model can be selected in Hermes when nodes are online; an installer may supply `SLICKHUB_DEFAULT_MODEL` during bootstrap.
+
+Both paths enable the Webapp, configure the SlickHub provider and authenticate MCP. An existing `config.yaml` is never replaced, and data without a config is treated as an incomplete migration rather than overwritten. Native bootstrap and password verification were tested against the installed Hermes image in a disposable, network-isolated tmpfs container.
 
 ### Migrating a Local Hermes Agent to the Central Hub
 

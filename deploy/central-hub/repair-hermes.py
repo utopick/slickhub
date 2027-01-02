@@ -33,8 +33,8 @@ providers = config.setdefault("providers", {})
 if not isinstance(providers, dict):
     raise SystemExit("Hermes providers config is not a mapping; refusing repair")
 providers.setdefault("slickhub", {
-    "name": "SlickHub Central Hub", "api": "http://slickhub-hub:8765/v1",
-    "key_env": "OPENAI_API_KEY", "transport": "openai_chat",
+    "base_url": "http://slickhub-hub:8765/v1",
+    "key_env": "OPENAI_API_KEY", "transport": "chat_completions", "models": {},
 })
 mcp_servers = config.setdefault("mcp_servers", {})
 if not isinstance(mcp_servers, dict):
@@ -63,12 +63,14 @@ def strings(value):
 hub_key = os.environ.get("HUB_API_KEY", "")
 env_path = home / ".env"
 if hub_key and any("WIZZA_API_KEY" in item for item in strings(config)):
+    if env_path.exists():
+        shutil.copy2(env_path, env_path.with_name(f".env.before-repair-{time.time_ns()}"))
     lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
     found = False
     output = []
     for line in lines:
         if line.startswith("WIZZA_API_KEY="):
-            output.append("WIZZA_API_KEY=" + (line.split("=", 1)[1] or hub_key))
+            output.append("WIZZA_API_KEY=" + hub_key)
             found = True
         else:
             output.append(line)

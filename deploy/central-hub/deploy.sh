@@ -43,7 +43,7 @@ hermes_bootstrap() {
   if [[ "$user" == *[$'\n\r:']* ]]; then say 'Invalid username.' >&2; return 1; fi
   if [[ "${LANG:-}" == es* || "${LC_ALL:-}" == es* ]]; then read -r -s -p 'Contraseña nueva (no se mostrará): ' password; else read -r -s -p 'New password (hidden): ' password; fi
   printf '\n'
-  [[ -n "$password" ]] || { say 'Password cannot be empty.'; return 1; }
+  [[ ${#password} -ge 12 ]] || { say 'Use a password of at least 12 characters / Usa al menos 12 caracteres.'; return 1; }
   mkdir -p "$SCRIPT_DIR/hermes-data"
   HERMES_BOOTSTRAP_USERNAME="$user" HERMES_BOOTSTRAP_PASSWORD="$password" \
     docker compose --profile hermes run --build --rm -T --no-deps \
@@ -135,7 +135,7 @@ menu() {
   say '3) Update safely / Actualizar conservando datos'
   say '4) Doctor / Diagnosticar'
   say '5) Repair known Hermes wiring / Reparar configuración conocida'
-  say '6) Update remote Mac by SSH / Actualizar Mac remoto por SSH'
+  say '6) Update remote Central Hub by SSH / Actualizar Hub central remoto por SSH'
   say '0) Exit / Salir'
   local n
   n="$(prompt 'Choose / Elige: ' 'Choose: ')"
