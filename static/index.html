@@ -984,6 +984,32 @@
     html[data-ui-theme="classic"] body.ui-crt::after { display: none; }
     #uiThemeSel { padding: 3px 6px; font-size: 11px; background: var(--bg-deep); color: var(--text); border: 1px solid var(--border); }
     #btnUiCrt.crt-on { color: var(--mint); border-color: var(--mint); }
+    #page-simple.active { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); overflow-y: auto; }
+    .simple-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+    .simple-head h2 { margin:0 0 4px; font-size:20px; }
+    .simple-head p { margin:0; color:var(--text-sec); }
+    .simple-resource-card { gap:8px; }
+    .simple-resources { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+    .simple-resource { padding:9px 10px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg-deep); }
+    .simple-resource span { display:block; font-size:11px; color:var(--muted); }
+    .simple-resource b { display:block; margin-top:3px; font-family:var(--mono); }
+    .simple-flow { min-height:360px; gap:12px; }
+    .simple-steps { display:flex; gap:7px; }
+    .simple-dot { flex:1; height:5px; background:var(--border); border-radius:4px; }
+    .simple-dot.done { background:var(--mint); }
+    .simple-stage { display:grid; gap:10px; align-content:start; }
+    .simple-stage h3 { margin:0; font-size:17px; }
+    .simple-stage p { margin:0; color:var(--text-sec); }
+    .simple-profiles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+    .simple-profiles button { min-height:76px; display:grid; gap:6px; text-align:left; }
+    .simple-profiles button span { color:var(--muted); font-size:11px; }
+    .simple-profiles button.selected { border-color:var(--mint); color:var(--mint); }
+    .simple-nav { margin-top:auto; padding-top:10px; border-top:1px solid var(--border); }
+    #simpleOutput { min-height:90px; max-height:220px; overflow:auto; white-space:pre-wrap; }
+    #page-simple textarea { width:100%; resize:vertical; }
+    body.simple-mode .header-nav { display:none; }
+    body.simple-mode main > .page:not(#page-simple) { display:none !important; }
+    @media (max-width:680px) { .simple-resources { grid-template-columns:repeat(2,minmax(0,1fr)); } .simple-profiles { grid-template-columns:1fr; } }
   </style>
 </head>
 <body>  <!-- ================= HEADER PERSISTENTE ================= -->
@@ -1006,6 +1032,7 @@
         <span class="tel-pill dl" id="pillDl">↓ --</span>
       </div>
       <div class="header-right">
+        <button type="button" class="sm" id="btnSimpleMode" data-i18n="simple.enter">Modo sencillo</button>
         <button type="button" class="sm mono" id="swarmHdrPill" onclick="switchTab('settings');switchSettingsCategory('network')" style="display:none;gap:6px;align-items:center" title="Swarm status">
           <i id="swarmHdrDot" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--mint)"></i>
           <span id="swarmHdrTxt">Swarm</span>
@@ -1044,6 +1071,46 @@
   </header>
 
   <main>
+    <section class="page" id="page-simple">
+      <div class="card simple-head">
+        <div><h2 data-i18n="simple.title">Tu IA local</h2><p id="simpleState" data-i18n="simple.loading">Comprobando este equipo…</p></div>
+        <button class="sm" id="btnSimpleRefresh" data-i18n="simple.refresh">Revisar equipo</button>
+      </div>
+      <div class="card simple-resource-card"><b data-i18n="simple.resources">Recursos de este equipo</b><div class="simple-resources" id="simpleResources"></div></div>
+      <div class="card simple-flow">
+        <div class="simple-steps" id="simpleStepDots"></div>
+        <section class="simple-stage" data-simple-stage="1">
+          <h3 data-i18n="simple.stage1">1 · Revisar el equipo</h3>
+          <p data-i18n="simple.stage1_desc">Vemos memoria, gráficos y espacio libre para evitar elegir algo demasiado grande.</p>
+          <button class="primary" id="simpleScan" data-i18n="simple.scan">Escanear equipo</button>
+        </section>
+        <section class="simple-stage" data-simple-stage="2" hidden>
+          <h3 data-i18n="simple.stage2">2 · Elegir lo que importa</h3>
+          <div class="simple-profiles">
+            <button type="button" data-profile="speed"><b data-i18n="simple.speed">Velocidad</b><span data-i18n="simple.speed_desc">Respuesta rápida y modelo pequeño.</span></button>
+            <button type="button" data-profile="balanced"><b data-i18n="simple.balanced">Equilibrio</b><span data-i18n="simple.balanced_desc">Buen balance entre rapidez y calidad.</span></button>
+            <button type="button" data-profile="accuracy"><b data-i18n="simple.accuracy">Precisión</b><span data-i18n="simple.accuracy_desc">El modelo más capaz que cabe.</span></button>
+          </div>
+          <div id="simpleProfileResult" class="muted"></div>
+        </section>
+        <section class="simple-stage" data-simple-stage="3" hidden>
+          <h3 data-i18n="simple.stage3">3 · Preparar el modelo</h3>
+          <p data-i18n="simple.stage3_desc">Elige un modelo completo que ya esté en disco. Las descargas reanudables están en Modelos.</p>
+          <select id="simpleModelSelect" style="width:100%"></select>
+          <div id="simpleModelInfo" class="muted"></div>
+          <button class="primary" id="simplePrepare" data-i18n="simple.prepare">Preparar motor y modelo</button>
+          <button class="sm" id="simpleOpenCatalog" data-i18n="simple.open_catalog">Abrir catálogo</button>
+        </section>
+        <section class="simple-stage" data-simple-stage="4" hidden>
+          <h3 data-i18n="simple.stage4">4 · Probar que responde</h3>
+          <p data-i18n="simple.stage4_desc">Cuando el motor esté listo, envía una pregunta corta y sincroniza los agentes.</p>
+          <textarea id="simplePrompt" rows="3" data-i18n-placeholder="simple.prompt_ph" placeholder="Escribe una pregunta"></textarea>
+          <div class="row"><button class="primary" id="simpleTest" data-i18n="simple.test">Probar chat</button><button class="sm" id="simpleSync" data-i18n="simple.sync">Sincronizar Hermes y Pi</button></div>
+          <pre id="simpleOutput" class="console">--</pre>
+        </section>
+        <div class="row simple-nav"><button class="sm" id="simpleBack" data-i18n="simple.back">Atrás</button><button class="primary" id="simpleNext" data-i18n="simple.next">Continuar</button><span id="simpleMessage" class="muted" aria-live="polite"></span></div>
+      </div>
+    </section>
     <section class="page" id="page-hermes-web" style="grid-template-rows:auto minmax(0,1fr)">
       <div class="card" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px">
         <label for="hermesWebHost" data-i18n="hermes_web.host">Hermes address</label>
@@ -9144,6 +9211,7 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
 
         init();
       </script>
+  <script src="/static/simple-ui.js"></script>
   <script src="/static/hermes-web.js"></script>
   <script>
     (() => {

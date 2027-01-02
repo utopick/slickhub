@@ -165,6 +165,7 @@ def load_config() -> dict[str, Any]:
         "max_concurrent_downloads": 2,
         "hub_host": "127.0.0.1",
         "central_hub_inference_enabled": True,
+        "central_hub_allow_legacy_unsigned": False,
         "node_auto_model_selection": True,
         "node_auto_selected_engine": "",
         "node_auto_selected_model": "",
@@ -3955,6 +3956,8 @@ def _get_swarm_mode_cfg(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
         "central_hub_url": str(c.get("central_hub_url") or "").strip(),
         "central_hub_token": str(c.get("central_hub_token") or "").strip(),
         "central_hub_inference_enabled": bool(c.get("central_hub_inference_enabled", True)),
+        "central_hub_allow_legacy_unsigned": bool(c.get("central_hub_allow_legacy_unsigned", False)),
+        "proxy_guard": proxy_guard.get_settings(c),
     }
 
 
@@ -4032,12 +4035,12 @@ async def _run_node_auto_selection() -> dict[str, Any]:
     safe_engines = {"llama-server", "mlx-lm"}
     running = {eid for eid in safe_engines if _engine_running_procs(eid)}
     if loaded:
-        choice = select_node_model(local_data.get("models", []), hardware, set(), running, loaded)
+        choice = select_node_model(local_data.get("models", []), hardware, set(), running, loaded, str(cfg.get("node_onboarding_profile") or "balanced"))
     elif running:
         choice = {"action": "keep_running", "engine": sorted(running)[0], "model": "", "model_path": ""}
     else:
         installed = {eid for eid in safe_engines if _find_engine_path(eid)}
-        choice = select_node_model(local_data.get("models", []), hardware, installed, running, [])
+        choice = select_node_model(local_data.get("models", []), hardware, installed, running, [], str(cfg.get("node_onboarding_profile") or "balanced"))
     if not choice:
         result = {"ok": True, "action": "no_compatible_model", "hardware": hardware}
     elif choice["action"] == "start_engine":
@@ -4061,6 +4064,90 @@ async def _run_node_auto_selection() -> dict[str, Any]:
     _NODE_SELECTION_STATE["last_result"] = result
     _NODE_SELECTION_STATE["last_error"] = str(result.get("error") or "")
     return result
+
+
+class OnboardingProfileRequest(BaseModel):
+    profile: str
+
+
+class OnboardingPrepareRequest(BaseModel):
+    engine: str
+    model_path: str
+
+
+@app.get("/api/onboarding/status")
+async def onboarding_status(profile: str = "balanced") -> dict[str, Any]:
+    if profile not in {"speed", "balanced", "accuracy"}:
+        profile = "balanced"
+    cfg = load_config()
+    dl_dir = Path(str(cfg.get("download_dir") or _default_download_dir()))
+    hardware, local_data, live_data = await asyncio.gather(
+        asyncio.to_thread(_detect_hw_profile, dl_dir),
+        asyncio.to_thread(scan_local_models, cfg),
+        models(),
+    )
+    try:
+        disk_root = dl_dir if dl_dir.exists() else dl_dir.parent
+        hardware["disk_free_gb"] = round(shutil.disk_usage(disk_root).free / (1024 ** 3), 1)
+    except OSError:
+        hardware["disk_free_gb"] = 0.0
+    loaded = [
+        {"id": model_id, "formula": endpoint.get("formula", ""), "loaded": True}
+        for endpoint in (live_data.get("endpoints") or [])
+        for model_id in (endpoint.get("loaded_models") or [])
+    ]
+    safe_engines = {"llama-server", "mlx-lm"}
+    installed = {eid for eid in safe_engines if _find_engine_path(eid)}
+    recommendation = select_node_model(
+        local_data.get("models", []), hardware, installed, set(), loaded, profile,
+    )
+    return {
+        "ok": True,
+        "profile": profile,
+        "hardware": hardware,
+        "models": local_data.get("models", []),
+        "recommendation": recommendation,
+        "installed_engines": sorted(installed),
+        "download_dir": str(dl_dir),
+        "downloads": [_serialize_download(x) for x in _downloads.values()],
+    }
+
+
+@app.post("/api/onboarding/profile")
+async def onboarding_set_profile(req: OnboardingProfileRequest) -> dict[str, Any]:
+    if req.profile not in {"speed", "balanced", "accuracy"}:
+        raise HTTPException(status_code=400, detail="Perfil inválido.")
+    cfg = load_config()
+    cfg["node_onboarding_profile"] = req.profile
+    save_config(cfg)
+    return {"ok": True, "profile": req.profile}
+
+
+@app.post("/api/onboarding/prepare")
+async def onboarding_prepare(req: OnboardingPrepareRequest) -> dict[str, Any]:
+    engine = req.engine.strip().lower()
+    model_path = str(Path(req.model_path).resolve())
+    if engine not in {"llama-server", "mlx-lm"}:
+        raise HTTPException(status_code=400, detail="El asistente solo prepara llama-server o MLX LM.")
+    cfg = load_config()
+    local = await asyncio.to_thread(scan_local_models, cfg)
+    allowed = next((m for m in local.get("models", []) if str(Path(str(m.get("path") or "")).resolve()) == model_path and m.get("loadable")), None)
+    if allowed is None:
+        raise HTTPException(status_code=400, detail="El modelo debe ser un archivo local completo dentro de tus rutas de modelos.")
+    if not _find_engine_path(engine):
+        install = await engine_install(engine)
+        return {"ok": bool(install.get("ok", True)), "action": "engine_install_started", "engine": engine, "model_path": model_path, "engine_install": install}
+    cfg["llama_model" if engine == "llama-server" else "mlx_lm_model"] = model_path
+    cfg["node_auto_selected_engine"] = engine
+    cfg["node_auto_selected_model"] = model_path
+    save_config(cfg)
+    try:
+        result = await engine_start(engine)
+        return {"ok": True, "action": "engine_started", "engine": engine, "model_path": model_path, "engine_result": result}
+    except HTTPException as exc:
+        raise exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @app.get("/api/node/model-selection")

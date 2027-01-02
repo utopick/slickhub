@@ -12,6 +12,7 @@ def select_node_model(
     installed_engines: set[str],
     running_engines: set[str],
     loaded_models: list[dict[str, Any]],
+    profile: str = "balanced",
 ) -> dict[str, Any] | None:
     """Prefer an already-loaded model; otherwise choose a fit model/engine that is safe to start.
 
@@ -58,7 +59,8 @@ def select_node_model(
                 "model_path": str(model.get("path") or ""),
                 "fit": fit,
             }
-            choices.append(((tier_rank, size_gb, -int(model.get("modified") or 0), engine), item))
+            size_rank = size_gb if profile == "speed" else (-size_gb if profile == "accuracy" else size_gb)
+            choices.append(((tier_rank, size_rank, -int(model.get("modified") or 0), engine), item))
     if not choices:
         return None
     choices.sort(key=lambda pair: pair[0])

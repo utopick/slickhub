@@ -47,8 +47,14 @@ def test_remote_inference_switch_is_exposed_to_hub_client_config() -> None:
         assert cfg["central_hub_inference_enabled"] is True
     with patch.object(server, "load_config", return_value={
         "swarm_mode": "hub", "central_hub_inference_enabled": False,
+        "proxy_guard": {"enabled": False, "mode": "block", "patterns": ["test"]},
     }):
-        assert server._get_swarm_mode_cfg()["central_hub_inference_enabled"] is False
+        cfg = server._get_swarm_mode_cfg()
+        assert cfg["central_hub_inference_enabled"] is False
+        assert cfg["central_hub_allow_legacy_unsigned"] is False
+        assert cfg["proxy_guard"]["enabled"] is False
+        assert cfg["proxy_guard"]["mode"] == "block"
+        assert cfg["proxy_guard"]["patterns"] == ["test"]
 
 
 if __name__ == "__main__":
