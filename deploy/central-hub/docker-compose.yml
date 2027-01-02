@@ -25,6 +25,7 @@ services:
       context: ${HERMES_REPO:-https://github.com/NousResearch/hermes-agent.git#main}
       dockerfile: Dockerfile
     container_name: hermes-central
+    entrypoint: ["/bin/sh", "/opt/slickhub/bootstrap-hermes-entrypoint.sh"]
     restart: unless-stopped
     depends_on:
       - slickhub-hub
@@ -34,11 +35,15 @@ services:
       HERMES_HOME: /opt/data
       OPENAI_BASE_URL: http://slickhub-hub:8765/v1
       OPENAI_API_KEY: ${HUB_API_KEY}
+      HUB_API_KEY: ${HUB_API_KEY}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
       HERMES_DASHBOARD: "0"
     volumes:
       - ./hermes-data:/opt/data
+      - ./bootstrap-hermes.py:/opt/slickhub/bootstrap-hermes.py:ro
+      - ./bootstrap-hermes-entrypoint.sh:/opt/slickhub/bootstrap-hermes-entrypoint.sh:ro
+      - ./repair-hermes.py:/opt/slickhub/repair-hermes.py:ro
 
 volumes:
   hub_data:

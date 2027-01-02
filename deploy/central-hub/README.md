@@ -8,7 +8,7 @@ Includes a built-in web dashboard at `GET /` to **approve, reject, or revoke** n
 
 From the repository root, run `./deploy/central-hub/deploy.sh` for the bilingual terminal menu. It can create a private `.env` with random Hub tokens, add the optional Hermes service, hand a migration archive to the existing `migrate-hermes.sh`, update with `git pull --rebase` and rebuild, or run a doctor check. The doctor does not print secret values. Existing `.env` and Hermes configuration are preserved. For a brand-new Hermes data directory, the script asks for a Webapp username and hidden password and asks Hermes' own `plugins.dashboard_auth.basic.hash_password` helper to create the basic-auth hash.
 
-The usual non-interactive options are `--clean`, `--migrate`, `--update`, and `--doctor`. The macOS setup script also offers `--install-launchd`, `--ssh-prepare`, and `--enable-wake`; only the last option runs `sudo pmset -a autorestart 1`. SSH preparation does not change remote hosts.
+The options are `--clean`, `--migrate`, `--update`, `--doctor`, and `--repair`; `--remote-update user@host` performs a guarded SSH update under `~/slickhub` and restarts only the Compose services. Repair makes a config backup, updates known local Hub URLs and auth wiring, and syncs a missing WIZZA key without printing it; it does not guess replacements for Windows paths. The macOS setup script also offers `--install-launchd`, `--ssh-prepare`, and `--enable-wake`; only the last option runs `sudo pmset -a autorestart 1 womp 1`. SSH preparation does not change remote hosts.
 
 ## Deploy
 
@@ -64,20 +64,7 @@ Then on your server, you only need `docker-compose.yml` + `.env` with `SLICKHUB_
 
 `docker-compose.yml` mounts `./hermes-data:/opt/data` (the official `HERMES_HOME` in the upstream `NousResearch/hermes-agent` Docker image, UID `10000:10000`) and exposes the gateway's **Webapp** port (`${HERMES_WEB_PORT:-9120}:9120`). The legacy `HERMES_DASHBOARD` service is intentionally disabled (`"0"`) because Hermes replaced it with the gateway's built-in **Webapp**.
 
-On a **fresh install**, you will need to enable the Webapp and configure sign-in inside `hermes-data/config.yaml` (non-loopback `0.0.0.0` binds fail closed without auth):
-
-```yaml
-webapp:
-  enabled: true
-  host: 0.0.0.0
-  port: 9120
-
-dashboard:
-  basic_auth:
-    username: admin
-    password_hash: <scrypt-hash>
-    secret: <random-secret>
-```
+For a **fresh install**, select Hermes in `./deploy/central-hub/deploy.sh --clean`. The setup asks for a username and hidden password, then a short-lived Hermes container creates `config.yaml` through Hermes' own config writer, scrypt helper, and basic-auth plugin enabler. It also adds the `slickhub` model provider and authenticated `slickhub_swarm` MCP server. Bootstrap refuses to create a config over non-empty Hermes data; migrated `config.yaml` files are left untouched. Direct `docker compose --profile hermes up` on an empty data directory fails closed until the interactive bootstrap has run.
 
 ### Migrating a Local Hermes Agent to the Central Hub
 
@@ -129,6 +116,6 @@ dashboard:
 | :--- | :--- |
 | `PermissionError` on `/opt/data/pending_messages` or `kanban/.dispatcher.lock` | Run `sudo chown -R 10000:10000 ~/slickhub/deploy/central-hub/hermes-data` (or `./migrate-hermes.sh`). |
 | `WIZZA_API_KEY is set but the variable is empty/unset` | Add `WIZZA_API_KEY=<HUB_API_KEY>` to `hermes-data/.env` (`./migrate-hermes.sh` does this automatically). |
-| `MCP server 'slickhub_swarm': Not Found` | Harmless warning — `hub_central.py` does not expose `/mcp` yet. |
+| `MCP server 'slickhub_swarm': Not Found` | Run `./deploy.sh --repair` to back up and restore the local MCP URL and Authorization configuration, then check Hub logs. |
 | Telegram `409 Conflict` | The old local Hermes gateway is still running; stop it before starting `hermes-central`. |
 | Legacy Web Dashboard deprecation notice on `:9120` | Keep `HERMES_DASHBOARD=0` and use `webapp.enabled: true` inside `config.yaml`. |

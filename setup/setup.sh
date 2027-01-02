@@ -168,30 +168,43 @@ if [ "$HOST_OS" = "macos" ]; then
   if [ "$INSTALL_LAUNCHD" -eq 1 ]; then
     LABEL="com.utopick.slickhub.headless"
     PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+    mkdir -p "$HOME/Library/Logs"
     if [ -e "$PLIST" ]; then
       echo "[OK] $PLIST ya existe; no se sobrescribe."
     else
       mkdir -p "$HOME/Library/LaunchAgents"
       UV_PATH="$(command -v "$UV_BIN")"
-      cat > "$PLIST" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>$LABEL</string>
-  <key>WorkingDirectory</key><string>$PWD</string>
-  <key>ProgramArguments</key><array><string>$UV_PATH</string><string>run</string><string>uvicorn</string><string>server:app</string><string>--host</string><string>0.0.0.0</string><string>--port</string><string>8765</string></array>
-  <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>$HOME/Library/Logs/slickhub-headless.log</string>
-  <key>StandardErrorPath</key><string>$HOME/Library/Logs/slickhub-headless.log</string>
-</dict></plist>
-EOF
-      chmod 600 "$PLIST"
-      echo "[OK] LaunchAgent creado. Actívalo con: launchctl load '$PLIST'"
+      python3 - "$PLIST" "$LABEL" "$PWD" "$UV_PATH" "$HOME" <<'PY'
+import os, plistlib, sys
+from pathlib import Path
+path, label, workdir, uv, home = sys.argv[1:]
+value = {
+    "Label": label,
+    "WorkingDirectory": workdir,
+    "ProgramArguments": [uv, "run", "python", "run_server.py", "--headless"],
+    "RunAtLoad": True,
+    "KeepAlive": True,
+    "StandardOutPath": str(Path(home) / "Library/Logs/slickhub-headless.log"),
+    "StandardErrorPath": str(Path(home) / "Library/Logs/slickhub-headless.log"),
+}
+with open(path, "xb") as stream:
+    plistlib.dump(value, stream)
+os.chmod(path, 0o600)
+PY
+      echo "[OK] LaunchAgent creado."
+    fi
+    DOMAIN="gui/$(id -u)"
+    if launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
+      echo "[OK] LaunchAgent ya estaba cargado."
+    elif launchctl bootstrap "$DOMAIN" "$PLIST"; then
+      echo "[OK] LaunchAgent activado."
+    else
+      echo "[AVISO] No se pudo activar LaunchAgent; carga con: launchctl bootstrap '$DOMAIN' '$PLIST'"
     fi
   fi
   if [ "$ENABLE_WAKE" -eq 1 ]; then
     echo "Se solicitará sudo para habilitar autorestart de macOS. Wake-on-LAN depende del hardware/red."
-    sudo pmset -a autorestart 1
+    sudo pmset -a autorestart 1 womp 1
     echo "[OK] pmset autorestart habilitado."
   fi
   if [ "$SSH_PREPARE" -eq 1 ]; then
