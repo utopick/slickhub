@@ -53,3 +53,76 @@ Then on your server, you only need `docker-compose.yml` + `.env` with `SLICKHUB_
 | `GET /api/audit` | `HUB_API_KEY` | Recent connection & inference audit events |
 | `GET /v1/models` | `HUB_API_KEY` | Aggregated catalog (`<node>/<model>`) |
 | `POST /v1/chat/completions` | `HUB_API_KEY` | Inference relay (sync & streaming SSE) |
+
+## Hermes Central (Optional `--profile hermes`)
+
+`docker-compose.yml` mounts `./hermes-data:/opt/data` (the official `HERMES_HOME` in the upstream `NousResearch/hermes-agent` Docker image, UID `10000:10000`) and exposes the gateway's **Webapp** port (`${HERMES_WEB_PORT:-9120}:9120`). The legacy `HERMES_DASHBOARD` service is intentionally disabled (`"0"`) because Hermes replaced it with the gateway's built-in **Webapp**.
+
+On a **fresh install**, you will need to enable the Webapp and configure sign-in inside `hermes-data/config.yaml` (non-loopback `0.0.0.0` binds fail closed without auth):
+
+```yaml
+webapp:
+  enabled: true
+  host: 0.0.0.0
+  port: 9120
+
+dashboard:
+  basic_auth:
+    username: admin
+    password_hash: <scrypt-hash>
+    secret: <random-secret>
+```
+
+### Migrating a Local Hermes Agent to the Central Hub
+
+1. **Stop the local Hermes gateway first** so SQLite flushes `state.db-wal` cleanly and Telegram does not raise a `409 Conflict` (only one gateway can poll a bot token at a time).
+
+2. **Create a clean migration archive** (excludes host runtimes, caches, and lock files; keeps `state.db*`, `config.yaml`, `SOUL.md`, `memories/`, `skills/`, `hindsight/`, `plugins/`, `profiles/`, `cron/`, `hooks/`, `credentials/`, `vault/`, `sessions/`, `kanban.db`, `projects.db`, and `.env`).
+
+   - **Windows (PowerShell):**
+     ```powershell
+     tar.exe -czf "$env:TEMP\hermes-migration.tar.gz" -C "$env:LOCALAPPDATA\hermes" `
+       --exclude='hermes-agent' --exclude='tools' --exclude='bin' --exclude='installs' `
+       --exclude='runtime' --exclude='gateway-service' --exclude='cache' --exclude='logs' `
+       --exclude='desktop-plugins' --exclude='webapp' --exclude='source-checks' `
+       --exclude='plugin-update-checks' --exclude='audio_cache' --exclude='image_cache' `
+       --exclude='telemetry' --exclude='.curator_backups' --exclude='backups' `
+       --exclude='models_dev_cache.json' --exclude='models_dev_cache.etag' `
+       --exclude='.disk_reserve' --exclude='*.lock' --exclude='gateway.pid' `
+       --exclude='config.yaml.bak' --exclude='gateway-starts.log' .
+     ```
+   - **macOS / Linux:**
+     ```bash
+     tar -czf /tmp/hermes-migration.tar.gz -C ~/.hermes \
+       --exclude='hermes-agent' --exclude='tools' --exclude='bin' --exclude='installs' \
+       --exclude='runtime' --exclude='cache' --exclude='logs' --exclude='backups' \
+       --exclude='*.lock' --exclude='gateway.pid' --exclude='models_dev_cache.*' .
+     ```
+
+3. **Upload the archive to your server:**
+   ```bash
+   scp hermes-migration.tar.gz <user>@<server>:~/
+   ```
+
+4. **Run the helper script on the server** (extracts into `./hermes-data`, rewrites `127.0.0.1:8765` / `localhost:8765` → `http://slickhub-hub:8765` in `config.yaml` and `hindsight/config.json`, syncs `WIZZA_API_KEY` from `HUB_API_KEY` if referenced, fixes ownership to `10000:10000`, and starts `hermes-central`):
+   ```bash
+   cd ~/slickhub/deploy/central-hub
+   chmod +x migrate-hermes.sh
+   ./migrate-hermes.sh ~/hermes-migration.tar.gz
+   rm ~/hermes-migration.tar.gz
+   ```
+
+5. **Open and verify:**
+   - Check logs: `docker compose logs -f hermes-central`
+   - Webapp: `http://<SERVER-IP>:9120`
+   - Telegram: send a message to your bot as usual.
+
+### Common Migration Notes
+
+| Symptom | Cause / Fix |
+| :--- | :--- |
+| `PermissionError` on `/opt/data/pending_messages` or `kanban/.dispatcher.lock` | Run `sudo chown -R 10000:10000 ~/slickhub/deploy/central-hub/hermes-data` (or `./migrate-hermes.sh`). |
+| `WIZZA_API_KEY is set but the variable is empty/unset` | Add `WIZZA_API_KEY=<HUB_API_KEY>` to `hermes-data/.env` (`./migrate-hermes.sh` does this automatically). |
+| `MCP server 'slickhub_swarm': Not Found` | Harmless warning — `hub_central.py` does not expose `/mcp` yet. |
+| Telegram `409 Conflict` | The old local Hermes gateway is still running; stop it before starting `hermes-central`. |
+| Legacy Web Dashboard deprecation notice on `:9120` | Keep `HERMES_DASHBOARD=0` and use `webapp.enabled: true` inside `config.yaml`. |
