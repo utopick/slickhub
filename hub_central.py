@@ -208,93 +208,195 @@ _DASHBOARD_HTML = """<!doctype html>
 <title>SlickHub Central Hub</title>
 <style>
   :root {
+    --bg: #05080a; --panel: #0a1114; --deep: #040709;
+    --border: #1c4634; --text: #8dffc0; --muted: #3d8a66;
+    --mint: #8dffc0; --cy: #5ef2ff; --amber: #ffb000; --red: #ff3d81;
+    --radius: 0px; --radius-sm: 0px;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+    --glow: 0 0 6px color-mix(in srgb, var(--text) 30%, transparent);
+    --font: var(--mono);
+  }
+  [data-theme="amber"] {
+    --bg: #0a0600; --panel: #140c02; --deep: #070400;
+    --border: #4a3208; --text: #ffb000; --muted: #8a5f10;
+    --mint: #ffb000; --cy: #ffd866; --amber: #fff0b0; --red: #ff5a1f;
+  }
+  [data-theme="ice"] {
+    --bg: #04070d; --panel: #0a1220; --deep: #03050a;
+    --border: #1b3550; --text: #a8d8ff; --muted: #4a7396;
+    --mint: #a8d8ff; --cy: #ffffff; --amber: #7df9ff; --red: #5e8bff;
+  }
+  [data-theme="synth"] {
+    --bg: #0b0414; --panel: #150a24; --deep: #07020e;
+    --border: #3f1f5c; --text: #ff9be8; --muted: #8a4f9c;
+    --mint: #3df5ff; --cy: #3df5ff; --amber: #ffe14d; --red: #ff7a3d;
+  }
+  [data-theme="red"] {
+    --bg: #0a0303; --panel: #160707; --deep: #060202;
+    --border: #4d1915; --text: #ff6b5e; --muted: #8f3a33;
+    --mint: #ff6b5e; --cy: #ffc2b0; --amber: #ffb000; --red: #ffffff;
+  }
+  [data-theme="mono"] {
+    --bg: #060606; --panel: #101010; --deep: #040404;
+    --border: #333333; --text: #d8d8d8; --muted: #777777;
+    --mint: #d8d8d8; --cy: #ffffff; --amber: #ffffff; --red: #9a9a9a;
+  }
+  [data-theme="classic"] {
     --bg: #0b0b0c; --panel: #141416; --deep: #0e0e10;
     --border: rgba(255,255,255,0.08); --text: #ededed; --muted: #8e8e93;
-    --mint: #3ce5b4; --amber: #e5a93b; --red: #f87171;
-    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --mint: #3ce5b4; --cy: #3ce5b4; --amber: #e5a93b; --red: #f87171;
+    --radius: 10px; --radius-sm: 6px; --glow: none;
+    --font: system-ui, -apple-system, "Segoe UI", sans-serif;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--text); }
+  body {
+    margin: 0; font-family: var(--font); background: var(--bg); color: var(--text);
+    text-shadow: var(--glow); font-size: 13px;
+  }
+  body.crt::after {
+    content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 99;
+    background:
+      repeating-linear-gradient(0deg, rgba(0,0,0,.20) 0 1px, transparent 1px 3px),
+      radial-gradient(ellipse at center, transparent 58%, rgba(0,0,0,.48));
+  }
+  [data-theme="classic"].crt::after { display: none; }
   header {
     display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-    padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--border);
+    padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--border);
   }
-  h1 { font-size: 15px; margin: 0; font-weight: 600; display: flex; align-items: center; gap: 10px; }
-  .pill { font-family: var(--mono); font-size: 11px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--mint); background: rgba(60,229,180,0.08); }
-  .pill.warn { color: var(--amber); background: rgba(229,169,59,0.1); border-color: rgba(229,169,59,0.35); }
-  .wrap { max-width: 1120px; margin: 0 auto; padding: 18px 20px; display: grid; gap: 14px; }
-  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  h1 {
+    font-size: 15px; margin: 0; font-weight: 600; display: flex; align-items: center; gap: 10px;
+    letter-spacing: .22em; color: var(--cy); text-transform: uppercase;
+    text-shadow: 2px 0 color-mix(in srgb, var(--red) 75%, transparent), -1px 0 color-mix(in srgb, var(--cy) 50%, transparent);
+  }
+  [data-theme="classic"] h1 { letter-spacing: 0; text-transform: none; color: var(--text); text-shadow: none; }
+  h1 .cur { color: var(--red); animation: hubBlink 1.1s steps(1) infinite; margin-left: -6px; }
+  [data-theme="classic"] h1 .cur { display: none; }
+  @keyframes hubBlink { 50% { opacity: 0; } }
+  .pill {
+    font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em; padding: 3px 8px;
+    border-radius: var(--radius-sm); border: 1px solid var(--border);
+    color: var(--mint); background: color-mix(in srgb, var(--mint) 8%, transparent);
+    text-shadow: none;
+  }
+  .pill.warn { color: var(--amber); background: color-mix(in srgb, var(--amber) 10%, transparent); border-color: color-mix(in srgb, var(--amber) 50%, transparent); }
+  .hdr-clock { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 14px 20px 24px; display: grid; gap: 12px; }
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
   @media (max-width: 720px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
-  .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
-  .kpi span { display: block; font-size: 11px; color: var(--muted); }
-  .kpi b { display: block; font-family: var(--mono); font-size: 20px; margin-top: 4px; }
-  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
-  .card-title { font-size: 12.5px; font-weight: 600; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
-  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
-  th { font-size: 11px; color: var(--muted); font-weight: 500; }
+  .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; }
+  .kpi span { display: block; font-size: 10.5px; color: var(--muted); letter-spacing: .12em; text-transform: uppercase; }
+  .kpi b { display: block; font-family: var(--mono); font-size: 20px; margin-top: 3px; color: var(--cy); }
+  [data-theme="classic"] .kpi span { letter-spacing: 0; text-transform: none; }
+  [data-theme="classic"] .kpi b { color: var(--text); }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; }
+  .card-title {
+    font-size: 11.5px; font-weight: 600; margin-bottom: 10px; letter-spacing: .14em; text-transform: uppercase;
+    color: var(--cy); display: flex; justify-content: space-between; align-items: center;
+    padding-bottom: 6px; border-bottom: 1px dashed color-mix(in srgb, var(--border) 80%, transparent);
+  }
+  [data-theme="classic"] .card-title { letter-spacing: 0; text-transform: none; color: var(--text); border-bottom: none; padding-bottom: 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent); }
+  th { font-size: 10.5px; color: var(--amber); font-weight: 500; letter-spacing: .1em; text-transform: uppercase; }
+  [data-theme="classic"] th { color: var(--muted); letter-spacing: 0; text-transform: none; }
   tr:last-child td { border-bottom: none; }
   .mono { font-family: var(--mono); }
   .muted { color: var(--muted); }
-  .badge { font-family: var(--mono); font-size: 10px; padding: 2px 7px; border-radius: 5px; border: 1px solid var(--border); display: inline-block; }
-  .badge.ok { color: var(--mint); border-color: rgba(60,229,180,0.35); background: rgba(60,229,180,0.08); }
-  .badge.off { color: var(--muted); background: var(--deep); }
-  .badge.warn { color: var(--amber); border-color: rgba(229,169,59,0.35); background: rgba(229,169,59,0.08); }
-  .badge.err { color: var(--red); border-color: rgba(248,113,113,0.35); background: rgba(248,113,113,0.08); }
-  button {
-    font-size: 12px; padding: 5px 10px; border-radius: 6px; cursor: pointer;
-    background: #1f1f23; color: var(--text); border: 1px solid var(--border);
+  .badge {
+    font-family: var(--mono); font-size: 10px; padding: 2px 7px; border-radius: var(--radius-sm);
+    border: 1px solid var(--border); display: inline-block; letter-spacing: .06em; text-shadow: none;
   }
-  button.ok { color: var(--mint); border-color: rgba(60,229,180,0.4); background: rgba(60,229,180,0.1); }
-  button.danger { color: var(--red); border-color: rgba(248,113,113,0.4); background: rgba(248,113,113,0.08); }
+  .badge.ok { color: var(--mint); border-color: color-mix(in srgb, var(--mint) 55%, transparent); background: color-mix(in srgb, var(--mint) 10%, transparent); }
+  .badge.off { color: var(--muted); background: var(--deep); }
+  .badge.warn { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 55%, transparent); background: color-mix(in srgb, var(--amber) 10%, transparent); }
+  .badge.err { color: var(--red); border-color: color-mix(in srgb, var(--red) 55%, transparent); background: color-mix(in srgb, var(--red) 10%, transparent); }
+  button, select {
+    font-family: var(--mono); font-size: 11.5px; padding: 5px 10px; border-radius: var(--radius-sm); cursor: pointer;
+    background: var(--deep); color: var(--text); border: 1px solid var(--border); text-shadow: none;
+  }
+  button:hover, select:hover { border-color: var(--cy); color: var(--cy); }
+  button.ok { color: var(--mint); border-color: color-mix(in srgb, var(--mint) 55%, transparent); background: color-mix(in srgb, var(--mint) 10%, transparent); }
+  button.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 55%, transparent); background: color-mix(in srgb, var(--red) 10%, transparent); }
+  button.on-toggle { color: var(--cy); border-color: var(--cy); box-shadow: inset 0 0 10px color-mix(in srgb, var(--cy) 20%, transparent); }
+  select option { background: var(--panel); color: var(--text); }
   input {
     background: var(--deep); color: var(--text); border: 1px solid var(--border);
-    border-radius: 6px; padding: 5px 9px; font-family: var(--mono); font-size: 12px;
+    border-radius: var(--radius-sm); padding: 5px 9px; font-family: var(--mono); font-size: 11.5px;
+    caret-color: var(--red);
   }
-  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .err-box { color: var(--red); font-size: 12px; font-family: var(--mono); display: none; }
-  .tabs { display: flex; gap: 6px; padding: 10px 20px 0; max-width: 1120px; margin: 0 auto; }
+  input:focus, select:focus, button:focus-visible { outline: 0; border-color: var(--cy); }
+  .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .err-box { color: var(--red); font-size: 12px; font-family: var(--mono); display: none; border: 1px solid var(--red); padding: 6px 10px; background: color-mix(in srgb, var(--red) 8%, transparent); }
+  .tabs {
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px;
+    padding: 10px 20px 0; max-width: 1180px; margin: 0 auto;
+  }
+  @media (max-width: 780px) { .tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .tab {
-    background: transparent; color: var(--muted); border: 1px solid transparent;
-    border-radius: 8px; padding: 7px 14px; font-size: 12.5px; font-weight: 500; cursor: pointer;
+    background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    border-radius: var(--radius-sm); padding: 8px 10px; font-size: 11.5px; font-weight: 500;
+    cursor: pointer; display: flex; align-items: center; gap: 6px; text-align: left;
+    letter-spacing: .08em; text-transform: uppercase;
   }
-  .tab:hover { color: var(--text); background: var(--panel); }
-  .tab.active { color: var(--mint); background: rgba(60,229,180,0.08); border-color: rgba(60,229,180,0.28); }
-  .pane { display: none; gap: 14px; }
+  .tab .tidx { color: var(--muted); }
+  .tab .tled { margin-left: auto; color: var(--muted); font-size: 10px; }
+  .tab.led-ok .tled { color: var(--mint); }
+  .tab.led-warn .tled { color: var(--amber); }
+  .tab.led-err .tled { color: var(--red); }
+  .tab:hover { border-color: var(--cy); color: var(--cy); }
+  .tab.active {
+    color: var(--cy); border-color: var(--cy);
+    box-shadow: inset 0 0 14px color-mix(in srgb, var(--cy) 18%, transparent);
+  }
+  [data-theme="classic"] .tab { letter-spacing: 0; text-transform: none; }
+  [data-theme="classic"] .tab .tidx, [data-theme="classic"] .tab .tled { display: none; }
+  .pane { display: none; gap: 12px; }
   .pane.active { display: grid; }
-  .split { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.9fr); gap: 14px; align-items: stretch; }
+  .split { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.9fr); gap: 12px; align-items: stretch; }
   @media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
   .viz-wrap {
-    background: var(--deep); border: 1px solid var(--border); border-radius: 8px;
+    background: var(--deep); border: 1px solid var(--border); border-radius: var(--radius-sm);
     overflow: hidden; min-height: 400px; position: relative;
   }
   .viz-wrap svg { width: 100%; height: 100%; display: block; min-height: 400px; }
   @keyframes hubPulse { 0% { stroke-dashoffset: 36; opacity: 0.95; } 100% { stroke-dashoffset: 0; opacity: 0.45; } }
   .hub-edge-anim { stroke-dasharray: 6 6; animation: hubPulse 1.15s linear infinite; }
   .feed-list { display: flex; flex-direction: column; gap: 6px; max-height: 400px; overflow-y: auto; }
-  .feed-item { background: var(--deep); border: 1px solid var(--border); border-radius: 7px; padding: 7px 9px; font-size: 11.5px; }
+  .feed-item { background: var(--deep); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 7px 9px; font-size: 11.5px; }
   .insp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
   .insp-box { background: var(--deep); border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; }
   .insp-box span { display: block; font-size: 10px; color: var(--muted); }
   .insp-box b { font-family: var(--mono); font-size: 13px; }
 </style>
 </head>
-<body>
+<body class="crt">
 <header>
-  <h1>SlickHub Central Hub <span class="pill" id="hdrStatus">online</span></h1>
+  <h1>SlickHub Central Hub<span class="cur">█</span> <span class="pill" id="hdrStatus">online</span></h1>
   <div class="row">
-    <input id="apiKeyInput" type="password" placeholder="HUB_API_KEY (if set)" style="width:220px" />
+    <span class="hdr-clock" id="hdrClock">--:--:--</span>
+    <input id="apiKeyInput" type="password" placeholder="HUB_API_KEY (if set)" style="width:190px" />
     <button onclick="saveKey()" id="btnSaveKey">Save key</button>
+    <select id="themeSel" onchange="setTheme(this.value)" title="Theme">
+      <option value="phosphor">PHOSPHOR</option>
+      <option value="amber">AMBER</option>
+      <option value="ice">ICE</option>
+      <option value="synth">SYNTH</option>
+      <option value="red">RED</option>
+      <option value="mono">MONO</option>
+      <option value="classic">CLASSIC</option>
+    </select>
+    <button onclick="toggleCrt()" id="btnCrt" class="on-toggle">CRT</button>
     <button onclick="toggleLang()" id="btnLang">EN</button>
     <button onclick="refresh()">↻</button>
   </div>
 </header>
 <nav class="tabs">
-  <button class="tab active" data-htab="swarm" onclick="setTab('swarm')" id="tabSwarm">Swarm Map</button>
-  <button class="tab" data-htab="traffic" onclick="setTab('traffic')" id="tabTraffic">Traffic Monitor</button>
-  <button class="tab" data-htab="nodes" onclick="setTab('nodes')" id="tabNodes">Nodes &amp; Network</button>
-  <button class="tab" data-htab="mcp" onclick="setTab('mcp')" id="tabMcp">MCP</button>
-  <button class="tab" data-htab="security" onclick="setTab('security')" id="tabSecurity">Flags &amp; Audit</button>
+  <button class="tab active" data-htab="swarm" onclick="setTab('swarm')"><span class="tidx">[01]</span><span id="tabSwarm">Swarm Map</span><span class="tled">●</span></button>
+  <button class="tab" data-htab="traffic" onclick="setTab('traffic')"><span class="tidx">[02]</span><span id="tabTraffic">Traffic Monitor</span><span class="tled">●</span></button>
+  <button class="tab" data-htab="nodes" onclick="setTab('nodes')"><span class="tidx">[03]</span><span id="tabNodes">Nodes &amp; Network</span><span class="tled">●</span></button>
+  <button class="tab" data-htab="mcp" onclick="setTab('mcp')"><span class="tidx">[04]</span><span id="tabMcp">MCP</span><span class="tled">●</span></button>
+  <button class="tab" data-htab="security" onclick="setTab('security')"><span class="tidx">[05]</span><span id="tabSecurity">Flags &amp; Audit</span><span class="tled">●</span></button>
 </nav>
 <div class="wrap">
   <div class="err-box" id="errBox"></div>
@@ -626,6 +728,18 @@ _DASHBOARD_HTML = """<!doctype html>
       document.getElementById('insM4').textContent = reqsCount;
       renderHexMap(allNodes, pending);
       renderTrafficViz(td.events || [], d);
+      // Dynamic LED indicators on tabs
+      const led = (tab, cls) => {
+        const b = document.querySelector(`.tab[data-htab="${tab}"]`);
+        if (!b) return;
+        b.classList.remove('led-ok', 'led-warn', 'led-err');
+        if (cls) b.classList.add(cls);
+      };
+      led('swarm', online.length ? 'led-ok' : '');
+      led('nodes', pending.length ? 'led-warn' : (online.length ? 'led-ok' : ''));
+      led('traffic', (td.events || []).some(e => e.action === 'block') ? 'led-err' : ((td.events || []).length ? 'led-ok' : ''));
+      led('mcp', 'led-ok');
+      led('security', evts.some(e => e.event && (e.event.includes('fail') || e.event.includes('reject') || e.event.includes('revoke'))) ? 'led-err' : (evts.length ? 'led-ok' : ''));
     } catch (e) { showErr(e.message); }
   }
   function hexPts(cx, cy, r) {
@@ -652,21 +766,22 @@ _DASHBOARD_HTML = """<!doctype html>
       const ang = (Math.PI * 2 * idx) / Math.max(1, items.length) - Math.PI / 2;
       const rx = 250, ry = 148;
       const nx = cx + rx * Math.cos(ang), ny = cy + ry * Math.sin(ang);
-      const col = it.kind === 'online' ? '#3ce5b4' : (it.kind === 'pending' ? '#e5a93b' : '#64748b');
+      const col = it.kind === 'online' ? cssVar('--mint', '#8dffc0') : (it.kind === 'pending' ? cssVar('--amber', '#ffb000') : cssVar('--muted', '#64748b'));
       parts.push(`<line x1="${cx}" y1="${cy}" x2="${nx}" y2="${ny}" stroke="${col}" stroke-opacity="0.32" stroke-width="1.6"/>`);
       if (it.kind === 'online' || it.kind === 'pending') {
         parts.push(`<line class="hub-edge-anim" x1="${cx}" y1="${cy}" x2="${nx}" y2="${ny}" stroke="${col}" stroke-width="1.4"/>`);
       }
-      parts.push(`<polygon points="${hexPts(nx, ny, 50)}" fill="#141416" stroke="${col}" stroke-width="1.8" stroke-opacity="0.8"/>`);
+      parts.push(`<polygon points="${hexPts(nx, ny, 50)}" fill="${cssVar('--panel', '#0a1114')}" stroke="${col}" stroke-width="1.8" stroke-opacity="0.85"/>`);
       const nm = String(it.name || it.id).slice(0, 14);
-      parts.push(`<text x="${nx}" y="${ny - 6}" text-anchor="middle" fill="#ededed" font-family="var(--mono)" font-size="10.5" font-weight="600">${esc(nm)}</text>`);
-      parts.push(`<text x="${nx}" y="${ny + 10}" text-anchor="middle" fill="#8e8e93" font-family="var(--mono)" font-size="9">${esc(it.os || '')}</text>`);
+      parts.push(`<text x="${nx}" y="${ny - 6}" text-anchor="middle" fill="${cssVar('--text', '#8dffc0')}" font-family="var(--mono)" font-size="10.5" font-weight="600">${esc(nm)}</text>`);
+      parts.push(`<text x="${nx}" y="${ny + 10}" text-anchor="middle" fill="${cssVar('--muted', '#3d8a66')}" font-family="var(--mono)" font-size="9">${esc(it.os || '')}</text>`);
       parts.push(`<text x="${nx}" y="${ny + 24}" text-anchor="middle" fill="${col}" font-family="var(--mono)" font-size="8.5">${it.kind.toUpperCase()}</text>`);
     });
-    parts.push(`<polygon points="${hexPts(cx, cy, 64)}" fill="#3ce5b4" fill-opacity="0.06" stroke="#3ce5b4" stroke-opacity="0.25" stroke-width="1.5"/>`);
-    parts.push(`<polygon points="${hexPts(cx, cy, 56)}" fill="#111113" stroke="#3ce5b4" stroke-width="2"/>`);
-    parts.push(`<text x="${cx}" y="${cy - 6}" text-anchor="middle" fill="#ededed" font-weight="600" font-size="12">HUB ROUTER</text>`);
-    parts.push(`<text x="${cx}" y="${cy + 11}" text-anchor="middle" fill="#3ce5b4" font-family="var(--mono)" font-size="10">:8765 /v1</text>`);
+    const hubCol = cssVar('--cy', '#5ef2ff');
+    parts.push(`<polygon points="${hexPts(cx, cy, 64)}" fill="${hubCol}" fill-opacity="0.06" stroke="${hubCol}" stroke-opacity="0.28" stroke-width="1.5"/>`);
+    parts.push(`<polygon points="${hexPts(cx, cy, 56)}" fill="${cssVar('--deep', '#040709')}" stroke="${hubCol}" stroke-width="2"/>`);
+    parts.push(`<text x="${cx}" y="${cy - 6}" text-anchor="middle" fill="${cssVar('--text', '#8dffc0')}" font-family="var(--mono)" font-weight="600" font-size="11.5">HUB ROUTER</text>`);
+    parts.push(`<text x="${cx}" y="${cy + 11}" text-anchor="middle" fill="${hubCol}" font-family="var(--mono)" font-size="10">:8765 /v1</text>`);
     svg.innerHTML = parts.join('');
   }
   function renderTrafficViz(events, d) {
@@ -686,7 +801,7 @@ _DASHBOARD_HTML = """<!doctype html>
       tm.count++; if (colRank >= tm.rank) { tm.rank = colRank; tm.action = e.action; }
       byTgt.set(e.target, tm);
     });
-    const cFor = a => a === 'block' ? '#f87171' : (a === 'flag' ? '#e5a93b' : '#3ce5b4');
+    const cFor = a => a === 'block' ? cssVar('--red', '#ff3d81') : (a === 'flag' ? cssVar('--amber', '#ffb000') : cssVar('--mint', '#8dffc0'));
     const ips = Array.from(byIp.entries()).slice(0, 8);
     const tgts = Array.from(byTgt.entries()).slice(0, 8);
     const parts = [
@@ -698,8 +813,8 @@ _DASHBOARD_HTML = """<!doctype html>
       const col = cFor(m.action);
       parts.push(`<path d="M 176 ${y} C ${cx - 110} ${y}, ${cx - 100} ${cy}, ${cx - 56} ${cy}" fill="none" stroke="${col}" stroke-opacity="0.28" stroke-width="2"/>`);
       parts.push(`<path class="hub-edge-anim" d="M 176 ${y} C ${cx - 110} ${y}, ${cx - 100} ${cy}, ${cx - 56} ${cy}" fill="none" stroke="${col}" stroke-width="1.5"/>`);
-      parts.push(`<rect x="28" y="${y - 18}" width="148" height="36" rx="8" fill="#18181b" stroke="${col}" stroke-opacity="0.65"/>`);
-      parts.push(`<text x="102" y="${y - 2}" text-anchor="middle" fill="#ededed" font-family="var(--mono)" font-size="11">${esc(ip)}</text>`);
+      parts.push(`<rect x="28" y="${y - 18}" width="148" height="36" fill="${cssVar('--panel', '#0a1114')}" stroke="${col}" stroke-opacity="0.7"/>`);
+      parts.push(`<text x="102" y="${y - 2}" text-anchor="middle" fill="${cssVar('--text', '#8dffc0')}" font-family="var(--mono)" font-size="11">${esc(ip)}</text>`);
       parts.push(`<text x="102" y="${y + 12}" text-anchor="middle" fill="${col}" font-family="var(--mono)" font-size="9.5">${m.count} req</text>`);
     });
     tgts.forEach(([tgt, m], i) => {
@@ -708,14 +823,15 @@ _DASHBOARD_HTML = """<!doctype html>
       const lbl = tgt.length > 22 ? tgt.slice(0, 21) + '…' : tgt;
       parts.push(`<path d="M ${cx + 56} ${cy} C ${cx + 100} ${cy}, ${cx + 110} ${y}, 656 ${y}" fill="none" stroke="${col}" stroke-opacity="0.28" stroke-width="2"/>`);
       parts.push(`<path class="hub-edge-anim" d="M ${cx + 56} ${cy} C ${cx + 100} ${cy}, ${cx + 110} ${y}, 656 ${y}" fill="none" stroke="${col}" stroke-width="1.5"/>`);
-      parts.push(`<rect x="656" y="${y - 18}" width="176" height="36" rx="8" fill="#18181b" stroke="${col}" stroke-opacity="0.6"/>`);
-      parts.push(`<text x="744" y="${y - 2}" text-anchor="middle" fill="#ededed" font-family="var(--mono)" font-size="10.5">${esc(lbl)}</text>`);
+      parts.push(`<rect x="656" y="${y - 18}" width="176" height="36" fill="${cssVar('--panel', '#0a1114')}" stroke="${col}" stroke-opacity="0.7"/>`);
+      parts.push(`<text x="744" y="${y - 2}" text-anchor="middle" fill="${cssVar('--text', '#8dffc0')}" font-family="var(--mono)" font-size="10.5">${esc(lbl)}</text>`);
       parts.push(`<text x="744" y="${y + 12}" text-anchor="middle" fill="${col}" font-family="var(--mono)" font-size="9.5">${m.count} hits</text>`);
     });
-    parts.push(`<circle cx="${cx}" cy="${cy}" r="54" fill="#111113" stroke="#3ce5b4" stroke-width="2"/>`);
-    parts.push(`<text x="${cx}" y="${cy - 5}" text-anchor="middle" fill="#ededed" font-weight="600" font-size="12.5">SlickHub</text>`);
-    parts.push(`<text x="${cx}" y="${cy + 12}" text-anchor="middle" fill="#3ce5b4" font-family="var(--mono)" font-size="10">:8765 /v1</text>`);
-    if (!events.length) parts.push(`<text x="${cx}" y="${cy + 96}" text-anchor="middle" fill="#8e8e93" font-size="12">${esc(d.traffic_empty)}</text>`);
+    const hubCy = cssVar('--cy', '#5ef2ff');
+    parts.push(`<circle cx="${cx}" cy="${cy}" r="54" fill="${cssVar('--deep', '#040709')}" stroke="${hubCy}" stroke-width="2"/>`);
+    parts.push(`<text x="${cx}" y="${cy - 5}" text-anchor="middle" fill="${cssVar('--text', '#8dffc0')}" font-family="var(--mono)" font-weight="600" font-size="12">SlickHub</text>`);
+    parts.push(`<text x="${cx}" y="${cy + 12}" text-anchor="middle" fill="${hubCy}" font-family="var(--mono)" font-size="10">:8765 /v1</text>`);
+    if (!events.length) parts.push(`<text x="${cx}" y="${cy + 96}" text-anchor="middle" fill="${cssVar('--muted', '#3d8a66')}" font-family="var(--mono)" font-size="12">${esc(d.traffic_empty)}</text>`);
     svg.innerHTML = parts.join('');
     feed.innerHTML = events.length ? events.slice(0, 40).map(e => {
       const ts = e.ts ? new Date(e.ts * 1000).toLocaleTimeString() : '--';
@@ -760,6 +876,35 @@ _DASHBOARD_HTML = """<!doctype html>
     btn.textContent = t().mcp_copied;
     setTimeout(() => { btn.textContent = t().mcp_copy; }, 1400);
   }
+  function cssVar(name, fallback) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+  }
+  function setTheme(name) {
+    const tname = name || 'phosphor';
+    document.documentElement.setAttribute('data-theme', tname);
+    localStorage.setItem('slickhub_hub_theme', tname);
+    const sel = document.getElementById('themeSel');
+    if (sel) sel.value = tname;
+    refresh();
+  }
+  function toggleCrt() {
+    const on = document.body.classList.toggle('crt');
+    localStorage.setItem('slickhub_hub_crt', on ? '1' : '0');
+    const b = document.getElementById('btnCrt');
+    if (b) b.classList.toggle('on-toggle', on);
+  }
+  function updateClock() {
+    const el = document.getElementById('hdrClock');
+    if (el) el.textContent = new Date().toLocaleTimeString([], { hour12: false });
+  }
+  setTheme(localStorage.getItem('slickhub_hub_theme') || 'phosphor');
+  if (localStorage.getItem('slickhub_hub_crt') === '0') {
+    document.body.classList.remove('crt');
+    const b = document.getElementById('btnCrt');
+    if (b) b.classList.remove('on-toggle');
+  }
+  updateClock();
+  setInterval(updateClock, 1000);
   refresh();
   setInterval(refresh, 2000);
 </script>
