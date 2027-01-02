@@ -1,0 +1,81 @@
+# Rebuild and replace only SlickHub's Python sidecar. Wizza is never stopped.
+[CmdletBinding()]
+param(
+    [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot),
+    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'SlickHub'),
+    [int]$Port = 8765,
+    [switch]$BuildOnly
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$RepoRoot = (Resolve-Path $RepoRoot).Path
+$wizzaBefore = @(Get-Process -Name 'wizza-engine-direct' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+Push-Location $RepoRoot
+try {
+    & uv sync
+    if ($LASTEXITCODE -ne 0) { throw 'uv sync failed; the installed server was not changed.' }
+    New-Item -ItemType Directory -Force 'src-tauri/binaries' | Out-Null
+    # Keep these PyInstaller arguments aligned with .github/workflows/release.yml.
+    & uv run --with pyinstaller pyinstaller `
+        --onefile --noconsole `
+        --name 'slickhub-server-x86_64-pc-windows-msvc' `
+        --distpath src-tauri/binaries `
+        --workpath build/pyinstaller `
+        --specpath build `
+        --add-data "$RepoRoot/static;static" `
+        --hidden-import server `
+        --hidden-import uvicorn.logging `
+        --hidden-import uvicorn.loops.auto `
+        --hidden-import uvicorn.protocols.http.auto `
+        --hidden-import uvicorn.protocols.websockets.auto `
+        --hidden-import uvicorn.lifespan.on `
+        run_server.py
+    if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed; the installed server was not changed.' }
+    New-Item -ItemType Directory -Force 'dist' | Out-Null
+    $built = Join-Path $RepoRoot 'dist/slickhub-server.exe'
+    Copy-Item 'src-tauri/binaries/slickhub-server-x86_64-pc-windows-msvc.exe' $built -Force
+    if ($BuildOnly) { Write-Output "Built $built"; return }
+
+    $installed = Join-Path ([IO.Path]::GetFullPath($InstallDir)) 'slickhub-server.exe'
+    if (-not (Test-Path $installed)) { throw "Installed sidecar not found at $installed; refusing to stop any process." }
+    $backup = "$installed.previous"
+    $staged = "$installed.next"
+    Copy-Item $built $staged -Force
+    Copy-Item $installed $backup -Force
+    # Match the executable's full path, not a port, a Python process, or an engine name.
+    $sidecars = @(Get-CimInstance Win32_Process | Where-Object {
+        $_.Name -eq 'slickhub-server.exe' -and $_.ExecutablePath -and
+        [string]::Equals($_.ExecutablePath, $installed, [StringComparison]::OrdinalIgnoreCase)
+    })
+    if ($sidecars.Count -eq 0) { throw 'Cannot identify the installed sidecar process; refusing a blind hot-swap.' }
+    foreach ($process in $sidecars) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Seconds 2
+    try {
+        Move-Item $staged $installed -Force
+        Start-Process -FilePath $installed -ArgumentList '--headless' -WorkingDirectory $InstallDir -WindowStyle Hidden | Out-Null
+        $mode = $null
+        for ($i = 0; $i -lt 45; $i++) {
+            Start-Sleep -Seconds 1
+            try { $mode = Invoke-RestMethod "http://127.0.0.1:$Port/api/swarm/mode" -TimeoutSec 2; break } catch { }
+        }
+        if (-not $mode -or -not $mode.ok) { throw 'The replacement sidecar failed its /api/swarm/mode health check.' }
+        foreach ($id in $wizzaBefore) {
+            if (-not (Get-Process -Id $id -ErrorAction SilentlyContinue)) { throw "Wizza PID $id is no longer present; investigate without restarting it." }
+        }
+        Write-Output 'SlickHub hot-swap passed; Wizza PIDs are unchanged.'
+        $mode | Select-Object ok,swarm_mode,branch_mode,hub_status | ConvertTo-Json
+        Remove-Item $backup -Force
+    } catch {
+        $failure = $_
+        Get-CimInstance Win32_Process | Where-Object {
+            $_.Name -eq 'slickhub-server.exe' -and $_.ExecutablePath -and
+            [string]::Equals($_.ExecutablePath, $installed, [StringComparison]::OrdinalIgnoreCase)
+        } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 1
+        Copy-Item $backup $installed -Force
+        Start-Process -FilePath $installed -ArgumentList '--headless' -WorkingDirectory $InstallDir -WindowStyle Hidden | Out-Null
+        throw "Hot-swap failed; previous sidecar restored. $failure"
+    } finally {
+        if (Test-Path $staged) { Remove-Item $staged -Force }
+    }
+} finally { Pop-Location }
