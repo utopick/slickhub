@@ -40,6 +40,13 @@
 
 ---
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/assets/screenshots/hub-central-phosphor.jpg" width="49%" alt="SlickHub Central Hub — Phosphor CRT">
+  <img src="docs/assets/screenshots/hub-central-synth.jpg" width="49%" alt="SlickHub Central Hub — Synth CRT">
+</p>
+
 ## Architecture
 
 ![SlickHub Hexagonal Control Plane](docs/assets/diagrams/architecture-overview.svg)
