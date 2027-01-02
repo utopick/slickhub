@@ -61,7 +61,7 @@ def test_proxy_guard_block_reports_only_sanitized_metadata():
     asyncio.run(run())
 
 
-def test_worker_normalizes_default_budget_and_blocks_nonlocal_endpoints():
+def test_worker_preserves_request_body_and_blocks_nonlocal_endpoints():
     async def run():
         ws = FakeWS()
         captured = []
@@ -73,7 +73,7 @@ def test_worker_normalizes_default_budget_and_blocks_nonlocal_endpoints():
                    side_effect=lambda **kw: original(transport=httpx.MockTransport(engine), **kw)):
             client = make_client({})
             await client._handle_infer(ws, asyncio.Lock(), signed_request(), "key")
-            assert captured[0]["max_tokens"] == 2048
+            assert captured[0] == {"model": "local-test-model", "messages": [{"role": "user", "content": "hello"}], "stream": False}
             assert ws.sent[-1]["type"] == "infer_result"
             bad = make_client({}, "http://remote.example/v1/chat/completions")
             await bad._handle_infer(ws, asyncio.Lock(), signed_request("outside"), "key")

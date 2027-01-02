@@ -56,9 +56,8 @@ class HermesBootstrapTests(unittest.TestCase):
             self.assertEqual((home / 'bootstrap-credentials.json').stat().st_mode & 0o777, 0o600)
             self.assertTrue(config['auth_plugin_enabled'])
             self.assertTrue(config['dashboard']['basic_auth']['secret'])
-            self.assertEqual(config['providers']['slickhub']['transport'], 'chat_completions')
-            self.assertEqual(config['providers']['slickhub']['base_url'], 'http://slickhub-hub:8765/v1')
-            self.assertEqual(config['model']['provider'], 'custom:slickhub')
+            self.assertEqual(config['model'], 'upstream-default-model')
+            self.assertNotIn('slickhub', config.get('providers', {}))
 
     def test_explicit_password_is_hashed_but_never_persisted_as_plaintext(self):
         with tempfile.TemporaryDirectory() as directory:

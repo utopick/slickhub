@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import time
 
 from core.domain.remote_tasks import (MAX_TASK_TOKENS, ReplayCache, TaskLimiter,
-                                      normalize_inference_body, verify_task)
+                                      token_reservation, verify_task)
 
 import httpx
 
@@ -117,14 +117,9 @@ class CentralHubClient:
         elif cfg.get("central_hub_allow_legacy_unsigned") is not True:
             await _send({"type": "infer_error", "req_id": req_id, "error": "Unsigned remote tasks are disabled"})
             return
-        normalized = normalize_inference_body(body)
-        if normalized is None:
-            await _send({"type": "infer_error", "req_id": req_id, "error": "Only bounded text inference is permitted"})
-            return
-        body = normalized
         if not isinstance(stream, bool):
             return
-        reservation = body["max_tokens"]
+        reservation = token_reservation(body)
         if not await self._limiter.acquire(reservation, deadline=deadline):
             await _send({"type": "infer_error", "req_id": req_id, "error": "Node task queue or token quota is full"})
             return

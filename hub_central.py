@@ -2256,16 +2256,13 @@ async def v1_chat_completions(req: Request):
     if node is None:
         raise HTTPException(status_code=404, detail=f"No online node serves model '{model}'")
 
-    from core.domain.remote_tasks import TaskLimiter, normalize_inference_body, sign_task
-    normalized = normalize_inference_body(body)
-    if normalized is None:
-        raise HTTPException(status_code=400, detail="Only bounded text inference requests are accepted")
+    from core.domain.remote_tasks import TaskLimiter, sign_task, token_reservation as reserve_tokens
     limiter = _node_task_limiters.setdefault(node.node_id, TaskLimiter())
-    fwd_body = {**normalized, "model": real_model}
+    fwd_body = {**body, "model": real_model}
     issued_at = time.time()
     deadline = issued_at + min(180.0, max(1.0, HUB_INFER_TIMEOUT_S))
-    token_reservation = fwd_body["max_tokens"]
-    if not await limiter.acquire(token_reservation, deadline=deadline):
+    reservation = reserve_tokens(fwd_body)
+    if not await limiter.acquire(reservation, deadline=deadline):
         raise HTTPException(status_code=429, detail="Node task queue or token quota is full")
     req_id = uuid.uuid4().hex
     q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=32)
@@ -2560,16 +2557,12 @@ class _CentralSwarmCatalog:
         if max_tokens is not None:
             fwd_body["max_tokens"] = max_tokens
 
-        from core.domain.remote_tasks import TaskLimiter, normalize_inference_body, sign_task
-        normalized = normalize_inference_body(fwd_body)
-        if normalized is None:
-            raise RuntimeError("Only bounded text inference requests are accepted")
-        fwd_body = normalized
+        from core.domain.remote_tasks import TaskLimiter, sign_task, token_reservation as reserve_tokens
         limiter = _node_task_limiters.setdefault(node.node_id, TaskLimiter())
-        token_reservation = fwd_body["max_tokens"]
+        reservation = reserve_tokens(fwd_body)
         issued_at = time.time()
         deadline = issued_at + min(180.0, max(1.0, HUB_INFER_TIMEOUT_S))
-        if not await limiter.acquire(token_reservation, deadline=deadline):
+        if not await limiter.acquire(reservation, deadline=deadline):
             raise RuntimeError("Node task queue or token quota is full")
         req_id = uuid.uuid4().hex
         q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=32)

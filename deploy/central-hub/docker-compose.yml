@@ -33,7 +33,6 @@ services:
       - "${HERMES_WEB_PORT:-9120}:9120"
     environment:
       HERMES_HOME: /opt/data
-      SLICKHUB_DEFAULT_MODEL: ${SLICKHUB_DEFAULT_MODEL:-}
       OPENAI_BASE_URL: http://slickhub-hub:8765/v1
       OPENAI_API_KEY: ${HUB_API_KEY}
       HUB_API_KEY: ${HUB_API_KEY}

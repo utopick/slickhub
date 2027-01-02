@@ -139,7 +139,7 @@ def test_resolve_and_relay_dispatch() -> None:
     asyncio.run(_run())
 
 
-def test_relay_rejects_bad_body_normalizes_tokens_and_cleans_cancelled_request() -> None:
+def test_relay_forwards_unbounded_body_and_cleans_cancelled_request() -> None:
     class _BlockingWS:
         def __init__(self) -> None:
             self.infer_started = asyncio.Event()
@@ -164,18 +164,17 @@ def test_relay_rejects_bad_body_normalizes_tokens_and_cleans_cancelled_request()
         hub_central._nodes[node.node_id] = node
         try:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=hub_central.app), base_url="http://test") as ac:
-                invalid = await ac.post("/v1/chat/completions", headers=AUTH, json={
-                    "model": "bounded/model", "messages": [{"role": "user", "content": [{"type": "image_url", "url": "https://bad"}]}],
-                })
-                assert invalid.status_code == 400
-
-                request = asyncio.create_task(ac.post("/v1/chat/completions", headers=AUTH, json={
-                    "model": "bounded/model", "messages": [{"role": "user", "content": "ok"}],
-                }))
+                request_body = {
+                    "model": "bounded/model",
+                    "messages": [{"role": "user", "content": "x" * (300 * 1024)}],
+                    "reasoning_effort": "high",
+                    "vendor_option": {"keep": True},
+                }
+                request = asyncio.create_task(ac.post("/v1/chat/completions", headers=AUTH, json=request_body))
                 await asyncio.wait_for(fake.infer_started.wait(), 1)
                 assert fake.infer is not None
                 task = fake.infer["envelope"]["task"]
-                assert fake.infer["body"]["max_tokens"] == 2048
+                assert fake.infer["body"] == {**request_body, "model": "model"}
                 assert task["node_id"] == node.node_id
                 assert hub_central._req_owners[task["req_id"]] is node
                 assert hub_central._req_owners[task["req_id"]] is not hub_central.ConnectedNode(

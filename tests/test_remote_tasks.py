@@ -6,8 +6,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.domain.remote_tasks import (
-    DEFAULT_TASK_TOKENS, MAX_TASK_TOKENS, ReplayCache, TaskLimiter, inference_body_ok,
-    normalize_inference_body, sign_task, verify_task,
+    DEFAULT_TASK_TOKENS, MAX_TASK_TOKENS, ReplayCache, TaskLimiter, sign_task,
+    token_reservation, verify_task,
 )
 from core.adapters.hub_ws_client import CentralHubClient
 
@@ -38,21 +38,11 @@ def test_replay_cache_rejects_duplicate_and_never_evicts_live_entries():
     assert not cache.accept("y", 40, now=21)
 
 
-def test_inference_allowlist_rejects_unknown_multimedia_and_unsafe_scalars():
-    good = {"model": "local", "messages": [{"role": "user", "content": "hello"}], "max_tokens": 30}
-    assert inference_body_ok(good)
-    normalized = normalize_inference_body({"model": "local", "messages": good["messages"]})
-    assert normalized["max_tokens"] == DEFAULT_TASK_TOKENS
-    assert not inference_body_ok({**good, "tools": [{"type": "function"}]})
-    assert not inference_body_ok({**good, "runtime": {"shell": True}})
-    assert not inference_body_ok({"model": "local", "messages": [{"role": "assistant", "content": [{"type": "image_url", "image_url": "https://bad"}]}]})
-    assert not inference_body_ok({"model": "local", "messages": [{"role": "user", "content": "x", "image": "https://bad"}]})
-    assert not inference_body_ok({**good, "max_tokens": 80, "max_completion_tokens": 81})
-    assert not inference_body_ok({**good, "max_tokens": True})
-    assert not inference_body_ok({**good, "temperature": float("nan")})
-    assert not inference_body_ok({**good, "top_p": "0.5"})
-    assert not inference_body_ok({"model": "local", "messages": [{"role": "user", "content": "x"}], "stream": 1})
-    assert not inference_body_ok({"model": "local", "messages": [{"role": "user", "content": "x"}], "max_tokens": MAX_TASK_TOKENS + 1})
+def test_token_reservation_does_not_change_request_bodies():
+    assert token_reservation({"max_tokens": 30}) == 30
+    assert token_reservation({"max_completion_tokens": 40}) == 40
+    assert token_reservation({"max_tokens": True}) == DEFAULT_TASK_TOKENS
+    assert token_reservation({"max_tokens": MAX_TASK_TOKENS + 1}) == MAX_TASK_TOKENS
 
 
 def test_worker_requires_signed_tasks_by_default_and_reports_invalid_signatures():

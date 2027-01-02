@@ -14,7 +14,7 @@ SETUP = ROOT / "setup/setup.sh"
 
 
 class DeploymentScriptTests(unittest.TestCase):
-    def test_hub_image_contains_remote_task_validation(self) -> None:
+    def test_hub_image_contains_remote_task_module(self) -> None:
         dockerfile = (ROOT / 'deploy/central-hub/Dockerfile').read_text()
         self.assertIn('COPY core/domain/remote_tasks.py /app/core/domain/remote_tasks.py', dockerfile)
 

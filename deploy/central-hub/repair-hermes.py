@@ -29,13 +29,6 @@ def rewrite(value):
 
 config = rewrite(config)
 ensure_basic_auth_plugin_enabled_in_config(config)
-providers = config.setdefault("providers", {})
-if not isinstance(providers, dict):
-    raise SystemExit("Hermes providers config is not a mapping; refusing repair")
-providers.setdefault("slickhub", {
-    "base_url": "http://slickhub-hub:8765/v1",
-    "key_env": "OPENAI_API_KEY", "transport": "chat_completions", "models": {},
-})
 mcp_servers = config.setdefault("mcp_servers", {})
 if not isinstance(mcp_servers, dict):
     raise SystemExit("Hermes mcp_servers config is not a mapping; refusing repair")

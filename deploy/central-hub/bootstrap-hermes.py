@@ -35,17 +35,6 @@ else:
     if not dashboard.get("secret"):
         dashboard["secret"] = secrets.token_urlsafe(48)
     ensure_basic_auth_plugin_enabled_in_config(config)
-    config.setdefault("providers", {}).setdefault("slickhub", {
-        "name": "SlickHub Central Hub",
-        "base_url": "http://slickhub-hub:8765/v1",
-        "key_env": "OPENAI_API_KEY",
-        "transport": "chat_completions",
-        "models": {},
-    })
-    config["model"] = {
-        "provider": "custom:slickhub", "base_url": "http://slickhub-hub:8765/v1",
-        "default": os.environ.get("SLICKHUB_DEFAULT_MODEL", ""),
-    }
     config.setdefault("mcp_servers", {}).setdefault("slickhub_swarm", {
         "url": "http://slickhub-hub:8765/mcp",
         "headers": {"Authorization": "Bearer ${HUB_API_KEY}"},
