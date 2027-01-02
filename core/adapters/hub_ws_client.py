@@ -10,6 +10,9 @@ from __future__ import annotations
 import asyncio
 import json
 from typing import Any, Awaitable, Callable
+import time
+
+from core.domain.remote_tasks import ReplayCache, inference_body_ok, verify_task
 
 import httpx
 
@@ -33,6 +36,8 @@ class CentralHubClient:
         self.status: str = "disconnected"
         self.last_error: str = ""
         self.url: str = ""
+        self._active: dict[str, asyncio.Task[Any]] = {}
+        self._replays = ReplayCache()
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -65,10 +70,40 @@ class CentralHubClient:
         self._task = None
         self.status = "disconnected"
 
-    async def _handle_infer(self, ws: Any, send_lock: asyncio.Lock, msg: dict[str, Any]) -> None:
+    async def _handle_infer(self, ws: Any, send_lock: asyncio.Lock, msg: dict[str, Any], token: str) -> None:
         req_id = str(msg.get("req_id") or "")
         stream = bool(msg.get("stream", False))
         body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
+        envelope = msg.get("envelope")
+        deadline = time.time() + 180.0
+        if isinstance(envelope, dict):
+            task = envelope.get("task")
+            if not verify_task(task, envelope.get("signature"), token) or task.get("req_id") != req_id:
+                return
+            if not self._replays.accept(req_id, float(task["deadline"])):
+                return
+            deadline = float(task["deadline"])
+            body = task.get("body") if isinstance(task.get("body"), dict) else {}
+            stream = bool(task.get("stream", False))
+        if not inference_body_ok(body):
+            await ws.send(json.dumps({"type": "infer_error", "req_id": req_id, "error": "Only bounded text inference is permitted"}))
+            return
+        cfg = self._get_cfg()
+        if cfg.get("central_hub_inference_enabled", True) is False:
+            await ws.send(json.dumps({"type": "infer_error", "req_id": req_id, "error": "Remote inference is disabled on this node"}))
+            return
+        from core.domain.proxy_guard import get_settings, scan_messages
+        guard = get_settings(cfg)
+        hits = scan_messages(body.get("messages"), guard["patterns"]) if guard["enabled"] else []
+        action = "block" if hits and guard["mode"] == "block" else ("flag" if hits else "allow")
+        if hits:
+            async with send_lock:
+                await ws.send(json.dumps({"type": "proxy_guard_event", "action": action, "event_id": req_id,
+                                         "patterns_count": len(hits)}))
+        if action == "block":
+            async with send_lock:
+                await ws.send(json.dumps({"type": "infer_error", "req_id": req_id, "error": "Request blocked by proxy_guard"}))
+            return
         chat_url = self._get_local_chat_url()
 
         async def _send(payload: dict[str, Any]) -> None:
@@ -76,27 +111,29 @@ class CentralHubClient:
                 await ws.send(json.dumps(payload))
 
         try:
-            async with httpx.AsyncClient(timeout=180.0) as client:
-                if stream:
-                    async with client.stream("POST", chat_url, json={**body, "stream": True}) as resp:
-                        if resp.status_code != 200:
-                            err = (await resp.aread()).decode("utf-8", errors="replace")[:300]
-                            await _send({"type": "infer_error", "req_id": req_id, "error": f"HTTP {resp.status_code}: {err}"})
+            remaining = max(0.1, deadline - time.time())
+            async with asyncio.timeout(remaining):
+                async with httpx.AsyncClient(timeout=remaining) as client:
+                    if stream:
+                        async with client.stream("POST", chat_url, json={**body, "stream": True}) as resp:
+                            if resp.status_code != 200:
+                                err = (await resp.aread()).decode("utf-8", errors="replace")[:300]
+                                await _send({"type": "infer_error", "req_id": req_id, "error": f"HTTP {resp.status_code}: {err}"})
+                                return
+                            async for line in resp.aiter_lines():
+                                line = line.strip()
+                                if not line:
+                                    continue
+                                if line == "data: [DONE]":
+                                    break
+                                await _send({"type": "infer_chunk", "req_id": req_id, "data": line + "\n\n"})
+                            await _send({"type": "infer_done", "req_id": req_id})
+                    else:
+                        r = await client.post(chat_url, json={**body, "stream": False})
+                        if r.status_code != 200:
+                            await _send({"type": "infer_error", "req_id": req_id, "error": f"HTTP {r.status_code}: {r.text[:300]}"})
                             return
-                        async for line in resp.aiter_lines():
-                            line = line.strip()
-                            if not line:
-                                continue
-                            if line == "data: [DONE]":
-                                break
-                            await _send({"type": "infer_chunk", "req_id": req_id, "data": line + "\n\n"})
-                        await _send({"type": "infer_done", "req_id": req_id})
-                else:
-                    r = await client.post(chat_url, json={**body, "stream": False})
-                    if r.status_code != 200:
-                        await _send({"type": "infer_error", "req_id": req_id, "error": f"HTTP {r.status_code}: {r.text[:300]}"})
-                        return
-                    await _send({"type": "infer_result", "req_id": req_id, "data": r.json()})
+                        await _send({"type": "infer_result", "req_id": req_id, "data": r.json()})
         except Exception as exc:
             try:
                 await _send({"type": "infer_error", "req_id": req_id, "error": str(exc)[:300]})
@@ -137,6 +174,15 @@ class CentralHubClient:
                         "os": meta["os"],
                         "models": meta.get("models") or [],
                         "gpu": meta.get("gpu"),
+                        "capabilities": {
+                            "remote_task_protocol": "hmac-sha256-v1",
+                            "remote_execution": "text-inference-only",
+                            "inference_enabled": cfg.get("central_hub_inference_enabled", True) is not False,
+                            "max_concurrent": 2,
+                            "max_queued": 8,
+                            "token_quota_per_minute": 65536,
+                            "max_tokens_per_task": 32768,
+                        },
                     }
                     if token:
                         reg["token"] = token
@@ -191,7 +237,14 @@ class CentralHubClient:
                         if not isinstance(pkt, dict):
                             continue
                         if pkt.get("type") == "infer":
-                            asyncio.create_task(self._handle_infer(ws, send_lock, pkt))
+                            rid = str(pkt.get("req_id") or "")
+                            task = asyncio.create_task(self._handle_infer(ws, send_lock, pkt, token))
+                            self._active[rid] = task
+                            task.add_done_callback(lambda _t, key=rid: self._active.pop(key, None))
+                        elif pkt.get("type") == "infer_cancel":
+                            task = self._active.pop(str(pkt.get("req_id") or ""), None)
+                            if task is not None:
+                                task.cancel()
             except asyncio.CancelledError:
                 self.status = "disconnected"
                 raise
@@ -200,6 +253,9 @@ class CentralHubClient:
                 self.last_error = str(exc)[:180]
                 self._emit("warn", f"Desconectado del Hub ({self.last_error}); reintentando en {int(backoff)}s")
             finally:
+                for active in list(self._active.values()):
+                    active.cancel()
+                self._active.clear()
                 if heartbeat_task is not None and not heartbeat_task.done():
                     heartbeat_task.cancel()
             await asyncio.sleep(backoff)
