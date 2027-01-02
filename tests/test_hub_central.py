@@ -201,48 +201,127 @@ def test_sqlite_history_persistence() -> None:
 def test_first_user_bootstrap_sessions_and_lockout() -> None:
     client = TestClient(hub_central.app)
     path = hub_central.AUTH_PATH
+    original_key = hub_central.HUB_API_KEY
     path.unlink(missing_ok=True)
     hub_central._AUTH_STATE.clear()
     hub_central._SESSIONS.clear()
+    hub_central._AUTH_FAILURES.clear()
+    hub_central._AUTH_CHALLENGE_HITS.clear()
+    hub_central._CAPTCHAS.clear()
 
-    def captcha() -> tuple[str, str]:
-        data = client.get('/auth/challenge').json()
+    def captcha(target: TestClient = client) -> tuple[str, str]:
+        data = target.get('/auth/challenge').json()
         return data['challenge'], data['sigil'].replace(' ', '')
 
-    challenge, answer = captcha()
-    setup = client.post('/auth/setup', json={
-        'user': 'admin', 'password': 'long-test-password', 'bootstrap_key': 'api-secret-test',
-        'challenge': challenge, 'captcha': answer,
-    })
-    assert setup.status_code == 200
-    assert setup.cookies.get('slickhub_session')
-    persisted = path.read_text()
-    assert 'long-test-password' not in persisted and 'api-secret-test' not in persisted
-    cookie = setup.cookies.get('slickhub_session')
-    assert 'HttpOnly' in setup.headers['set-cookie']
-    assert client.get('/api/nodes').status_code == 200
-    assert client.post('/api/nodes/missing/revoke', headers={'Origin': 'https://evil.invalid'}).status_code == 403
-    assert client.post('/auth/setup', json={}).status_code == 409
+    try:
+        challenge, answer = captcha()
+        wrong_key = client.post('/auth/setup', json={
+            'user': 'admin', 'password': 'long-test-password', 'bootstrap_key': 'wrong',
+            'challenge': challenge, 'captcha': answer,
+        })
+        assert wrong_key.status_code == 401
+        challenge, answer = captcha()
+        bad_captcha = client.post('/auth/setup', json={
+            'user': 'admin', 'password': 'long-test-password', 'bootstrap_key': 'api-secret-test',
+            'challenge': challenge, 'captcha': 'xxxx',
+        })
+        assert bad_captcha.status_code == 400
+        assert client.post('/auth/setup', content=b'{', headers={'Content-Type': 'application/json'}).status_code == 400
+        assert client.post('/auth/login', content=b'{', headers={'Content-Type': 'application/json'}).status_code == 400
+        assert client.post('/auth/setup', data='{}', headers={'Content-Type': 'text/plain'}).status_code == 400
+        assert client.post('/auth/setup', json=[]).status_code == 400
+        assert client.post('/auth/setup', content=b' ' * 8193, headers={'Content-Type': 'application/json'}).status_code == 413
+        challenge, answer = captcha()
+        cross_origin = client.post('/auth/setup', json={
+            'user': 'admin', 'password': 'long-test-password', 'bootstrap_key': 'api-secret-test',
+            'challenge': challenge, 'captcha': answer,
+        }, headers={'Origin': 'https://evil.invalid'})
+        assert cross_origin.status_code == 403
 
-    # A separate client checks password login and that API-key-free cookies authorize the UI.
-    anon = TestClient(hub_central.app)
-    challenge, answer = captcha()
-    login = anon.post('/auth/login', json={'user': 'admin', 'password': 'long-test-password', 'challenge': challenge, 'captcha': answer})
-    assert login.status_code == 200
-    assert anon.get('/api/nodes').status_code == 200
-    assert anon.post('/auth/logout', headers={'Origin': 'http://testserver'}).status_code == 200
-    assert anon.get('/api/nodes').status_code == 401
-    assert client.post('/v1/chat/completions', headers=AUTH, json={'model': 'none'}).status_code == 404
-    for _ in range(8):
-        challenge, _answer = captcha()
-        failed = client.post('/auth/login', json={'user': 'admin', 'password': 'wrong-password', 'challenge': challenge, 'captcha': 'xxxx'})
-        assert failed.status_code == 400
-    challenge, answer = captcha()
-    locked = client.post('/auth/login', json={'user': 'admin', 'password': 'long-test-password', 'challenge': challenge, 'captcha': answer})
-    assert locked.status_code == 429
-    path.unlink(missing_ok=True)
-    hub_central._AUTH_STATE.clear()
-    hub_central._SESSIONS.pop(cookie, None)
+        challenge, answer = captcha()
+        setup = client.post('/auth/setup', json={
+            'user': 'admin', 'password': 'long-test-password', 'bootstrap_key': 'api-secret-test',
+            'challenge': challenge, 'captcha': answer,
+        })
+        assert setup.status_code == 200
+        assert setup.cookies.get('slickhub_session')
+        assert 'HttpOnly' in setup.headers['set-cookie']
+        persisted = path.read_text()
+        assert 'long-test-password' not in persisted and 'api-secret-test' not in persisted
+        session = setup.cookies.get('slickhub_session')
+        assert client.get('/api/nodes').status_code == 200
+        replay = client.post('/auth/login', json={'user': 'admin', 'password': 'long-test-password', 'challenge': challenge, 'captcha': answer})
+        assert replay.status_code == 400  # bootstrap CAPTCHA challenge was consumed once
+        assert client.post('/api/nodes/missing/revoke', headers={'Origin': 'https://evil.invalid'}).status_code == 403
+        assert client.post('/auth/setup', json={}).status_code == 409
+
+        anon = TestClient(hub_central.app)
+        challenge, answer = captcha(anon)
+        login = anon.post('/auth/login', json={'user': 'admin', 'password': 'long-test-password', 'challenge': challenge, 'captcha': answer})
+        assert login.status_code == 200
+        assert anon.get('/api/nodes').status_code == 200
+        challenge, answer = captcha(anon)
+        cross_login = anon.post('/auth/login', json={'user': 'admin', 'password': 'long-test-password', 'challenge': challenge, 'captcha': answer}, headers={'Origin': 'https://evil.invalid'})
+        assert cross_login.status_code == 403
+        challenge, answer = captcha(anon)
+        assert anon.post('/auth/login', json={'user': 'admin', 'password': 'x' * 1025, 'challenge': challenge, 'captcha': answer}).status_code == 400
+        assert anon.post('/auth/logout', headers={'Origin': 'http://testserver'}).status_code == 200
+        assert anon.get('/api/nodes').status_code == 401
+        anon.cookies.set('slickhub_session', 'tampered-token')
+        assert anon.get('/api/nodes').status_code == 401
+        hub_central._SESSIONS[session] = hub_central.time.time() - 1
+        client.cookies.set('slickhub_session', session)
+        assert client.get('/api/nodes').status_code == 401
+        assert client.get('/v1/models', headers=AUTH).status_code == 200
+
+        hub_central._AUTH_FAILURES.clear()
+        for _ in range(8):
+            challenge, _answer = captcha()
+            failed = client.post('/auth/login', json={'user': 'admin', 'password': 'wrong-password', 'challenge': challenge, 'captcha': 'xxxx'})
+            assert failed.status_code == 400
+        challenge, answer = captcha()
+        locked = client.post('/auth/login', json={'user': 'admin', 'password': 'long-test-password', 'challenge': challenge, 'captcha': answer})
+        assert locked.status_code == 429
+        hub_central._AUTH_CHALLENGE_HITS['testclient'] = [hub_central.time.time()] * 30
+        assert client.get('/auth/challenge').status_code == 429
+        old_cap = hub_central._AUTH_MAX_TRACKED
+        try:
+            hub_central._AUTH_MAX_TRACKED = 4
+            now = hub_central.time.time()
+            hub_central._SESSIONS.update({f's{i}': now + 100 for i in range(8)})
+            hub_central._CAPTCHAS.update({f'c{i}': ('ABCD', now + 100) for i in range(8)})
+            hub_central._AUTH_FAILURES.update({f'f{i}': [now] for i in range(8)})
+            hub_central._AUTH_CHALLENGE_HITS.update({f'h{i}': [now] for i in range(8)})
+            hub_central._prune_auth_state(now)
+            assert all(len(table) <= 4 for table in (hub_central._SESSIONS, hub_central._CAPTCHAS, hub_central._AUTH_FAILURES, hub_central._AUTH_CHALLENGE_HITS))
+        finally:
+            hub_central._AUTH_MAX_TRACKED = old_cap
+            hub_central._SESSIONS.clear()
+            hub_central._CAPTCHAS.clear()
+            hub_central._AUTH_FAILURES.clear()
+            hub_central._AUTH_CHALLENGE_HITS.clear()
+
+        # First setup without HUB_API_KEY is local-only, and Origin checks apply before that exception.
+        path.unlink(missing_ok=True)
+        hub_central._AUTH_STATE.clear()
+        hub_central._AUTH_FAILURES.clear()
+        hub_central.HUB_API_KEY = ''
+        import httpx
+        local = TestClient(hub_central.app, client=('127.0.0.1', 12345))
+        challenge, answer = captcha(local)
+        remote_origin = local.post('/auth/setup', json={'user': 'local', 'password': 'different-password', 'challenge': challenge, 'captcha': answer}, headers={'Origin': 'https://evil.invalid'})
+        assert remote_origin.status_code == 403
+        challenge, answer = captcha(local)
+        local_setup = local.post('/auth/setup', json={'user': 'local', 'password': 'different-password', 'challenge': challenge, 'captcha': answer})
+        assert local_setup.status_code == 200
+    finally:
+        hub_central.HUB_API_KEY = original_key
+        path.unlink(missing_ok=True)
+        hub_central._AUTH_STATE.clear()
+        hub_central._SESSIONS.clear()
+        hub_central._CAPTCHAS.clear()
+        hub_central._AUTH_FAILURES.clear()
+        hub_central._AUTH_CHALLENGE_HITS.clear()
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

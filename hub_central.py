@@ -24,11 +24,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import ipaddress
-import threading
 import json
 import os
 import secrets
 import sqlite3
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -51,6 +51,10 @@ _AUTH_STATE: dict[str, Any] = {}
 _SESSIONS: dict[str, float] = {}
 _CAPTCHAS: dict[str, tuple[str, float]] = {}
 _AUTH_FAILURES: dict[str, list[float]] = {}
+_AUTH_CHALLENGE_HITS: dict[str, list[float]] = {}
+_AUTH_MAX_BODY = 8192
+_AUTH_MAX_TRACKED = 4096
+_AUTH_WINDOW_S = 900
 
 app = FastAPI(title="SlickHub Central Hub", version="0.2.2")
 try:
@@ -313,16 +317,71 @@ def _verify_captcha(body: dict[str, Any]) -> bool:
     return bool(saved and saved[1] >= time.time() and secrets.compare_digest(str(body.get("captcha") or "").replace(" ", "").upper(), saved[0]))
 
 
+def _prune_auth_state(now: float | None = None) -> None:
+    now = time.time() if now is None else now
+    for token, expiry in list(_SESSIONS.items()):
+        if expiry <= now:
+            _SESSIONS.pop(token, None)
+    for key, (_answer, expiry) in list(_CAPTCHAS.items()):
+        if expiry <= now:
+            _CAPTCHAS.pop(key, None)
+    for table in (_AUTH_FAILURES, _AUTH_CHALLENGE_HITS):
+        for ip, hits in list(table.items()):
+            recent = [stamp for stamp in hits if now - stamp < _AUTH_WINDOW_S]
+            if recent:
+                table[ip] = recent[-(30 if table is _AUTH_CHALLENGE_HITS else 8):]
+            else:
+                table.pop(ip, None)
+    for table in (_SESSIONS, _CAPTCHAS, _AUTH_FAILURES, _AUTH_CHALLENGE_HITS):
+        while len(table) > _AUTH_MAX_TRACKED:
+            table.pop(next(iter(table)))
+
+
 def _auth_fail(ip: str) -> None:
     now = time.time()
-    _AUTH_FAILURES[ip] = [t for t in _AUTH_FAILURES.get(ip, []) if now - t < 900] + [now]
+    _prune_auth_state(now)
+    _AUTH_FAILURES[ip] = (_AUTH_FAILURES.get(ip, []) + [now])[-8:]
+    _prune_auth_state(now)
 
 
 def _auth_limited(ip: str) -> bool:
-    return len([t for t in _AUTH_FAILURES.get(ip, []) if time.time() - t < 900]) >= 8
+    return len([t for t in _AUTH_FAILURES.get(ip, []) if time.time() - t < _AUTH_WINDOW_S]) >= 8
+
+
+def _check_same_origin(req: Request) -> None:
+    origin = req.headers.get("origin")
+    if origin and origin.rstrip("/") != str(req.base_url).rstrip("/"):
+        raise HTTPException(403, "Cross-origin request denied")
+
+
+async def _read_auth_body(req: Request) -> dict[str, Any]:
+    if req.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(400, "Expected application/json")
+    _check_same_origin(req)
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in req.stream():
+        size += len(chunk)
+        if size > _AUTH_MAX_BODY:
+            raise HTTPException(413, "Authentication request too large")
+        chunks.append(chunk)
+    try:
+        body = json.loads(b"".join(chunks))
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(400, "Invalid JSON body")
+    if not isinstance(body, dict):
+        raise HTTPException(400, "JSON body must be an object")
+    return body
+
+
+def _password_hash(password: str, salt: bytes) -> bytes:
+    return hashlib.scrypt(password.encode(), salt=salt, n=2**15, r=8, p=1, dklen=32, maxmem=64 * 1024 * 1024)
 
 
 def _issue_session(user: str, *, secure: bool = False) -> JSONResponse:
+    _prune_auth_state()
+    while len(_SESSIONS) >= _AUTH_MAX_TRACKED:
+        _SESSIONS.pop(next(iter(_SESSIONS)))
     token = secrets.token_urlsafe(32)
     _SESSIONS[token] = time.time() + SESSION_TTL_S
     response = JSONResponse({"ok": True, "user": user, "expires_in": SESSION_TTL_S})
@@ -835,7 +894,8 @@ _DASHBOARD_HTML = """<!doctype html>
       th_action: 'Acción', th_time: 'Hora', th_evt: 'Evento', th_detail: 'Detalle',
       approve: 'Aprobar', reject: 'Rechazar', revoke: 'Revocar',
       pending_pill: (n) => `${n} pendiente(s)`,
-      auth_err: 'Introduce una HUB_API_KEY válida arriba para ver y gestionar nodos.',
+      auth_err: 'Inicia sesión para ver y gestionar nodos.',
+      logout: 'Cerrar sesión',
       err_http: (s) => `Error ${s}`,
     },
     en: {
@@ -861,7 +921,8 @@ _DASHBOARD_HTML = """<!doctype html>
       th_action: 'Action', th_time: 'Time', th_evt: 'Event', th_detail: 'Detail',
       approve: 'Approve', reject: 'Reject', revoke: 'Revoke',
       pending_pill: (n) => `${n} pending`,
-      auth_err: 'Enter a valid HUB_API_KEY above to view and manage nodes.',
+      auth_err: 'Sign in to view and manage nodes.',
+      logout: 'Log out',
       err_http: (s) => `Error ${s}`,
     },
   };
@@ -914,6 +975,7 @@ _DASHBOARD_HTML = """<!doctype html>
     document.getElementById('thSMNode').textContent = d.th_sm_node;
     document.getElementById('thSMState').textContent = d.th_sm_state;
     document.getElementById('btnLang').textContent = lang.toUpperCase();
+    document.getElementById('btnLogout').textContent = d.logout;
     document.getElementById('lblKOnline').textContent = d.k_online;
     document.getElementById('lblKPending').textContent = d.k_pending;
     document.getElementById('lblKModels').textContent = d.k_models;
@@ -964,7 +1026,7 @@ _DASHBOARD_HTML = """<!doctype html>
         fetch('/v1/models', { headers: hdrs() }),
         fetch('/api/traffic?limit=60', { headers: hdrs() }),
       ]);
-      if (nRes.status === 401) { showErr(d.auth_err); return; }
+      if (nRes.status === 401) { showErr(d.auth_err); window.showAuthGate?.(); return; }
       if (!nRes.ok) { showErr(d.err_http(nRes.status)); return; }
       showErr('');
       const nd = await nRes.json();
@@ -1570,10 +1632,20 @@ _DASHBOARD_HTML = """<!doctype html>
 
 
 @app.get("/auth/challenge")
-async def auth_challenge() -> dict[str, str]:
+async def auth_challenge(req: Request) -> dict[str, str]:
+    now = time.time()
+    _prune_auth_state(now)
+    ip = req.client.host if req.client else "unknown"
+    hits = [stamp for stamp in _AUTH_CHALLENGE_HITS.get(ip, []) if now - stamp < _AUTH_WINDOW_S]
+    if len(hits) >= 30:
+        raise HTTPException(429, "Too many CAPTCHA requests")
+    _AUTH_CHALLENGE_HITS[ip] = (hits + [now])[-30:]
+    _prune_auth_state(now)
+    while len(_CAPTCHAS) >= _AUTH_MAX_TRACKED:
+        _CAPTCHAS.pop(next(iter(_CAPTCHAS)))
     key = secrets.token_urlsafe(24)
     answer = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789@#$%&*+") for _ in range(4))
-    _CAPTCHAS[key] = (answer, time.time() + 180)
+    _CAPTCHAS[key] = (answer, now + 180)
     return {"challenge": key, "sigil": " ".join(answer)}
 
 
@@ -1584,24 +1656,35 @@ async def auth_status(req: Request) -> dict[str, bool]:
 
 @app.post("/auth/setup")
 async def auth_setup(req: Request) -> JSONResponse:
-    body = await req.json()
+    body = await _read_auth_body(req)
     ip = req.client.host if req.client else "unknown"
-    if _auth_limited(ip): raise HTTPException(429, "Too many attempts")
+    if _auth_limited(ip):
+        raise HTTPException(429, "Too many attempts")
     with _AUTH_LOCK:
-        if _AUTH_STATE or AUTH_PATH.exists(): raise HTTPException(409, "Hub is already configured")
+        if _AUTH_STATE or AUTH_PATH.exists():
+            raise HTTPException(409, "Hub is already configured")
         if HUB_API_KEY:
-            if not secrets.compare_digest(str(body.get("bootstrap_key") or ""), HUB_API_KEY):
-                _auth_fail(ip); raise HTTPException(401, "Invalid bootstrap key")
+            bootstrap_key = body.get("bootstrap_key")
+            if not isinstance(bootstrap_key, str) or not secrets.compare_digest(bootstrap_key, HUB_API_KEY):
+                _auth_fail(ip)
+                raise HTTPException(401, "Invalid bootstrap key")
         else:
             try:
                 if not req.client or not ipaddress.ip_address(req.client.host).is_loopback or req.headers.get("x-forwarded-for"):
                     raise HTTPException(403, "Initial setup is restricted to loopback")
-            except ValueError: raise HTTPException(403, "Initial setup is restricted to loopback")
-        if not _verify_captcha(body): _auth_fail(ip); raise HTTPException(400, "Invalid CAPTCHA")
-        user, password = str(body.get("user") or "").strip(), str(body.get("password") or "")
-        if not user or len(user) > 80 or not 12 <= len(password) <= 1024 or (HUB_API_KEY and secrets.compare_digest(password, HUB_API_KEY)): raise HTTPException(400, "Choose a distinct password of at least 12 characters")
+            except ValueError:
+                raise HTTPException(403, "Initial setup is restricted to loopback")
+        if not _verify_captcha(body):
+            _auth_fail(ip)
+            raise HTTPException(400, "Invalid CAPTCHA")
+        user, password = body.get("user"), body.get("password")
+        if not isinstance(user, str) or not isinstance(password, str):
+            raise HTTPException(400, "Username and password must be strings")
+        user = user.strip()
+        if not user or len(user) > 80 or not 12 <= len(password) <= 1024 or (HUB_API_KEY and secrets.compare_digest(password, HUB_API_KEY)):
+            raise HTTPException(400, "Choose a distinct password of at least 12 characters")
         salt = secrets.token_bytes(16)
-        state = {"user": user, "salt": salt.hex(), "hash": hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32).hex()}
+        state = {"user": user, "salt": salt.hex(), "hash": _password_hash(password, salt).hex()}
         AUTH_PATH.parent.mkdir(parents=True, exist_ok=True)
         try:
             fd = os.open(AUTH_PATH, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -1617,13 +1700,22 @@ async def auth_setup(req: Request) -> JSONResponse:
 
 @app.post("/auth/login")
 async def auth_login(req: Request) -> JSONResponse:
-    body = await req.json(); ip = req.client.host if req.client else "unknown"
-    if _auth_limited(ip): raise HTTPException(429, "Too many attempts")
-    if not _verify_captcha(body): _auth_fail(ip); raise HTTPException(400, "Invalid CAPTCHA")
+    body = await _read_auth_body(req)
+    ip = req.client.host if req.client else "unknown"
+    if _auth_limited(ip):
+        raise HTTPException(429, "Too many attempts")
+    if not _verify_captcha(body):
+        _auth_fail(ip)
+        raise HTTPException(400, "Invalid CAPTCHA")
+    user, password = body.get("user"), body.get("password")
+    if not isinstance(user, str) or not isinstance(password, str) or not 1 <= len(password) <= 1024 or len(user) > 80:
+        _auth_fail(ip)
+        raise HTTPException(400, "Invalid username or password")
     salt = bytes.fromhex(_AUTH_STATE.get("salt", "00" * 16))
-    candidate = hashlib.scrypt(str(body.get("password") or "").encode(), salt=salt, n=2**14, r=8, p=1, dklen=32).hex()
-    if not _AUTH_STATE or str(body.get("user") or "") != _AUTH_STATE.get("user") or not secrets.compare_digest(candidate, _AUTH_STATE.get("hash", "")):
-        _auth_fail(ip); raise HTTPException(401, "Invalid credentials")
+    candidate = _password_hash(password, salt).hex()
+    if not _AUTH_STATE or user != _AUTH_STATE.get("user") or not secrets.compare_digest(candidate, _AUTH_STATE.get("hash", "")):
+        _auth_fail(ip)
+        raise HTTPException(401, "Invalid credentials")
     _AUTH_FAILURES.pop(ip, None)
     return _issue_session(str(_AUTH_STATE["user"]), secure=req.url.scheme == "https")
 
@@ -1641,7 +1733,7 @@ async def dashboard() -> HTMLResponse:
     gate = r'''<style>#gate{position:fixed;inset:0;z-index:200;background:#05080a;color:#8dffc0;display:grid;place-items:center;font:14px ui-monospace,monospace}.gatebox{width:min(440px,92vw);padding:24px;border:1px solid #1c4634;background:linear-gradient(145deg,#0b1717,#040709);box-shadow:0 0 42px #164c35}.gatebox pre{font-size:10px;overflow:hidden;color:#5ef2ff;background:linear-gradient(90deg,#0d241b,#102035,#220d26);padding:10px}.gatebox input{display:block;width:100%;margin:8px 0;padding:10px}.gatebox button{padding:10px;color:#8dffc0}.gateerr{color:#ff6b5e;min-height:20px}</style><section id="gate"><form class="gatebox" id="gateform"><pre>╔══════════════════════════════════╗
 ║  SLICKHUB // CENTRAL MAINFRAME  ║
 ║  AUTHENTICATED CONTROL CHANNEL  ║
-╚══════════════════════════════════╝</pre><h2 id="gt">Hub access</h2><p id="gd">Create the first administrator or sign in.</p><input id="gu" autocomplete="username"><input id="gp" type="password" autocomplete="current-password"><input id="gk" type="password" autocomplete="off" style="display:none"><div style="display:flex;align-items:center;gap:8px"><pre id="gsigil">----</pre><button type="button" id="gr">↻</button></div><input id="gc" autocomplete="off"><div class="gateerr" id="ge"></div><button id="gb" type="submit">Continue / Continuar</button><button type="button" id="gl">EN / ES</button></form></section><script>(async()=>{let es=(navigator.language||"").toLowerCase().startsWith("es"),setup=false,ch="";const $=id=>document.getElementById(id);function lang(){$("gt").textContent=setup?(es?"Crear administrador":"Create administrator"):(es?"Acceso al Hub":"Hub access");$("gd").textContent=setup?(es?"Crea una contraseña distinta de la clave de bootstrap (mínimo 12 caracteres). La clave de bootstrap solo autoriza el primer registro.":"Choose a password distinct from the bootstrap key (at least 12 characters). The bootstrap key only authorizes initial setup."):(es?"Inicia sesión para continuar.":"Sign in to continue.");$("gu").placeholder=es?"Usuario":"User";$("gp").placeholder=es?"Contraseña":"Password";$("gc").placeholder=es?"Escribe los cuatro sigilos":"Enter the four sigils";$("gk").placeholder=es?"Clave de bootstrap":"Bootstrap key";$("gb").textContent=es?"Continuar":"Continue"}async function challenge(){const d=await fetch("/auth/challenge").then(r=>r.json());ch=d.challenge;$("gsigil").textContent=d.sigil;$("gc").value=""}$("gr").onclick=challenge;$("gl").onclick=()=>{es=!es;lang()};const st=await fetch("/auth/status").then(r=>r.json());if(st.authenticated){$("gate").remove();$("btnLogout").style.display="";return}setup=!st.configured;$("gk").style.display=setup&&st.bootstrap_required?"block":"none";lang();await challenge();$("gateform").onsubmit=async e=>{e.preventDefault();const body={user:$("gu").value,password:$("gp").value,challenge:ch,captcha:$("gc").value,bootstrap_key:$("gk").value};const r=await fetch(setup?"/auth/setup":"/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});if(!r.ok){$("ge").textContent=(es?"Error de acceso: ":"Access error: ")+r.status;await challenge();return}$("gate").remove();$("btnLogout").style.display="";refresh()}})();async function hubLogout(){await fetch("/auth/logout",{method:"POST",credentials:"same-origin"});location.reload()}</script>'''
+╚══════════════════════════════════╝</pre><h2 id="gt">Hub access</h2><p id="gd">Create the first administrator or sign in.</p><input id="gu" autocomplete="username"><input id="gp" type="password" autocomplete="current-password"><input id="gk" type="password" autocomplete="off" style="display:none"><div style="display:flex;align-items:center;gap:8px"><pre id="gsigil">----</pre><button type="button" id="gr">↻</button></div><input id="gc" autocomplete="off"><div class="gateerr" id="ge"></div><button id="gb" type="submit">Continue / Continuar</button><button type="button" id="gl">EN / ES</button></form></section><script>(async()=>{let es=(navigator.language||"").toLowerCase().startsWith("es"),setup=false,ch="";const $=id=>document.getElementById(id);function lang(){$("gt").textContent=setup?(es?"Crear administrador":"Create administrator"):(es?"Acceso al Hub":"Hub access");$("gd").textContent=setup?(es?"Crea una contraseña distinta de la clave de bootstrap (mínimo 12 caracteres). La clave de bootstrap solo autoriza el primer registro.":"Choose a password distinct from the bootstrap key (at least 12 characters). The bootstrap key only authorizes initial setup."):(es?"Inicia sesión para continuar.":"Sign in to continue.");$("gu").placeholder=es?"Usuario":"User";$("gp").placeholder=es?"Contraseña":"Password";$("gc").placeholder=es?"Escribe los cuatro sigilos":"Enter the four sigils";$("gk").placeholder=es?"Clave de bootstrap":"Bootstrap key";$("gb").textContent=es?"Continuar":"Continue"}async function challenge(){const d=await fetch("/auth/challenge").then(r=>r.json());ch=d.challenge;$("gsigil").textContent=d.sigil;$("gc").value=""}$("gr").onclick=challenge;$("gl").onclick=()=>{es=!es;lang()};const st=await fetch("/auth/status").then(r=>r.json());window.showAuthGate=()=>{$("gate").style.display="grid";$("btnLogout").style.display="none";setup=false;$("gk").style.display="none";lang();challenge()};if(st.authenticated){$("gate").style.display="none";$("btnLogout").style.display="";return}setup=!st.configured;$("gk").style.display=setup&&st.bootstrap_required?"block":"none";lang();await challenge();$("gateform").onsubmit=async e=>{e.preventDefault();const body={user:$("gu").value,password:$("gp").value,challenge:ch,captcha:$("gc").value,bootstrap_key:$("gk").value};const r=await fetch(setup?"/auth/setup":"/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});if(!r.ok){$("ge").textContent=(es?"Error de acceso: ":"Access error: ")+r.status;await challenge();return}setup=false;$("gate").style.display="none";$("btnLogout").style.display="";refresh()}})();async function hubLogout(){await fetch("/auth/logout",{method:"POST",credentials:"same-origin"});location.reload()}</script>'''
     return HTMLResponse(_DASHBOARD_HTML.replace("</body>", gate + "</body>"), headers={"Cache-Control": "no-store"})
 
 
