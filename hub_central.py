@@ -424,10 +424,10 @@ _DASHBOARD_HTML = """<!doctype html>
   .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .err-box { color: var(--red); font-size: 12px; font-family: var(--mono); display: none; border: 1px solid var(--red); padding: 6px 10px; background: color-mix(in srgb, var(--red) 8%, transparent); }
   .tabs {
-    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px;
-    padding: 10px clamp(12px, 2vw, 28px) 0; width: 100%;
+    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px;
+    padding: 10px clamp(12px, 1.8vw, 24px) 0; width: 100%;
   }
-  @media (max-width: 900px) { .tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 1020px) { .tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @media (max-width: 600px) { .tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .tab {
     background: var(--panel); color: var(--text); border: 1px solid var(--border);
@@ -452,7 +452,7 @@ _DASHBOARD_HTML = """<!doctype html>
   #hpane-swarm.active { grid-template-rows: minmax(0, 1fr) minmax(0, auto); }
   #hpane-swarm > .card { max-height: 22vh; overflow-y: auto; }
   #hpane-traffic.active { grid-template-rows: minmax(0, 1fr); }
-  #hpane-nodes.active, #hpane-mcp.active, #hpane-security.active { overflow-y: auto; align-content: start; }
+  #hpane-nodes.active, #hpane-mcp.active, #hpane-security.active, #hpane-stats.active { overflow-y: auto; align-content: start; }
   @media (max-width: 960px) {
     .pane { height: auto; overflow: visible; }
     #hpane-swarm > .card { max-height: none; }
@@ -502,6 +502,7 @@ _DASHBOARD_HTML = """<!doctype html>
   <button class="tab" data-htab="nodes" onclick="setTab('nodes')"><span class="tidx">[03]</span><span id="tabNodes">Nodes &amp; Network</span><span class="tled">●</span></button>
   <button class="tab" data-htab="mcp" onclick="setTab('mcp')"><span class="tidx">[04]</span><span id="tabMcp">MCP</span><span class="tled">●</span></button>
   <button class="tab" data-htab="security" onclick="setTab('security')"><span class="tidx">[05]</span><span id="tabSecurity">Flags &amp; Audit</span><span class="tled">●</span></button>
+  <button class="tab" data-htab="stats" onclick="setTab('stats')"><span class="tidx">[06]</span><span id="tabStats">Stats</span><span class="tled">●</span></button>
 </nav>
 <div class="wrap">
   <div class="err-box" id="errBox"></div>
@@ -547,6 +548,15 @@ _DASHBOARD_HTML = """<!doctype html>
           <div class="insp-box"><span id="lblInsReqs">Requests</span><b id="insM4">0</b></div>
         </div>
         <div class="row" style="margin-top:12px" id="inspActions"></div>
+        <div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--border);display:grid;gap:6px">
+          <div class="mono" style="font-size:10.5px;color:var(--cy);letter-spacing:.1em;text-transform:uppercase" id="lblQuickTest">Swarm Quick Test</div>
+          <select id="qtModel" style="width:100%"><option value="">-- model --</option></select>
+          <div class="row" style="flex-wrap:nowrap">
+            <input id="qtPrompt" type="text" value="Reply with: SWARM OK" style="flex:1;min-width:0" />
+            <button class="ok" onclick="runSwarmQuickTest()" id="btnQtRun">Run</button>
+          </div>
+          <pre class="mono" id="qtOut" style="margin:0;background:var(--deep);border:1px solid var(--border);padding:7px 9px;font-size:10.5px;max-height:92px;overflow:auto;white-space:pre-wrap;color:var(--muted)">--</pre>
+        </div>
       </div>
     </div>
     <div class="card">
@@ -613,11 +623,47 @@ _DASHBOARD_HTML = """<!doctype html>
       </table>
     </div>
   </div>
+
+  <div class="pane" id="hpane-stats">
+    <div class="kpis">
+      <div class="kpi"><span id="lblStAllow">Allowed</span><b id="stAllow">0</b></div>
+      <div class="kpi"><span id="lblStFlag">Flagged</span><b id="stFlag" style="color:var(--amber)">0</b></div>
+      <div class="kpi"><span id="lblStBlock">Blocked</span><b id="stBlock" style="color:var(--red)">0</b></div>
+      <div class="kpi"><span id="lblStAudit">Audit Events</span><b id="stAudit">0</b></div>
+    </div>
+    <div class="card">
+      <div class="card-title"><span id="lblStBarTitle">Traffic breakdown (persisted SQLite)</span><span class="mono muted" id="stBarMeta" style="font-size:11px">hub_history.db</span></div>
+      <div style="display:flex;height:14px;width:100%;border:1px solid var(--border);background:var(--deep);overflow:hidden">
+        <div id="stSegAllow" style="background:var(--mint);width:0%;transition:width .25s"></div>
+        <div id="stSegFlag" style="background:var(--amber);width:0%;transition:width .25s"></div>
+        <div id="stSegBlock" style="background:var(--red);width:0%;transition:width .25s"></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title"><span id="lblDiagTitle">Diagnostics &amp; Smoke Tests</span><span class="mono muted" id="diagBadge" style="font-size:11px">READY</span></div>
+      <div class="row" style="margin-bottom:8px">
+        <button onclick="diagCheck('/health','GET /health')" id="btnDiagHealth">Test /health</button>
+        <button onclick="diagCheck('/v1/models','GET /v1/models')" id="btnDiagModels">Test /v1/models</button>
+        <button onclick="diagCheck('/mcp','GET /mcp')" id="btnDiagMcp">Test /mcp</button>
+        <button class="ok" onclick="runSwarmQuickTest('diagOut')" id="btnDiagInfer">Test Inference</button>
+      </div>
+      <pre class="mono" id="diagOut" style="margin:0;background:var(--deep);border:1px solid var(--border);padding:8px 10px;font-size:11px;max-height:150px;overflow:auto;white-space:pre-wrap;color:var(--muted)">--</pre>
+    </div>
+    <div class="card">
+      <div class="card-title"><span id="lblStNodes">Per-node statistics</span><span class="mono muted" id="stNodesCount" style="font-size:11px">0</span></div>
+      <table>
+        <thead><tr><th>Node</th><th>Status</th><th>OS</th><th>GPU</th><th>Models</th><th>Reqs</th></tr></thead>
+        <tbody id="stNodesBody"><tr><td colspan="6" class="muted">No nodes.</td></tr></tbody>
+      </table>
+    </div>
+  </div>
 </div>
 <script>
   const I18N = {
     es: {
-      tab_nodes: 'Red y Nodos', tab_swarm: 'Mapa Swarm', tab_traffic: 'Monitor Tráfico', tab_mcp: 'MCP', tab_security: 'Flags y Auditoría',
+      tab_nodes: 'Red y Nodos', tab_swarm: 'Mapa Swarm', tab_traffic: 'Monitor Tráfico', tab_mcp: 'MCP', tab_security: 'Flags y Auditoría', tab_stats: 'Stats',
+      qt_title: 'Swarm Quick Test', qt_run: 'Probar', st_allow: 'Permitidas', st_flag: 'Flagged', st_block: 'Bloqueadas', st_audit: 'Eventos audit',
+      st_bar: 'Reparto de tráfico (SQLite persistente)', diag_title: 'Diagnóstico y smoke tests', st_nodes: 'Estadísticas por nodo',
       mcp_title: 'Servidor MCP (StreamableHTTP · JSON-RPC 2.0)', mcp_endpoint: 'Endpoint:',
       mcp_info_btn: 'Probar GET /mcp', mcp_list_btn: 'Ejecutar swarm_list_models',
       mcp_tools: 'Herramientas disponibles', mcp_desc: 'Descripción',
@@ -641,7 +687,9 @@ _DASHBOARD_HTML = """<!doctype html>
       err_http: (s) => `Error ${s}`,
     },
     en: {
-      tab_nodes: 'Nodes & Network', tab_swarm: 'Swarm Map', tab_traffic: 'Traffic Monitor', tab_mcp: 'MCP', tab_security: 'Flags & Audit',
+      tab_nodes: 'Nodes & Network', tab_swarm: 'Swarm Map', tab_traffic: 'Traffic Monitor', tab_mcp: 'MCP', tab_security: 'Flags & Audit', tab_stats: 'Stats',
+      qt_title: 'Swarm Quick Test', qt_run: 'Run', st_allow: 'Allowed', st_flag: 'Flagged', st_block: 'Blocked', st_audit: 'Audit Events',
+      st_bar: 'Traffic breakdown (persisted SQLite)', diag_title: 'Diagnostics & Smoke Tests', st_nodes: 'Per-node statistics',
       mcp_title: 'MCP Server (StreamableHTTP · JSON-RPC 2.0)', mcp_endpoint: 'Endpoint:',
       mcp_info_btn: 'Test GET /mcp', mcp_list_btn: 'Run swarm_list_models',
       mcp_tools: 'Available tools', mcp_desc: 'Description',
@@ -680,6 +728,16 @@ _DASHBOARD_HTML = """<!doctype html>
     document.getElementById('tabSwarm').textContent = d.tab_swarm;
     document.getElementById('tabTraffic').textContent = d.tab_traffic;
     document.getElementById('tabSecurity').textContent = d.tab_security;
+    document.getElementById('tabStats').textContent = d.tab_stats;
+    document.getElementById('lblQuickTest').textContent = d.qt_title;
+    document.getElementById('btnQtRun').textContent = d.qt_run;
+    document.getElementById('lblStAllow').textContent = d.st_allow;
+    document.getElementById('lblStFlag').textContent = d.st_flag;
+    document.getElementById('lblStBlock').textContent = d.st_block;
+    document.getElementById('lblStAudit').textContent = d.st_audit;
+    document.getElementById('lblStBarTitle').textContent = d.st_bar;
+    document.getElementById('lblDiagTitle').textContent = d.diag_title;
+    document.getElementById('lblStNodes').textContent = d.st_nodes;
     document.getElementById('lblMcpTitle').textContent = d.mcp_title;
     document.getElementById('lblMcpEndpoint').textContent = d.mcp_endpoint;
     document.getElementById('btnMcpInfo').textContent = d.mcp_info_btn;
@@ -844,6 +902,38 @@ _DASHBOARD_HTML = """<!doctype html>
       led('nodes', pending.length ? 'led-warn' : (online.length ? 'led-ok' : ''));
       led('traffic', (td.events || []).some(e => e.action === 'block') ? 'led-err' : ((td.events || []).length ? 'led-ok' : ''));
       led('mcp', 'led-ok');
+      // Populate Quick Test model selector without losing selection
+      const qtSel = document.getElementById('qtModel');
+      if (qtSel) {
+        const prev = qtSel.value;
+        qtSel.innerHTML = smList.length
+          ? smList.map(m => `<option value="${esc(m.id)}">${esc(m.id)}</option>`).join('')
+          : '<option value="">-- no models online --</option>';
+        if (prev && smList.some(m => m.id === prev)) qtSel.value = prev;
+      }
+      // Update Stats tab
+      const trEvts = td.events || [];
+      const nAllow = trEvts.filter(e => e.action === 'allow').length;
+      const nFlag = trEvts.filter(e => e.action === 'flag').length;
+      const nBlock = trEvts.filter(e => e.action === 'block').length;
+      const nTot = Math.max(1, nAllow + nFlag + nBlock);
+      document.getElementById('stAllow').textContent = nAllow;
+      document.getElementById('stFlag').textContent = nFlag;
+      document.getElementById('stBlock').textContent = nBlock;
+      document.getElementById('stAudit').textContent = evts.length;
+      document.getElementById('stSegAllow').style.width = ((nAllow / nTot) * 100).toFixed(1) + '%';
+      document.getElementById('stSegFlag').style.width = ((nFlag / nTot) * 100).toFixed(1) + '%';
+      document.getElementById('stSegBlock').style.width = ((nBlock / nTot) * 100).toFixed(1) + '%';
+      document.getElementById('stNodesCount').textContent = allNodes.length;
+      document.getElementById('stNodesBody').innerHTML = allNodes.length ? allNodes.map(n => `<tr>
+        <td class="mono"><b>${esc(n.name)}</b></td>
+        <td><span class="badge ${n.online ? 'ok' : 'off'}">${n.online ? 'ONLINE' : 'OFFLINE'}</span></td>
+        <td class="mono muted">${esc(n.os)}</td>
+        <td class="mono muted">${esc(n.gpu?.name || '--')}</td>
+        <td class="mono">${(n.models || []).length}</td>
+        <td class="mono">${n.requests_served || 0}</td>
+      </tr>`).join('') : '<tr><td colspan="6" class="muted">No nodes.</td></tr>';
+      led('stats', online.length ? 'led-ok' : '');
       led('security', evts.some(e => e.event && (e.event.includes('fail') || e.event.includes('reject') || e.event.includes('revoke'))) ? 'led-err' : (evts.length ? 'led-ok' : ''));
     } catch (e) { showErr(e.message); }
   }
@@ -980,6 +1070,41 @@ _DASHBOARD_HTML = """<!doctype html>
     const btn = document.getElementById('btnMcpCopy');
     btn.textContent = t().mcp_copied;
     setTimeout(() => { btn.textContent = t().mcp_copy; }, 1400);
+  }
+  async function runSwarmQuickTest(outId) {
+    const out = document.getElementById(outId || 'qtOut');
+    const model = (document.getElementById('qtModel')?.value || '').trim();
+    const prompt = (document.getElementById('qtPrompt')?.value || 'Reply with: SWARM OK').trim();
+    if (!model) { out.style.color = 'var(--amber)'; out.textContent = 'No online model selected.'; return; }
+    out.style.color = 'var(--cy)';
+    out.textContent = `Testing ${model}...`;
+    const t0 = performance.now();
+    try {
+      const r = await fetch('/v1/chat/completions', {
+        method: 'POST',
+        headers: { ...headers(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: 64, stream: false }),
+      });
+      const ms = Math.round(performance.now() - t0);
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { out.style.color = 'var(--red)'; out.textContent = `ERR ${r.status} (${ms}ms): ${j.detail || JSON.stringify(j)}`; return; }
+      const txt = j.choices?.[0]?.message?.content || JSON.stringify(j);
+      out.style.color = 'var(--mint)';
+      out.textContent = `[OK · ${ms}ms] ${txt}`;
+    } catch (e) { out.style.color = 'var(--red)'; out.textContent = e.message; }
+  }
+  async function diagCheck(path, label) {
+    const out = document.getElementById('diagOut');
+    const b = document.getElementById('diagBadge');
+    const t0 = performance.now();
+    try {
+      const r = await fetch(path, { headers: headers() });
+      const ms = Math.round(performance.now() - t0);
+      const txt = await r.text();
+      b.textContent = r.ok ? `OK · ${ms}ms` : `ERR ${r.status}`;
+      out.style.color = r.ok ? 'var(--mint)' : 'var(--red)';
+      out.textContent = `${label} -> HTTP ${r.status} (${ms}ms)\n${txt.slice(0, 600)}`;
+    } catch (e) { b.textContent = 'ERR'; out.style.color = 'var(--red)'; out.textContent = e.message; }
   }
   function cssVar(name, fallback) {
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;

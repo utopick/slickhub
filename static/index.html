@@ -882,6 +882,108 @@
       .hist-kpis { grid-template-columns: 1fr; }
       header { gap: 8px; }
     }
+    /* ===== MAINFRAME CRT THEME ENGINE (default: phosphor; "classic" = original rounded UI) ===== */
+    html[data-ui-theme="phosphor"] {
+      --bg-deep: #040709; --bg: #05080a; --card: #0a1114; --card-inner: #070d10;
+      --raised: #0f1b20; --raised-hi: #16262c;
+      --border: #1c4634; --border-hi: #2b6e52;
+      --text: #8dffc0; --text-sec: #68cc96; --muted: #3d8a66;
+      --mint: #5ef2ff; --mint-dim: rgba(94, 242, 255, 0.12);
+      --pos: #8dffc0; --pos-dim: rgba(141, 255, 192, 0.12);
+      --amber: #ffb000; --amber-dim: rgba(255, 176, 0, 0.12);
+      --red: #ff3d81; --red-dim: rgba(255, 61, 129, 0.12);
+    }
+    html[data-ui-theme="amber"] {
+      --bg-deep: #070400; --bg: #0a0600; --card: #140c02; --card-inner: #0e0801;
+      --raised: #1e1304; --raised-hi: #2a1b06;
+      --border: #4a3208; --border-hi: #7a520d;
+      --text: #ffb000; --text-sec: #d49400; --muted: #8a5f10;
+      --mint: #ffd866; --mint-dim: rgba(255, 216, 102, 0.12);
+      --pos: #ffb000; --pos-dim: rgba(255, 176, 0, 0.12);
+      --amber: #fff0b0; --amber-dim: rgba(255, 240, 176, 0.12);
+      --red: #ff5a1f; --red-dim: rgba(255, 90, 31, 0.12);
+    }
+    html[data-ui-theme="ice"] {
+      --bg-deep: #03050a; --bg: #04070d; --card: #0a1220; --card-inner: #070d18;
+      --raised: #101d33; --raised-hi: #172a4a;
+      --border: #1b3550; --border-hi: #2b5480;
+      --text: #a8d8ff; --text-sec: #7eb2dc; --muted: #4a7396;
+      --mint: #ffffff; --mint-dim: rgba(255, 255, 255, 0.10);
+      --pos: #a8d8ff; --pos-dim: rgba(168, 216, 255, 0.12);
+      --amber: #7df9ff; --amber-dim: rgba(125, 249, 255, 0.12);
+      --red: #5e8bff; --red-dim: rgba(94, 139, 255, 0.14);
+    }
+    html[data-ui-theme="synth"] {
+      --bg-deep: #07020e; --bg: #0b0414; --card: #150a24; --card-inner: #10071c;
+      --raised: #1f0f36; --raised-hi: #2c154a;
+      --border: #3f1f5c; --border-hi: #663394;
+      --text: #ff9be8; --text-sec: #d47ac0; --muted: #8a4f9c;
+      --mint: #3df5ff; --mint-dim: rgba(61, 245, 255, 0.12);
+      --pos: #3df5ff; --pos-dim: rgba(61, 245, 255, 0.12);
+      --amber: #ffe14d; --amber-dim: rgba(255, 225, 77, 0.12);
+      --red: #ff7a3d; --red-dim: rgba(255, 122, 61, 0.14);
+    }
+    html[data-ui-theme="red"] {
+      --bg-deep: #060202; --bg: #0a0303; --card: #160707; --card-inner: #100505;
+      --raised: #220b0b; --raised-hi: #301010;
+      --border: #4d1915; --border-hi: #802922;
+      --text: #ff6b5e; --text-sec: #d9554a; --muted: #8f3a33;
+      --mint: #ffc2b0; --mint-dim: rgba(255, 194, 176, 0.10);
+      --pos: #ff6b5e; --pos-dim: rgba(255, 107, 94, 0.12);
+      --amber: #ffb000; --amber-dim: rgba(255, 176, 0, 0.12);
+      --red: #ffffff; --red-dim: rgba(255, 255, 255, 0.12);
+    }
+    html[data-ui-theme="mono"] {
+      --bg-deep: #040404; --bg: #060606; --card: #101010; --card-inner: #0b0b0b;
+      --raised: #1a1a1a; --raised-hi: #242424;
+      --border: #333333; --border-hi: #555555;
+      --text: #d8d8d8; --text-sec: #a6a6a6; --muted: #777777;
+      --mint: #ffffff; --mint-dim: rgba(255, 255, 255, 0.10);
+      --pos: #d8d8d8; --pos-dim: rgba(216, 216, 216, 0.10);
+      --amber: #ffffff; --amber-dim: rgba(255, 255, 255, 0.10);
+      --red: #9a9a9a; --red-dim: rgba(154, 154, 154, 0.14);
+    }
+    html[data-ui-theme]:not([data-ui-theme="classic"]) body {
+      font-family: var(--mono);
+      text-shadow: 0 0 5px color-mix(in srgb, var(--text) 24%, transparent);
+    }
+    html[data-ui-theme]:not([data-ui-theme="classic"]) .card,
+    html[data-ui-theme]:not([data-ui-theme="classic"]) .card-inner,
+    html[data-ui-theme]:not([data-ui-theme="classic"]) button,
+    html[data-ui-theme]:not([data-ui-theme="classic"]) input,
+    html[data-ui-theme]:not([data-ui-theme="classic"]) select,
+    html[data-ui-theme]:not([data-ui-theme="classic"]) textarea,
+    html[data-ui-theme]:not([data-ui-theme="classic"]) .navtab,
+    html[data-ui-theme]:not([data-ui-theme="classic"]) .badge,
+    html[data-ui-theme]:not([data-ui-theme="classic"]) .settings-nav-item,
+    html[data-ui-theme]:not([data-ui-theme="classic"]) .pill {
+      border-radius: 0 !important;
+    }
+    html[data-ui-theme]:not([data-ui-theme="classic"]) .card-title {
+      letter-spacing: .1em;
+      text-transform: uppercase;
+      color: var(--mint);
+    }
+    html[data-ui-theme]:not([data-ui-theme="classic"]) .navtab.active {
+      color: var(--mint);
+      border-color: var(--mint);
+      box-shadow: inset 0 0 12px color-mix(in srgb, var(--mint) 18%, transparent);
+    }
+    html[data-ui-theme]:not([data-ui-theme="classic"]) .hdr-brand {
+      letter-spacing: .14em;
+      text-transform: uppercase;
+      color: var(--mint);
+      text-shadow: 2px 0 color-mix(in srgb, var(--red) 65%, transparent);
+    }
+    body.ui-crt::after {
+      content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 9999;
+      background:
+        repeating-linear-gradient(0deg, rgba(0,0,0,.18) 0 1px, transparent 1px 3px),
+        radial-gradient(ellipse at center, transparent 60%, rgba(0,0,0,.42));
+    }
+    html[data-ui-theme="classic"] body.ui-crt::after { display: none; }
+    #uiThemeSel { padding: 3px 6px; font-size: 11px; background: var(--bg-deep); color: var(--text); border: 1px solid var(--border); }
+    #btnUiCrt.crt-on { color: var(--mint); border-color: var(--mint); }
   </style>
 </head>
 <body>  <!-- ================= HEADER PERSISTENTE ================= -->
@@ -910,6 +1012,16 @@
         </button>
         <button class="sm" id="btnRescan" title="Reescanear modelos en disco" data-i18n="common.rescan" data-i18n-title="nav.rescan_title">Reescanear</button>
         <button class="sm" id="btnRestartHub" title="Reiniciar el servidor de SlickHub" data-i18n="nav.restart" data-i18n-title="frontends.restart_title">Reiniciar Hub</button>
+        <select id="uiThemeSel" class="mono" onchange="setUiTheme(this.value)" title="UI Theme">
+          <option value="phosphor">PHOSPHOR</option>
+          <option value="amber">AMBER</option>
+          <option value="ice">ICE</option>
+          <option value="synth">SYNTH</option>
+          <option value="red">RED</option>
+          <option value="mono">MONO</option>
+          <option value="classic">CLASSIC</option>
+        </select>
+        <button class="sm mono" id="btnUiCrt" type="button" onclick="toggleUiCrt()" title="Toggle CRT scanlines">CRT</button>
         <button class="sm mono" id="btnLang" type="button" title="Switch language (EN / ES)">EN</button>
         <button class="sm danger" id="btnPower" title="Apagar o reiniciar el PC" data-i18n-title="nav.power_title" aria-label="Power"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg></button>
       </div>
@@ -1477,6 +1589,24 @@
 
         <!-- Categoría: General -->
         <div class="settings-pane active" id="scat-general">
+          <div class="card" style="margin-bottom:14px">
+            <div class="card-title">
+              <span>Apariencia / Tema UI</span>
+              <span class="t-right mono muted" id="uiThemeLabel">PHOSPHOR</span>
+            </div>
+            <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+              <select id="uiThemeSelSettings" class="mono" onchange="setUiTheme(this.value)" style="min-width:190px">
+                <option value="phosphor">PHOSPHOR (CRT Green)</option>
+                <option value="amber">AMBER (CRT Amber)</option>
+                <option value="ice">ICE (CRT Blue)</option>
+                <option value="synth">SYNTH (CRT Neon)</option>
+                <option value="red">RED (CRT Alert)</option>
+                <option value="mono">MONO (CRT Grey)</option>
+                <option value="classic">CLASSIC (Web clásico)</option>
+              </select>
+              <button type="button" class="sm mono" id="btnUiCrtSettings" onclick="toggleUiCrt()">CRT Scanlines</button>
+            </div>
+          </div>
           <div class="card">
             <div class="card-title"><span data-i18n="settings.config_json">config.json — Configuración global</span><span class="t-right mono muted" id="cfgMsg" style="font-size:10.5px"></span></div>
             <div class="settings-grid2">
@@ -5919,6 +6049,36 @@ $body = '{"model":"${model}","messages":[{"role":"user","content":"Di solo: list
         }
       });
     }
+    function setUiTheme(name) {
+      const th = name || 'phosphor';
+      document.documentElement.setAttribute('data-ui-theme', th);
+      localStorage.setItem('slickhub_ui_theme', th);
+      const s1 = document.getElementById('uiThemeSel');
+      const s2 = document.getElementById('uiThemeSelSettings');
+      const lbl = document.getElementById('uiThemeLabel');
+      if (s1) s1.value = th;
+      if (s2) s2.value = th;
+      if (lbl) lbl.textContent = th.toUpperCase();
+    }
+    function toggleUiCrt() {
+      const on = document.body.classList.toggle('ui-crt');
+      localStorage.setItem('slickhub_ui_crt', on ? '1' : '0');
+      const b1 = document.getElementById('btnUiCrt');
+      const b2 = document.getElementById('btnUiCrtSettings');
+      if (b1) b1.classList.toggle('crt-on', on);
+      if (b2) b2.classList.toggle('crt-on', on);
+    }
+    (function initUiTheme() {
+      const th = localStorage.getItem('slickhub_ui_theme') || 'phosphor';
+      setUiTheme(th);
+      const crtPref = localStorage.getItem('slickhub_ui_crt');
+      const crtOn = crtPref === null ? true : crtPref === '1';
+      if (crtOn) document.body.classList.add('ui-crt');
+      const b1 = document.getElementById('btnUiCrt');
+      const b2 = document.getElementById('btnUiCrtSettings');
+      if (b1) b1.classList.toggle('crt-on', crtOn);
+      if (b2) b2.classList.toggle('crt-on', crtOn);
+    })();
     loadSwarmMode();
 
     /* ===== Seguridad: guard de comandos prohibidos + monitor de conexiones ===== */
