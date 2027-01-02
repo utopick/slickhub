@@ -22,6 +22,9 @@ Variables de entorno:
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import ipaddress
+import threading
 import json
 import os
 import secrets
@@ -41,8 +44,21 @@ HUB_INFER_TIMEOUT_S = float(os.environ.get("HUB_INFER_TIMEOUT_S") or "180")
 HUB_DATA_DIR = Path(os.environ.get("HUB_DATA_DIR") or "./data")
 STATE_PATH = HUB_DATA_DIR / "hub_state.json"
 HISTORY_DB_PATH = HUB_DATA_DIR / "hub_history.db"
+AUTH_PATH = HUB_DATA_DIR / "hub_auth.json"
+SESSION_TTL_S = 43200
+_AUTH_LOCK = threading.Lock()
+_AUTH_STATE: dict[str, Any] = {}
+_SESSIONS: dict[str, float] = {}
+_CAPTCHAS: dict[str, tuple[str, float]] = {}
+_AUTH_FAILURES: dict[str, list[float]] = {}
 
 app = FastAPI(title="SlickHub Central Hub", version="0.2.2")
+try:
+    _loaded_auth = json.loads(AUTH_PATH.read_text(encoding="utf-8"))
+    if isinstance(_loaded_auth, dict) and all(isinstance(_loaded_auth.get(k), str) for k in ("user", "salt", "hash")):
+        _AUTH_STATE.update(_loaded_auth)
+except Exception:
+    pass
 
 
 # ---------------------------------------------------------------------------
@@ -270,12 +286,48 @@ def _extract_bearer(header: str | None) -> str:
     return raw
 
 
+def _session_ok(req: Request) -> bool:
+    token = req.cookies.get("slickhub_session", "")
+    exp = _SESSIONS.get(token, 0)
+    if exp < time.time():
+        _SESSIONS.pop(token, None)
+        return False
+    return bool(token)
+
+
 def _check_api_key(req: Request) -> None:
-    if not HUB_API_KEY:
-        return
     tok = _extract_bearer(req.headers.get("authorization"))
-    if not tok or not secrets.compare_digest(tok, HUB_API_KEY):
-        raise HTTPException(status_code=401, detail="Invalid or missing HUB_API_KEY")
+    if HUB_API_KEY and tok and secrets.compare_digest(tok, HUB_API_KEY):
+        return
+    if _session_ok(req):
+        if req.method not in ("GET", "HEAD", "OPTIONS"):
+            origin = req.headers.get("origin")
+            if not origin or origin.rstrip("/") != str(req.base_url).rstrip("/"):
+                raise HTTPException(status_code=403, detail="Cross-site request denied")
+        return
+    raise HTTPException(status_code=401, detail="Authentication required")
+
+
+def _verify_captcha(body: dict[str, Any]) -> bool:
+    saved = _CAPTCHAS.pop(str(body.get("challenge") or ""), None)
+    return bool(saved and saved[1] >= time.time() and secrets.compare_digest(str(body.get("captcha") or "").replace(" ", "").upper(), saved[0]))
+
+
+def _auth_fail(ip: str) -> None:
+    now = time.time()
+    _AUTH_FAILURES[ip] = [t for t in _AUTH_FAILURES.get(ip, []) if now - t < 900] + [now]
+
+
+def _auth_limited(ip: str) -> bool:
+    return len([t for t in _AUTH_FAILURES.get(ip, []) if time.time() - t < 900]) >= 8
+
+
+def _issue_session(user: str, *, secure: bool = False) -> JSONResponse:
+    token = secrets.token_urlsafe(32)
+    _SESSIONS[token] = time.time() + SESSION_TTL_S
+    response = JSONResponse({"ok": True, "user": user, "expires_in": SESSION_TTL_S})
+    response.set_cookie("slickhub_session", token, max_age=SESSION_TTL_S, httponly=True, secure=secure, samesite="strict", path="/")
+    return response
 
 
 def _is_valid_node_token(node_id: str, token: str) -> bool:
@@ -528,8 +580,7 @@ _DASHBOARD_HTML = """<!doctype html>
   <h1>SlickHub Central Hub<span class="cur">█</span> <span class="pill" id="hdrStatus">online</span></h1>
   <div class="row">
     <span class="hdr-clock" id="hdrClock">--:--:--</span>
-    <input id="apiKeyInput" type="password" placeholder="HUB_API_KEY (if set)" style="width:190px" />
-    <button onclick="saveKey()" id="btnSaveKey">Save key</button>
+    <button onclick="hubLogout()" id="btnLogout" style="display:none">Log out</button>
     <button onclick="openQrModal()" id="btnQr" title="QR Mobile Login">QR</button>
     <select id="themeSel" onchange="setTheme(this.value)" title="Theme">
       <option value="phosphor">PHOSPHOR</option>
@@ -654,12 +705,13 @@ _DASHBOARD_HTML = """<!doctype html>
       <pre class="mono" id="mcpOut" style="background:var(--deep);border:1px solid var(--border);border-radius:7px;padding:10px;font-size:11px;max-height:220px;overflow:auto;white-space:pre-wrap;color:var(--muted)">--</pre>
     </div>
     <div class="card">
-      <div class="card-title"><span id="lblMcpTools">Available tools</span><span class="mono muted" style="font-size:11px">2</span></div>
+      <div class="card-title"><span id="lblMcpTools">Available tools</span><span class="mono muted" style="font-size:11px">3</span></div>
       <table>
         <thead><tr><th>Tool</th><th id="thMcpDesc">Description</th></tr></thead>
         <tbody>
           <tr><td class="mono"><b>swarm_list_models</b></td><td class="muted" id="mcpToolListDesc">Live catalog of online/offline Swarm nodes and models.</td></tr>
           <tr><td class="mono"><b>swarm_ask</b></td><td class="muted" id="mcpToolAskDesc">Send a one-shot prompt to any model in the Swarm (e.g. reviewer role).</td></tr>
+          <tr><td class="mono"><b>swarm_review</b></td><td class="muted" id="mcpToolReviewDesc">Review a change or proposal with a Swarm model.</td></tr>
         </tbody>
       </table>
     </div>
@@ -768,7 +820,7 @@ _DASHBOARD_HTML = """<!doctype html>
       mcp_info_btn: 'Probar GET /mcp', mcp_list_btn: 'Ejecutar swarm_list_models',
       mcp_tools: 'Herramientas disponibles', mcp_desc: 'Descripción',
       mcp_list_desc: 'Catálogo en vivo de nodos y modelos online/offline del Swarm.',
-      mcp_ask_desc: 'Envía un prompt puntual a cualquier modelo del Swarm (p. ej. rol reviewer).',
+      mcp_ask_desc: 'Envía un prompt puntual a cualquier modelo del Swarm (p. ej. rol reviewer).', mcp_review_desc: 'Revisa un cambio o propuesta con un modelo del Swarm.',
       mcp_cfg: 'Snippet de configuración para Hermes', mcp_copy: 'Copiar YAML', mcp_copied: 'Copiado',
       hex_title: 'Mapa hexagonal del Swarm', insp_title: 'Inspector táctico', traffic_title: 'Monitor gráfico de conexiones en vivo',
       feed_title: 'Actividad reciente', traffic_empty: 'Sin tráfico registrado todavía.',
@@ -794,7 +846,7 @@ _DASHBOARD_HTML = """<!doctype html>
       mcp_info_btn: 'Test GET /mcp', mcp_list_btn: 'Run swarm_list_models',
       mcp_tools: 'Available tools', mcp_desc: 'Description',
       mcp_list_desc: 'Live catalog of online/offline Swarm nodes and models.',
-      mcp_ask_desc: 'Send a one-shot prompt to any model in the Swarm (e.g. reviewer role).',
+      mcp_ask_desc: 'Send a one-shot prompt to any model in the Swarm (e.g. reviewer role).', mcp_review_desc: 'Review a change or proposal with a Swarm model.',
       mcp_cfg: 'Hermes configuration snippet', mcp_copy: 'Copy YAML', mcp_copied: 'Copied',
       hex_title: 'Swarm hexagonal map', insp_title: 'Tactical inspector', traffic_title: 'Live graphical connection monitor',
       feed_title: 'Recent activity', traffic_empty: 'No traffic recorded yet.',
@@ -846,6 +898,7 @@ _DASHBOARD_HTML = """<!doctype html>
     document.getElementById('thMcpDesc').textContent = d.mcp_desc;
     document.getElementById('mcpToolListDesc').textContent = d.mcp_list_desc;
     document.getElementById('mcpToolAskDesc').textContent = d.mcp_ask_desc;
+    document.getElementById('mcpToolReviewDesc').textContent = d.mcp_review_desc;
     document.getElementById('lblMcpCfg').textContent = d.mcp_cfg;
     document.getElementById('btnMcpCopy').textContent = d.mcp_copy;
     const mcpUrl = location.origin + '/mcp';
@@ -861,8 +914,6 @@ _DASHBOARD_HTML = """<!doctype html>
     document.getElementById('thSMNode').textContent = d.th_sm_node;
     document.getElementById('thSMState').textContent = d.th_sm_state;
     document.getElementById('btnLang').textContent = lang.toUpperCase();
-    document.getElementById('apiKeyInput').placeholder = d.key_ph;
-    document.getElementById('btnSaveKey').textContent = d.save_key;
     document.getElementById('lblKOnline').textContent = d.k_online;
     document.getElementById('lblKPending').textContent = d.k_pending;
     document.getElementById('lblKModels').textContent = d.k_models;
@@ -887,22 +938,12 @@ _DASHBOARD_HTML = """<!doctype html>
     applyLang();
     refresh();
   }
-  const keyEl = document.getElementById('apiKeyInput');
-  const urlParams = new URLSearchParams(location.search);
-  const urlKey = (urlParams.get('key') || '').trim();
-  if (urlKey) {
-    localStorage.setItem('slickhub_hub_api_key', urlKey);
-    history.replaceState(null, '', location.pathname);
-  }
-  keyEl.value = localStorage.getItem('slickhub_hub_api_key') || '';
+  localStorage.removeItem('slickhub_hub_api_key');
+  if (new URLSearchParams(location.search).has('key')) history.replaceState(null, '', location.pathname);
   applyLang();
   const savedTab = localStorage.getItem('slickhub_hub_tab');
   if (savedTab && document.getElementById('hpane-' + savedTab)) setTab(savedTab);
-  function saveKey() { localStorage.setItem('slickhub_hub_api_key', keyEl.value.trim()); refresh(); }
-  function hdrs() {
-    const k = (localStorage.getItem('slickhub_hub_api_key') || '').trim();
-    return k ? { 'Authorization': 'Bearer ' + k, 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json' };
-  }
+  function hdrs() { return { 'Content-Type': 'application/json' }; }
   function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
   async function decide(id, action) {
     const r = await fetch(`/api/nodes/${encodeURIComponent(id)}/${action}`, { method: 'POST', headers: hdrs() });
@@ -1528,9 +1569,80 @@ _DASHBOARD_HTML = """<!doctype html>
 """
 
 
+@app.get("/auth/challenge")
+async def auth_challenge() -> dict[str, str]:
+    key = secrets.token_urlsafe(24)
+    answer = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789@#$%&*+") for _ in range(4))
+    _CAPTCHAS[key] = (answer, time.time() + 180)
+    return {"challenge": key, "sigil": " ".join(answer)}
+
+
+@app.get("/auth/status")
+async def auth_status(req: Request) -> dict[str, bool]:
+    return {"configured": bool(_AUTH_STATE), "authenticated": _session_ok(req), "bootstrap_required": bool(HUB_API_KEY)}
+
+
+@app.post("/auth/setup")
+async def auth_setup(req: Request) -> JSONResponse:
+    body = await req.json()
+    ip = req.client.host if req.client else "unknown"
+    if _auth_limited(ip): raise HTTPException(429, "Too many attempts")
+    with _AUTH_LOCK:
+        if _AUTH_STATE or AUTH_PATH.exists(): raise HTTPException(409, "Hub is already configured")
+        if HUB_API_KEY:
+            if not secrets.compare_digest(str(body.get("bootstrap_key") or ""), HUB_API_KEY):
+                _auth_fail(ip); raise HTTPException(401, "Invalid bootstrap key")
+        else:
+            try:
+                if not req.client or not ipaddress.ip_address(req.client.host).is_loopback or req.headers.get("x-forwarded-for"):
+                    raise HTTPException(403, "Initial setup is restricted to loopback")
+            except ValueError: raise HTTPException(403, "Initial setup is restricted to loopback")
+        if not _verify_captcha(body): _auth_fail(ip); raise HTTPException(400, "Invalid CAPTCHA")
+        user, password = str(body.get("user") or "").strip(), str(body.get("password") or "")
+        if not user or len(user) > 80 or not 12 <= len(password) <= 1024 or (HUB_API_KEY and secrets.compare_digest(password, HUB_API_KEY)): raise HTTPException(400, "Choose a distinct password of at least 12 characters")
+        salt = secrets.token_bytes(16)
+        state = {"user": user, "salt": salt.hex(), "hash": hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32).hex()}
+        AUTH_PATH.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            fd = os.open(AUTH_PATH, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            raise HTTPException(409, "Hub is already configured")
+        with os.fdopen(fd, "w", encoding="utf-8") as account_file:
+            account_file.write(json.dumps(state))
+            account_file.flush()
+            os.fsync(account_file.fileno())
+        _AUTH_STATE.update(state)
+    return _issue_session(user, secure=req.url.scheme == "https")
+
+
+@app.post("/auth/login")
+async def auth_login(req: Request) -> JSONResponse:
+    body = await req.json(); ip = req.client.host if req.client else "unknown"
+    if _auth_limited(ip): raise HTTPException(429, "Too many attempts")
+    if not _verify_captcha(body): _auth_fail(ip); raise HTTPException(400, "Invalid CAPTCHA")
+    salt = bytes.fromhex(_AUTH_STATE.get("salt", "00" * 16))
+    candidate = hashlib.scrypt(str(body.get("password") or "").encode(), salt=salt, n=2**14, r=8, p=1, dklen=32).hex()
+    if not _AUTH_STATE or str(body.get("user") or "") != _AUTH_STATE.get("user") or not secrets.compare_digest(candidate, _AUTH_STATE.get("hash", "")):
+        _auth_fail(ip); raise HTTPException(401, "Invalid credentials")
+    _AUTH_FAILURES.pop(ip, None)
+    return _issue_session(str(_AUTH_STATE["user"]), secure=req.url.scheme == "https")
+
+
+@app.post("/auth/logout")
+async def auth_logout(req: Request) -> JSONResponse:
+    origin = req.headers.get("origin")
+    if not origin or origin.rstrip("/") != str(req.base_url).rstrip("/"): raise HTTPException(403, "Cross-site request denied")
+    _SESSIONS.pop(req.cookies.get("slickhub_session", ""), None)
+    response = JSONResponse({"ok": True}); response.delete_cookie("slickhub_session", path="/"); return response
+
+
 @app.get("/", response_class=HTMLResponse)
 async def dashboard() -> HTMLResponse:
-    return HTMLResponse(_DASHBOARD_HTML)
+    gate = r'''<style>#gate{position:fixed;inset:0;z-index:200;background:#05080a;color:#8dffc0;display:grid;place-items:center;font:14px ui-monospace,monospace}.gatebox{width:min(440px,92vw);padding:24px;border:1px solid #1c4634;background:linear-gradient(145deg,#0b1717,#040709);box-shadow:0 0 42px #164c35}.gatebox pre{font-size:10px;overflow:hidden;color:#5ef2ff;background:linear-gradient(90deg,#0d241b,#102035,#220d26);padding:10px}.gatebox input{display:block;width:100%;margin:8px 0;padding:10px}.gatebox button{padding:10px;color:#8dffc0}.gateerr{color:#ff6b5e;min-height:20px}</style><section id="gate"><form class="gatebox" id="gateform"><pre>╔══════════════════════════════════╗
+║  SLICKHUB // CENTRAL MAINFRAME  ║
+║  AUTHENTICATED CONTROL CHANNEL  ║
+╚══════════════════════════════════╝</pre><h2 id="gt">Hub access</h2><p id="gd">Create the first administrator or sign in.</p><input id="gu" autocomplete="username"><input id="gp" type="password" autocomplete="current-password"><input id="gk" type="password" autocomplete="off" style="display:none"><div style="display:flex;align-items:center;gap:8px"><pre id="gsigil">----</pre><button type="button" id="gr">↻</button></div><input id="gc" autocomplete="off"><div class="gateerr" id="ge"></div><button id="gb" type="submit">Continue / Continuar</button><button type="button" id="gl">EN / ES</button></form></section><script>(async()=>{let es=(navigator.language||"").toLowerCase().startsWith("es"),setup=false,ch="";const $=id=>document.getElementById(id);function lang(){$("gt").textContent=setup?(es?"Crear administrador":"Create administrator"):(es?"Acceso al Hub":"Hub access");$("gd").textContent=setup?(es?"Crea una contraseña distinta de la clave de bootstrap (mínimo 12 caracteres). La clave de bootstrap solo autoriza el primer registro.":"Choose a password distinct from the bootstrap key (at least 12 characters). The bootstrap key only authorizes initial setup."):(es?"Inicia sesión para continuar.":"Sign in to continue.");$("gu").placeholder=es?"Usuario":"User";$("gp").placeholder=es?"Contraseña":"Password";$("gc").placeholder=es?"Escribe los cuatro sigilos":"Enter the four sigils";$("gk").placeholder=es?"Clave de bootstrap":"Bootstrap key";$("gb").textContent=es?"Continuar":"Continue"}async function challenge(){const d=await fetch("/auth/challenge").then(r=>r.json());ch=d.challenge;$("gsigil").textContent=d.sigil;$("gc").value=""}$("gr").onclick=challenge;$("gl").onclick=()=>{es=!es;lang()};const st=await fetch("/auth/status").then(r=>r.json());if(st.authenticated){$("gate").remove();$("btnLogout").style.display="";return}setup=!st.configured;$("gk").style.display=setup&&st.bootstrap_required?"block":"none";lang();await challenge();$("gateform").onsubmit=async e=>{e.preventDefault();const body={user:$("gu").value,password:$("gp").value,challenge:ch,captcha:$("gc").value,bootstrap_key:$("gk").value};const r=await fetch(setup?"/auth/setup":"/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});if(!r.ok){$("ge").textContent=(es?"Error de acceso: ":"Access error: ")+r.status;await challenge();return}$("gate").remove();$("btnLogout").style.display="";refresh()}})();async function hubLogout(){await fetch("/auth/logout",{method:"POST",credentials:"same-origin"});location.reload()}</script>'''
+    return HTMLResponse(_DASHBOARD_HTML.replace("</body>", gate + "</body>"), headers={"Cache-Control": "no-store"})
 
 
 _ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
@@ -2034,10 +2146,16 @@ class _CentralSwarmCatalog:
 
 
 def _mcp_is_allowed(req: Request) -> bool:
-    if not HUB_API_KEY:
-        return True
     tok = _extract_bearer(req.headers.get("authorization")) or req.headers.get("x-api-key", "").strip()
-    return bool(tok) and secrets.compare_digest(tok, HUB_API_KEY)
+    if HUB_API_KEY and tok and secrets.compare_digest(tok, HUB_API_KEY):
+        return True
+    if not _session_ok(req):
+        return False
+    if req.method not in ("GET", "HEAD", "OPTIONS"):
+        origin = req.headers.get("origin")
+        if not origin or origin.rstrip("/") != str(req.base_url).rstrip("/"):
+            return False
+    return True
 
 
 from core.adapters.mcp_http import create_mcp_router  # noqa: E402
