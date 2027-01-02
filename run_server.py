@@ -36,6 +36,21 @@ if getattr(sys, "frozen", False) and not os.environ.get("HUB_DATA_DIR"):
     (_data_dir / "db").mkdir(parents=True, exist_ok=True)
     os.environ["HUB_DATA_DIR"] = str(_data_dir)
 
+def _configure_frozen_streams() -> None:
+    """Windowless PyInstaller launchers have no stdout/stderr; logging still needs streams."""
+    if not getattr(sys, 'frozen', False) or (sys.stdout is not None and sys.stderr is not None):
+        return
+    log_dir = Path(os.environ.get('HUB_DATA_DIR') or _default_data_dir()) / 'logs'
+    log_dir.mkdir(parents=True, exist_ok=True)
+    stream = (log_dir / 'sidecar.log').open('a', encoding='utf-8', buffering=1)
+    if sys.stdout is None:
+        sys.stdout = stream
+    if sys.stderr is None:
+        sys.stderr = stream
+
+
+_configure_frozen_streams()
+
 # Evita que nvidia-smi / powershell / cmd abran ventanas negras flash al correr
 # como sidecar compilado con PyInstaller --noconsole en Windows.
 if os.name == "nt" and not getattr(subprocess.Popen, "_slickhub_no_window", False):

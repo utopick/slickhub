@@ -10,7 +10,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $RepoRoot = (Resolve-Path $RepoRoot).Path
-$wizzaBefore = @(Get-Process -Name 'wizza-engine-direct' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+$wizzaBefore = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'wizza*' } | Select-Object -ExpandProperty Id)
 Push-Location $RepoRoot
 try {
     & uv sync
