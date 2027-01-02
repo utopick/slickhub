@@ -557,6 +557,48 @@ def test_qr_pairing_is_one_use_expiring_and_never_exposes_master_key() -> None:
         hub_central._AUTH_FAILURES.clear()
 
 
+def test_first_account_link_requires_operator_auth_and_does_not_consume_on_form_error() -> None:
+    import time
+    old_path, old_state = hub_central.AUTH_PATH, dict(hub_central._AUTH_STATE)
+    with tempfile.TemporaryDirectory(prefix='slickhub-setup-link-test-') as directory:
+        hub_central.AUTH_PATH = Path(directory) / 'hub_auth.json'
+        hub_central._AUTH_STATE.clear()
+        hub_central._AUTH_FAILURES.clear()
+        hub_central._AUTH_CHALLENGE_HITS.clear()
+        operator, browser = TestClient(hub_central.app), TestClient(hub_central.app)
+        def form(token, password='setup-link-test-password'):
+            challenge = browser.get('/auth/challenge').json()['challenge']
+            return {'user': 'owner', 'password': password, 'challenge': challenge,
+                    'captcha': hub_central._CAPTCHAS[challenge][0], 'setup_token': token}
+        try:
+            assert browser.post('/auth/setup-link', json={}).status_code == 401
+            issued = operator.post('/auth/setup-link', headers=AUTH, json={})
+            assert issued.status_code == 200 and issued.headers['cache-control'] == 'no-store'
+            token = issued.json()['setup_token']
+            assert token != hub_central.HUB_API_KEY and issued.json()['expires_in'] == 900
+            hub_central._SETUP_TOKENS['expired-fixture'] = time.time() - 1
+            assert browser.post('/auth/setup', json=form('expired-fixture')).status_code == 401
+            assert browser.post('/auth/setup', json=form(token, 'short')).status_code == 400
+            assert token in hub_central._SETUP_TOKENS
+            assert browser.post('/auth/setup', json=form(token), headers={'Origin': 'https://other.invalid'}).status_code == 403
+            assert token in hub_central._SETUP_TOKENS
+            completed = browser.post('/auth/setup', json=form(token), headers={'Origin': 'http://testserver'})
+            assert completed.status_code == 200 and 'HttpOnly' in completed.headers['set-cookie']
+            assert browser.get('/api/nodes').status_code == 200
+            assert token not in hub_central.AUTH_PATH.read_text()
+            assert not hub_central._SETUP_TOKENS
+            assert operator.post('/auth/setup-link', headers=AUTH, json={}).status_code == 409
+            assert operator.post('/auth/setup', headers=AUTH, json={}).status_code == 409
+        finally:
+            hub_central.AUTH_PATH = old_path
+            hub_central._AUTH_STATE.clear()
+            hub_central._AUTH_STATE.update(old_state)
+            hub_central._SETUP_TOKENS.clear()
+            hub_central._SESSIONS.clear()
+            hub_central._AUTH_FAILURES.clear()
+            hub_central._AUTH_CHALLENGE_HITS.clear()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

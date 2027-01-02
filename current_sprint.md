@@ -61,7 +61,8 @@ Resumen actualizado de lo completado y lo pendiente entre **Sprint 2** y **Sprin
     - Reparación / doctor (permisos `10000:10000`, `WIZZA_API_KEY`, header `/mcp`, URLs internas `slickhub-hub:8765`, rutas Windows residuales).
 - [x] **Control de usuarios en el Hub Central (`user` / `password` / CAPTCHA)**
   - Autenticación del frontal web del Hub Central con usuario, contraseña (hash seguro) y CAPTCHA anti-bot en el login, al estilo de `mainframe` / `family-forge`.
-  - Sesiones `HttpOnly` de 12 horas, cierre de sesión, protección de origen y límites de intentos; primer registro autorizado por `HUB_API_KEY` o restringido a loopback si no existe clave.
+  - Sesiones `HttpOnly` de 12 horas, cierre de sesión, protección de origen y límites de intentos; primer registro autorizado por `HUB_API_KEY`, por enlace temporal emitido por el operador o restringido a loopback si no existe clave.
+  - Hotfix de acceso: no se consulta ninguna API protegida antes de iniciar sesión, los errores no desaparecen al renovar el reto y se conserva la clave antigua solo durante la migración inicial. El operador puede generar un enlace de primer registro de 15 minutos con `deploy.sh --setup-link`; no contiene la API key. Regresión verificada en Chrome con clave incorrecta y alta mediante enlace.
   - Verificado con `tests/test_hub_central.py` y Chrome real en `tests/test_browser_smoke.py`, incluidos alta, recarga, expiración, reentrada, cierre, MCP y tema CLASSIC.
 - [x] **Tab `Hermes` embebida (iframe) en los nodos**
   - Mostrar la Webapp de Hermes directamente dentro de una tab en la app de cada nodo (Tauri / navegador) sin salir a otra ventana.

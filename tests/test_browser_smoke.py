@@ -62,18 +62,51 @@ async def exercise(debug_port: int, hub_port: int):
 
         await rpc('Runtime.enable')
         await rpc('Page.enable')
+        await rpc('Page.addScriptToEvaluateOnNewDocument', {'source': '''
+            window.protectedRequests=[];
+            const originalFetch=window.fetch;
+            window.fetch=(url,options)=>{
+                if(['/api/nodes','/api/audit','/v1/models','/api/traffic'].some(path=>String(url).startsWith(path)))
+                    protectedRequests.push(String(url));
+                return originalFetch(url,options);
+            };
+            if(!sessionStorage.getItem('legacy-fixture-seeded')){
+                localStorage.setItem('slickhub_hub_api_key','browser-test-bootstrap');
+                sessionStorage.setItem('legacy-fixture-seeded','1');
+            }
+        '''})
         await rpc('Page.navigate', {'url': f'http://127.0.0.1:{hub_port}/'})
         await until('!!document.getElementById("gsigil") && !!document.getElementById("gsigil").src && document.getElementById("gsigil").complete && !document.getElementById("gb").disabled && !!document.getElementById("gateform").onsubmit')
         assert await js('/challenge|reto/i.test(document.getElementById("gsigil").alt)')
         # A dashboard refresh while anonymous must not change first-run setup to login.
         await js('refresh()')
         assert await js('document.getElementById("gk").style.display !== "none"')
+        assert await js("document.getElementById('gk').value==='browser-test-bootstrap' && localStorage.getItem('slickhub_hub_api_key')==='browser-test-bootstrap'")
+        await js('new Promise(resolve=>setTimeout(resolve,2200))')
+        assert await js('protectedRequests.length===0'), 'Protected endpoints polled before login'
+        # A wrong installation key must stay explained after CAPTCHA renewal, without polling 401s.
         await js('''document.getElementById('gu').value='browser-test';
             document.getElementById('gp').value='browser-test-password';
-            document.getElementById('gk').value='browser-test-bootstrap';
+            document.getElementById('gk').value='wrong-installation-key';
+            document.getElementById('gc').value='AX47';
+            document.getElementById('gateform').requestSubmit();''')
+        await until('/installation key|clave de instalación/i.test(document.getElementById("ge").textContent) && !document.getElementById("gb").disabled')
+        await js('new Promise(resolve=>setTimeout(resolve,2200))')
+        assert await js('protectedRequests.length===0'), 'Failed setup restarted protected polling'
+        assert await js('/installation key|clave de instalación/i.test(document.getElementById("ge").textContent)')
+        issued = httpx.post(f'http://127.0.0.1:{hub_port}/auth/setup-link',
+            headers={'Authorization':'Bearer browser-test-bootstrap'},json={})
+        assert issued.status_code == 200
+        setup_token = issued.json()['setup_token']
+        await rpc('Page.navigate', {'url': f'http://127.0.0.1:{hub_port}/?setup=1#setup={setup_token}'})
+        await until('!!document.getElementById("gateform")?.onsubmit && !document.getElementById("gb").disabled && document.getElementById("gk").style.display === "none"')
+        assert await js('document.getElementById("gk").style.display === "none"')
+        await js('''document.getElementById('gu').value='browser-test';
+            document.getElementById('gp').value='browser-test-password';
             document.getElementById('gc').value='AX47';
             document.getElementById('gateform').requestSubmit();''')
         await until('document.getElementById("gate").style.display === "none"')
+        assert await js("location.hash==='' && location.search==='' && localStorage.getItem('slickhub_hub_api_key')===null")
         assert 'slickhub_session' not in await js('document.cookie')
         assert await js('document.getElementById("gp").value === ""')
         tools = await js('''fetch('/mcp',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -95,8 +128,15 @@ async def exercise(debug_port: int, hub_port: int):
             } finally {window.fetch=oldFetch;window.decide=oldDecide;}
         })()''')
         # Reload into an existing session, then emulate expiry by removing its cookie.
+        previous_loader = (await rpc('Page.getFrameTree'))['frameTree']['frame']['loaderId']
         await rpc('Page.reload')
-        await until('!!window.showAuthGate && document.getElementById("gate").style.display === "none" && !!document.getElementById("gateform").onsubmit && !document.getElementById("gb").disabled')
+        for _ in range(100):
+            if (await rpc('Page.getFrameTree'))['frameTree']['frame']['loaderId'] != previous_loader:
+                break
+            await asyncio.sleep(.05)
+        else:
+            raise AssertionError('Chrome did not reload the document')
+        await until('!!window.showAuthGate && document.getElementById("gate").style.display === "none" && !!document.getElementById("gateform").onsubmit')
         await rpc('Network.clearBrowserCookies')
         await js('refresh()')
         await until('document.getElementById("gate").style.display !== "none"')

@@ -33,6 +33,20 @@ cd slickhub && git pull && cd deploy/central-hub && docker compose up -d --build
 
 Open `http://<SERVER-IP>:8765/`. On first use, authorize account creation with your existing `HUB_API_KEY`, choose a separate password and complete the visual challenge. Later visits use the account and an expiring HttpOnly session. API clients keep their Bearer key. Use HTTPS beyond a trusted local network. The mobile QR button now creates a one-use, two-minute pairing link rather than exposing the master API key; scanning it creates the same HttpOnly session.
 
+### First-account setup without copying the API key
+
+The installation key field means the server's `HUB_API_KEY`, not the password you are choosing for your new account. If you do not have that key at hand, the server operator can generate a temporary link over SSH from the repository root:
+
+```bash
+./deploy/central-hub/deploy.sh --setup-link http://192.168.100.10:8765
+```
+
+Open the printed link and choose your username, password and visual challenge. The link authorizes only first-account creation, expires after 15 minutes and stops working once the account exists. It does not expose the master API key. Share it only with the intended administrator. Invalid form entries do not consume it, so a mistyped password or challenge can be corrected.
+
+The dashboard now waits for a valid session before polling protected endpoints, and an installation-key error remains visible after the visual challenge reloads. A key saved by the previous dashboard is retained only for first-run migration and removed after successful setup or when an existing account is detected.
+
+La clave de instalación es `HUB_API_KEY`, no tu nueva contraseña. El comando anterior genera un enlace temporal autorizado para crear el primer usuario sin copiar esa clave. El enlace caduca en 15 minutos y solo sirve antes de crear la cuenta. El panel no consulta las API protegidas hasta que hayas iniciado sesión.
+
 ## Push Image to Docker Hub or GHCR
 
 ```bash

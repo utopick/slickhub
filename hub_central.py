@@ -57,6 +57,8 @@ _AUTH_MAX_TRACKED = 4096
 _AUTH_WINDOW_S = 900
 _PAIR_TOKENS: dict[str, float] = {}
 _PAIR_TTL_S = 120
+_SETUP_TOKENS: dict[str, float] = {}
+_SETUP_TTL_S = 900
 
 app = FastAPI(title="SlickHub Central Hub", version="0.2.2")
 try:
@@ -1062,8 +1064,10 @@ _DASHBOARD_HTML = """<!doctype html>
     applyLang();
     refresh();
   }
-  localStorage.removeItem('slickhub_hub_api_key');
-  if (new URLSearchParams(location.search).has('key')) history.replaceState(null, '', location.pathname);
+  let legacyBootstrapKey = (new URLSearchParams(location.search).get('key') || localStorage.getItem('slickhub_hub_api_key') || '').trim();
+  if (new URLSearchParams(location.search).has('key')) history.replaceState(null, '', location.pathname + location.hash);
+  let hubAuthenticated = false;
+  let hubRefreshPending = false;
   applyLang();
   const savedTab = localStorage.getItem('slickhub_hub_tab');
   if (savedTab && document.getElementById('hpane-' + savedTab)) setTab(savedTab);
@@ -1086,6 +1090,8 @@ _DASHBOARD_HTML = """<!doctype html>
     b.textContent = m || '';
   }
   async function refresh() {
+    if (!hubAuthenticated || hubRefreshPending) return;
+    hubRefreshPending = true;
     const d = t();
     try {
       const [nRes, aRes, mRes, tRes] = await Promise.all([
@@ -1094,7 +1100,7 @@ _DASHBOARD_HTML = """<!doctype html>
         fetch('/v1/models', { headers: hdrs() }),
         fetch('/api/traffic?limit=60', { headers: hdrs() }),
       ]);
-      if (nRes.status === 401) { showErr(d.auth_err); window.showAuthGate?.(); return; }
+      if (nRes.status === 401) { hubAuthenticated = false; window.showAuthGate?.(); return; }
       if (!nRes.ok) { showErr(d.err_http(nRes.status)); return; }
       showErr('');
       const nd = await nRes.json();
@@ -1240,6 +1246,7 @@ _DASHBOARD_HTML = """<!doctype html>
       led('stats', online.length ? 'led-ok' : '');
       led('security', evts.some(e => e.event && (e.event.includes('fail') || e.event.includes('reject') || e.event.includes('revoke'))) ? 'led-err' : (evts.length ? 'led-ok' : ''));
     } catch (e) { showErr(e.message); }
+    finally { hubRefreshPending = false; }
   }
   function hexPts(cx, cy, r) {
     const pts = [];
@@ -1700,7 +1707,7 @@ _DASHBOARD_HTML = """<!doctype html>
 
 
 @app.get("/auth/challenge")
-async def auth_challenge(req: Request) -> dict[str, str]:
+async def auth_challenge(req: Request) -> JSONResponse:
     now = time.time()
     _prune_auth_state(now)
     ip = req.client.host if req.client else "unknown"
@@ -1714,12 +1721,31 @@ async def auth_challenge(req: Request) -> dict[str, str]:
     key = secrets.token_urlsafe(24)
     answer = _new_captcha_answer()
     _CAPTCHAS[key] = (answer, now + 180)
-    return {"challenge": key, "image": _captcha_image(answer)}
+    return JSONResponse({"challenge": key, "image": _captcha_image(answer)}, headers={'Cache-Control': 'no-store'})
 
 
 @app.get("/auth/status")
-async def auth_status(req: Request) -> dict[str, bool]:
-    return {"configured": bool(_AUTH_STATE), "authenticated": _session_ok(req), "bootstrap_required": bool(HUB_API_KEY)}
+async def auth_status(req: Request) -> JSONResponse:
+    return JSONResponse({"configured": bool(_AUTH_STATE), "authenticated": _session_ok(req), "bootstrap_required": bool(HUB_API_KEY)},
+                        headers={'Cache-Control': 'no-store'})
+
+
+@app.post('/auth/setup-link')
+async def create_setup_link(req: Request) -> JSONResponse:
+    """An authenticated operator can authorize first setup without sharing the master key."""
+    _check_api_key(req)
+    if _AUTH_STATE or AUTH_PATH.exists():
+        raise HTTPException(status_code=409, detail='Hub is already configured')
+    now = time.time()
+    for token, expiry in list(_SETUP_TOKENS.items()):
+        if expiry <= now:
+            _SETUP_TOKENS.pop(token, None)
+    while len(_SETUP_TOKENS) >= 8:
+        _SETUP_TOKENS.pop(next(iter(_SETUP_TOKENS)))
+    token = secrets.token_urlsafe(32)
+    _SETUP_TOKENS[token] = now + _SETUP_TTL_S
+    return JSONResponse({'setup_token': token, 'expires_in': _SETUP_TTL_S},
+                        headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'})
 
 
 @app.post("/auth/setup")
@@ -1731,17 +1757,21 @@ async def auth_setup(req: Request) -> JSONResponse:
     with _AUTH_LOCK:
         if _AUTH_STATE or AUTH_PATH.exists():
             raise HTTPException(409, "Hub is already configured")
-        if HUB_API_KEY:
-            bootstrap_key = body.get("bootstrap_key")
-            if not isinstance(bootstrap_key, str) or not _secure_equal(bootstrap_key, HUB_API_KEY):
-                _auth_fail(ip)
-                raise HTTPException(401, "Invalid bootstrap key")
-        else:
-            try:
-                if not req.client or not ipaddress.ip_address(req.client.host).is_loopback or req.headers.get("x-forwarded-for"):
+        setup_token = body.get('setup_token')
+        token_ok = (isinstance(setup_token, str) and len(setup_token) <= 128
+                    and _SETUP_TOKENS.get(setup_token, 0) > time.time())
+        if not token_ok:
+            if HUB_API_KEY:
+                bootstrap_key = body.get("bootstrap_key")
+                if not isinstance(bootstrap_key, str) or not _secure_equal(bootstrap_key, HUB_API_KEY):
+                    _auth_fail(ip)
+                    raise HTTPException(401, 'Invalid or expired setup link' if setup_token else 'Invalid bootstrap key')
+            else:
+                try:
+                    if not req.client or not ipaddress.ip_address(req.client.host).is_loopback or req.headers.get("x-forwarded-for"):
+                        raise HTTPException(403, "Initial setup is restricted to loopback")
+                except ValueError:
                     raise HTTPException(403, "Initial setup is restricted to loopback")
-            except ValueError:
-                raise HTTPException(403, "Initial setup is restricted to loopback")
         if not _verify_captcha(body):
             _auth_fail(ip)
             raise HTTPException(400, "Invalid CAPTCHA")
@@ -1763,6 +1793,8 @@ async def auth_setup(req: Request) -> JSONResponse:
             account_file.flush()
             os.fsync(account_file.fileno())
         _AUTH_STATE.update(state)
+        _SETUP_TOKENS.clear()
+    _AUTH_FAILURES.pop(ip, None)
     return _issue_session(user, secure=req.url.scheme == "https")
 
 
@@ -1798,10 +1830,161 @@ async def auth_logout(req: Request) -> JSONResponse:
 
 @app.get("/", response_class=HTMLResponse)
 async def dashboard() -> HTMLResponse:
-    gate = r'''<style>#gate{position:fixed;inset:0;z-index:200;background:#05080a;color:#8dffc0;display:grid;place-items:center;font:14px ui-monospace,monospace}.gatebox{width:min(440px,92vw);padding:24px;border:1px solid #1c4634;background:linear-gradient(145deg,#0b1717,#040709);box-shadow:0 0 42px #164c35}.gatebox pre{font-size:10px;overflow:hidden;color:#5ef2ff;background:linear-gradient(90deg,#0d241b,#102035,#220d26);padding:10px}.gatebox input{display:block;width:100%;margin:8px 0;padding:10px}.gatebox button{padding:10px;color:#8dffc0}.gateerr{color:#ff6b5e;min-height:20px}</style><section id="gate"><form class="gatebox" id="gateform"><pre>╔══════════════════════════════════╗
+    gate = r'''<style>
+#gate{position:fixed;inset:0;z-index:200;background:var(--bg);color:var(--text);display:grid;place-items:center;font:14px ui-monospace,monospace;overflow:auto;padding:16px}
+.gatebox{width:min(460px,100%);padding:24px;border:1px solid var(--border);background:var(--panel);box-shadow:0 0 42px #164c35}
+.gatebox pre{font-size:10px;overflow:hidden;color:var(--cy);background:linear-gradient(90deg,#0d241b,#102035,#220d26);padding:10px}
+.gatebox input{display:block;width:100%;margin:5px 0 12px;padding:10px}.gatebox label{font-size:12px}.gatebox button{padding:10px}
+.gateerr{color:var(--red);min-height:24px;white-space:pre-wrap;margin:10px 0}.gatehelp{font-size:12px;color:var(--muted);overflow-wrap:anywhere;line-height:1.5}
+</style>
+<section id="gate"><form class="gatebox" id="gateform">
+<pre>╔══════════════════════════════════╗
 ║  SLICKHUB // CENTRAL MAINFRAME  ║
 ║  AUTHENTICATED CONTROL CHANNEL  ║
-╚══════════════════════════════════╝</pre><h2 id="gt">Hub access</h2><p id="gd">Create the first administrator or sign in.</p><input id="gu" autocomplete="username"><input id="gp" type="password" autocomplete="current-password"><input id="gk" type="password" autocomplete="off" style="display:none"><div style="display:flex;align-items:center;gap:8px"><img id="gsigil" width="168" height="48" alt="Reto visual: lee los cuatro sigilos / Visual challenge: read the four sigils"><button type="button" id="gr">↻</button></div><input id="gc" autocomplete="off"><div class="gateerr" id="ge"></div><button id="gb" type="submit">Continue / Continuar</button><button type="button" id="gl">EN / ES</button></form></section><script>(async()=>{let es=(navigator.language||"").toLowerCase().startsWith("es"),setup=false,ch="";const $=id=>document.getElementById(id);function lang(){$("gt").textContent=setup?(es?"Crear administrador":"Create administrator"):(es?"Acceso al Hub":"Hub access");$("gd").textContent=setup?(es?"Crea una contraseña distinta de la clave de bootstrap (mínimo 12 caracteres). La clave de bootstrap solo autoriza el primer registro.":"Choose a password distinct from the bootstrap key (at least 12 characters). The bootstrap key only authorizes initial setup."):(es?"Inicia sesión para continuar.":"Sign in to continue.");$("gu").placeholder=es?"Usuario":"User";$("gp").placeholder=es?"Contraseña":"Password";$("gc").placeholder=es?"Escribe los cuatro sigilos":"Enter the four sigils";$("gsigil").alt=es?"Reto visual: lee los cuatro sigilos":"Visual challenge: read the four sigils";$("gk").placeholder=es?"Clave de bootstrap":"Bootstrap key";$("gb").textContent=es?"Continuar":"Continue"}async function challenge(){ch="";$("gb").disabled=true;try{const r=await fetch("/auth/challenge");if(!r.ok){$("ge").textContent=(es?"No se pudo cargar el reto (límite de solicitudes).":"Challenge unavailable (request limit reached).");return}const d=await r.json();ch=d.challenge;$("gsigil").src=d.image;$("gc").value="";$("ge").textContent="";$("gb").disabled=false}catch(_){$("ge").textContent=es?"No se pudo cargar el reto.":"Could not load challenge."}}$("gr").onclick=challenge;$("gl").onclick=()=>{es=!es;lang()};await consumePairing();const st=await fetch("/auth/status").then(r=>r.json());window.showAuthGate=()=>{if($("gate").style.display!=="none")return;$("gate").style.display="grid";$("btnLogout").style.display="none";setup=false;$("gk").style.display="none";lang();challenge()};if(st.authenticated){$("gate").style.display="none";$("btnLogout").style.display="";}setup=!st.configured;$("gk").style.display=setup&&st.bootstrap_required?"block":"none";lang();await challenge();$("gateform").onsubmit=async e=>{e.preventDefault();if(!ch)return;const body={user:$("gu").value,password:$("gp").value,challenge:ch,captcha:$("gc").value,bootstrap_key:$("gk").value};const r=await fetch(setup?"/auth/setup":"/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});if(!r.ok){$("ge").textContent=(es?"Error de acceso: ":"Access error: ")+r.status;await challenge();return}setup=false;$("gp").value="";$("gk").value="";$("gate").style.display="none";$("btnLogout").style.display="";refresh()}})();async function hubLogout(){await fetch("/auth/logout",{method:"POST",credentials:"same-origin"});location.reload()}</script>'''
+╚══════════════════════════════════╝</pre>
+<h2 id="gt">Hub access</h2><p id="gd"></p>
+<label id="gul" for="gu">USER</label><input id="gu" name="username" autocomplete="username" required maxlength="80">
+<label id="gpl" for="gp">PASSWORD</label><input id="gp" name="password" type="password" autocomplete="current-password" required maxlength="1024">
+<label id="gkl" for="gk" style="display:none">HUB_API_KEY</label><input id="gk" type="password" autocomplete="off" style="display:none">
+<button type="button" id="gUseKey" style="display:none"></button><p class="gatehelp" id="ghelp"></p>
+<div style="display:flex;align-items:center;gap:8px"><img id="gsigil" width="168" height="48" alt="Visual challenge"><button type="button" id="gr">↻</button></div>
+<input id="gc" autocomplete="off" required maxlength="16"><div class="gateerr" id="ge" role="alert" aria-live="polite"></div>
+<button id="gb" type="submit" disabled>Continue / Continuar</button><button type="button" id="gl">EN / ES</button>
+</form></section>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  let es = lang === 'es', setup = false, bootstrapRequired = false, ch = '', ready = false, submitting = false;
+  let setupToken = new URLSearchParams(location.hash.slice(1)).get('setup') || '';
+  function localizeGate() {
+    const needsKey = setup && bootstrapRequired && !setupToken;
+    $('gt').textContent = setup ? (es ? 'Crear administrador' : 'Create administrator') : (es ? 'Acceso al Hub' : 'Hub access');
+    $('gd').textContent = !setup ? (es ? 'Inicia sesión para continuar.' : 'Sign in to continue.')
+      : setupToken ? (es ? 'Este enlace autoriza el primer registro. Elige tu usuario y una contraseña nueva de al menos 12 caracteres.' : 'This link authorizes initial setup. Choose your username and a new password of at least 12 characters.')
+      : (es ? 'Elige tu usuario y una contraseña nueva de al menos 12 caracteres. La clave de instalación es distinta de esa contraseña.' : 'Choose your username and a new password of at least 12 characters. The installation key is separate from that password.');
+    $('gul').textContent = es ? 'USUARIO' : 'USER';
+    $('gpl').textContent = es ? 'CONTRASEÑA' : 'PASSWORD';
+    $('gu').placeholder = es ? 'Tu usuario' : 'Your username';
+    $('gp').placeholder = es ? 'Tu contraseña' : 'Your password';
+    $('gp').autocomplete = setup ? 'new-password' : 'current-password';
+    $('gkl').textContent = es ? 'CLAVE DE INSTALACIÓN — HUB_API_KEY' : 'INSTALLATION KEY — HUB_API_KEY';
+    $('gkl').style.display = $('gk').style.display = needsKey ? 'block' : 'none';
+    $('gk').placeholder = es ? 'HUB_API_KEY configurada en el servidor' : 'HUB_API_KEY configured on the server';
+    $('ghelp').textContent = needsKey ? (es
+      ? 'No escribas aquí tu nueva contraseña. Usa la HUB_API_KEY de la instalación o pide un enlace temporal a quien administra el servidor. Puede generarlo por SSH con: '
+      : 'Do not enter your new password here. Use the installation HUB_API_KEY or ask the server operator for a temporary setup link. They can generate one over SSH with: ')
+      + './deploy/central-hub/deploy.sh --setup-link ' + location.origin : '';
+    $('gUseKey').style.display = setup && setupToken ? 'block' : 'none';
+    $('gUseKey').textContent = es ? 'Usar una clave de instalación en vez del enlace' : 'Use an installation key instead of this link';
+    $('gUseKey').title = $('gUseKey').textContent;
+    $('gc').placeholder = es ? 'Escribe los cuatro sigilos' : 'Enter the four sigils';
+    $('gsigil').alt = es ? 'Reto visual: lee los cuatro sigilos' : 'Visual challenge: read the four sigils';
+    $('gr').title = es ? 'Cargar otro reto o reintentar la conexión' : 'Load another challenge or retry the connection';
+    $('gb').textContent = setup ? (es ? 'Crear usuario' : 'Create account') : (es ? 'Entrar' : 'Sign in');
+    $('gb').title = $('gb').textContent;
+    $('gl').title = es ? 'Cambiar idioma' : 'Switch language';
+  }
+  async function challenge() {
+    ch = ''; $('gb').disabled = true;
+    try {
+      const response = await fetch('/auth/challenge', {cache:'no-store'});
+      if (!response.ok) throw new Error('challenge');
+      const data = await response.json();
+      ch = data.challenge; $('gsigil').src = data.image; $('gc').value = '';
+      $('gb').disabled = false;
+      return true;
+    } catch (_) {
+      $('ge').textContent = es ? 'No se pudo cargar el reto. Si has hecho muchos intentos, espera unos minutos y pulsa ↻.' : 'Could not load the challenge. After many attempts, wait a few minutes and press ↻.';
+      return false;
+    }
+  }
+  function explainError(status, detail) {
+    if (status === 401 && setup) return setupToken
+      ? (es ? 'El enlace de configuración ha caducado o ya no es válido. Pide otro enlace o usa la clave de instalación.' : 'This setup link has expired or is invalid. Request another link or use the installation key.')
+      : (es ? 'La clave de instalación no coincide. Introduce la HUB_API_KEY del servidor, no tu nueva contraseña, o abre un enlace temporal autorizado.' : 'The installation key does not match. Enter the server HUB_API_KEY, not your new password, or open an authorized temporary setup link.');
+    if (status === 401) return es ? 'Usuario o contraseña incorrectos.' : 'Incorrect username or password.';
+    if (status === 409) return es ? 'Ya existe un usuario. Inicia sesión con esa cuenta.' : 'An account already exists. Sign in with that account.';
+    if (status === 429) return es ? 'Demasiados intentos. Espera 15 minutos antes de volver a probar.' : 'Too many attempts. Wait 15 minutes before trying again.';
+    if (status === 400 && /captcha/i.test(detail)) return es ? 'Los sigilos no coinciden. Prueba con el nuevo reto.' : 'The sigils do not match. Try the new challenge.';
+    if (status === 400 && /password/i.test(detail)) return es ? 'Usa una contraseña de al menos 12 caracteres y distinta de la clave de instalación.' : 'Use a password of at least 12 characters, different from the installation key.';
+    if (status === 403) return es ? 'Esta configuración necesita un enlace autorizado o acceso directo desde el servidor.' : 'This setup needs an authorized link or direct access from the server.';
+    return (es ? 'No se pudo completar el acceso. ' : 'Could not complete sign-in. ') + 'HTTP ' + status;
+  }
+  function clearLegacyKey() {
+    legacyBootstrapKey = ''; localStorage.removeItem('slickhub_hub_api_key'); $('gk').value = '';
+  }
+  function clearSetupFragment() {
+    setupToken = '';
+    const url = new URL(location.href);
+    if (new URLSearchParams(url.hash.slice(1)).has('setup') || url.searchParams.has('setup')) {
+      url.searchParams.delete('setup'); history.replaceState(null, '', url.pathname + url.search);
+    }
+  }
+  async function initializeGate() {
+    setupToken = new URLSearchParams(location.hash.slice(1)).get('setup') || '';
+    ready = false; hubAuthenticated = false;
+    try {
+      await consumePairing();
+      const response = await fetch('/auth/status', {cache:'no-store'});
+      if (!response.ok) throw new Error('status');
+      const state = await response.json();
+      setup = !state.configured; bootstrapRequired = state.bootstrap_required;
+      if (!setup) { clearLegacyKey(); clearSetupFragment(); }
+      else if (!$('gk').value) $('gk').value = legacyBootstrapKey;
+      ready = true; localizeGate();
+      if (state.authenticated) {
+        hubAuthenticated = true; $('gate').style.display = 'none'; $('btnLogout').style.display = '';
+        refresh();
+      } else {
+        $('gate').style.display = 'grid'; $('btnLogout').style.display = 'none';
+        await challenge();
+      }
+    } catch (_) {
+      $('ge').textContent = es ? 'No se pudo conectar con el Hub. Pulsa ↻ para reintentar.' : 'Could not connect to the Hub. Press ↻ to retry.';
+    }
+  }
+  window.showAuthGate = () => {
+    hubAuthenticated = false;
+    if ($('gate').style.display !== 'none') return;
+    $('gate').style.display = 'grid'; $('btnLogout').style.display = 'none';
+    localizeGate(); challenge();
+  };
+  $('gr').onclick = () => ready ? challenge() : initializeGate();
+  $('gl').onclick = () => { es = !es; lang = es ? 'es' : 'en'; localStorage.setItem('slickhub_hub_lang', lang); applyLang(); localizeGate(); };
+  $('gUseKey').onclick = () => { clearSetupFragment(); localizeGate(); };
+  window.addEventListener('hashchange', () => { if (!submitting) initializeGate(); });
+  $('gateform').onsubmit = async event => {
+    event.preventDefault();
+    if (!ready || !ch || submitting) return;
+    submitting = true; $('gb').disabled = true;
+    const body = {user:$('gu').value,password:$('gp').value,challenge:ch,captcha:$('gc').value,
+                  bootstrap_key:setup && !setupToken ? $('gk').value : '',setup_token:setupToken};
+    try {
+      const response = await fetch(setup ? '/auth/setup' : '/auth/login', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        const message = explainError(response.status, String(data.detail || ''));
+        if (response.status === 409 && setup) await initializeGate();
+        else await challenge();
+        $('ge').textContent = message;
+        return;
+      }
+      setup = false; clearLegacyKey(); clearSetupFragment(); $('gp').value = ''; $('ge').textContent = '';
+      hubAuthenticated = true; $('gate').style.display = 'none'; $('btnLogout').style.display = '';
+      refresh();
+    } catch (_) {
+      $('ge').textContent = es ? 'No se pudo enviar el formulario. Comprueba la conexión y vuelve a probar.' : 'Could not submit the form. Check the connection and try again.';
+    } finally { submitting = false; $('gb').disabled = !ch; }
+  };
+  localizeGate(); initializeGate();
+})();
+async function hubLogout() {
+  hubAuthenticated = false;
+  try { await fetch('/auth/logout', {method:'POST',credentials:'same-origin'}); }
+  finally { location.reload(); }
+}
+</script>'''
     return HTMLResponse(_DASHBOARD_HTML.replace("</body>", gate + "</body>"), headers={"Cache-Control": "no-store"})
 
 

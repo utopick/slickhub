@@ -128,6 +128,24 @@ doctor() {
   fi
   docker compose ps 2>/dev/null || true
 }
+setup_link() {
+  local base="${1:-}"
+  [[ -n "$base" ]] || { say 'Usage / Uso: deploy.sh --setup-link http://server:8765' >&2; return 2; }
+  need_docker
+  docker compose exec -T slickhub-hub python -c '
+import json, os, sys, urllib.request
+from urllib.parse import urlsplit
+base=sys.argv[1].rstrip("/")
+parts=urlsplit(base)
+if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password or parts.path or parts.query or parts.fragment:
+    raise SystemExit("Use the public Hub origin only, e.g. http://192.168.100.10:8765")
+request=urllib.request.Request("http://127.0.0.1:8765/auth/setup-link", data=b"{}", headers={
+    "Authorization": "Bearer " + os.environ.get("HUB_API_KEY", ""), "Content-Type": "application/json"})
+result=json.load(urllib.request.urlopen(request, timeout=10))
+print(base + "/?setup=1#setup=" + result["setup_token"])
+print("One use, expires in 15 minutes. Share only with the intended administrator. / Un uso, caduca en 15 minutos. Comparte solo con quien vaya a administrar el Hub.")
+' "$base"
+}
 menu() {
   say 'SlickHub Central Hub deployment / despliegue'
   say '1) Clean install / Instalación limpia'
@@ -136,19 +154,21 @@ menu() {
   say '4) Doctor / Diagnosticar'
   say '5) Repair known Hermes wiring / Reparar configuración conocida'
   say '6) Update remote Central Hub by SSH / Actualizar Hub central remoto por SSH'
+  say '7) Create first-account setup link / Generar enlace para el primer usuario'
   say '0) Exit / Salir'
   local n
   n="$(prompt 'Choose / Elige: ' 'Choose: ')"
-  case "$n" in 1) clean_install ;; 2) migrate_hermes ;; 3) update_install ;; 4) doctor ;; 5) repair ;; 6) local remote; remote="$(prompt 'Destino SSH user@host: ' 'SSH target user@host: ')"; remote_update "$remote" ;; 0|'') return ;; *) say 'Invalid choice.'; return 2 ;; esac
+  case "$n" in 1) clean_install ;; 2) migrate_hermes ;; 3) update_install ;; 4) doctor ;; 5) repair ;; 6) local remote; remote="$(prompt 'Destino SSH user@host: ' 'SSH target user@host: ')"; remote_update "$remote" ;; 7) local base; base="$(prompt 'Dirección del Hub: ' 'Hub address: ')"; setup_link "$base" ;; 0|'') return ;; *) say 'Invalid choice.'; return 2 ;; esac
 }
 case "${1:-}" in
+  --setup-link) setup_link "${2:-}" ;;
   --doctor) doctor ;;
   --repair) repair ;;
   --remote-update) remote_update "${2:-}" ;;
   --clean) clean_install ;;
   --update) update_install ;;
   --migrate) migrate_hermes ;;
-  --help|-h) say 'Usage: deploy.sh [--clean|--migrate|--update|--doctor|--repair|--remote-update user@host]' ;;
+  --help|-h) say 'Usage: deploy.sh [--clean|--migrate|--update|--doctor|--repair|--remote-update user@host|--setup-link http://server:8765]' ;;
   '') menu ;;
   *) say 'Unknown option. Use --help.' >&2; exit 2 ;;
 esac
