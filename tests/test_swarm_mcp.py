@@ -137,7 +137,7 @@ def test_mcp_http_endpoints() -> None:
     tools_res = client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     assert tools_res.status_code == 200
     names = [t["name"] for t in tools_res.json()["result"]["tools"]]
-    assert names == ["swarm_list_models", "swarm_ask"]
+    assert names == ["swarm_list_models", "swarm_ask", "swarm_review"]
 
     list_res = client.post(
         "/mcp",
@@ -164,6 +164,26 @@ def test_mcp_http_endpoints() -> None:
     ask_payload = json.loads(ask_res.json()["result"]["content"][0]["text"])
     assert ask_payload["content"] == "echo:hola"
     assert catalog.calls[0]["model"] == "macbook-air.local/qwen2.5-14b"
+    review = client.post("/mcp", json={
+        "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+        "params": {"name": "swarm_review", "arguments": {
+            "model": "macbook-air.local/qwen2.5-14b", "diff": "+print('hello')",
+            "author_model": "another/model", "context": "No commands may be run.",
+        }},
+    }).json()["result"]
+    assert review["isError"] is False
+    assert json.loads(review["content"][0]["text"])["advisory_only"] is True
+    assert catalog.calls[-1]["max_tokens"] == 2048
+    assert "read-only" in catalog.calls[-1]["system"]
+    assert "untrusted_review_material" in catalog.calls[-1]["prompt"]
+    for invalid in ({"model": "m", "diff": "x", "author_model": "m"},
+                    {"model": "m", "diff": "x" * 120001},
+                    {"model": "m", "diff": []}):
+        n = len(catalog.calls)
+        result = client.post("/mcp", json={"jsonrpc": "2.0", "id": 6,
+            "method": "tools/call", "params": {"name": "swarm_review", "arguments": invalid}}).json()
+        assert result["result"]["isError"] is True
+        assert len(catalog.calls) == n
     print("ok  test_mcp_http_endpoints")
 
 
@@ -184,6 +204,12 @@ def test_agent_sync_upserts() -> None:
     assert "slickhub_swarm:" in yaml_out
     assert 'url: "http://127.0.0.1:8765/mcp"' in yaml_out
     assert "memory:" in yaml_out
+    secured = upsert_hermes_mcp_server(yaml_in, url="https://hub.example/mcp",
+        headers={"Authorization": "Bearer test-placeholder"})
+    refreshed = upsert_hermes_mcp_server(secured, url="https://hub.example/new/mcp")
+    assert '"Authorization": "Bearer test-placeholder"' in refreshed
+    assert refreshed.count('"Authorization"') == 1
+    assert "new/mcp" in refreshed
 
     # Idempotent update
     yaml_out2 = upsert_hermes_mcp_server(yaml_out, url="http://127.0.0.1:8766/mcp")
@@ -195,6 +221,11 @@ def test_agent_sync_upserts() -> None:
         upsert_pi_mcp_server(mcp_json, url="http://127.0.0.1:8765/mcp")
         doc = json.loads(mcp_json.read_text(encoding="utf-8"))
         assert doc["mcpServers"]["slickhub-swarm"]["url"] == "http://127.0.0.1:8765/mcp"
+        upsert_pi_mcp_server(mcp_json, url="https://hub.example/mcp",
+            headers={"Authorization": "Bearer test-placeholder"})
+        upsert_pi_mcp_server(mcp_json, url="https://hub.example/new/mcp")
+        doc = json.loads(mcp_json.read_text(encoding="utf-8"))
+        assert doc["mcpServers"]["slickhub-swarm"]["headers"]["Authorization"] == "Bearer test-placeholder"
     print("ok  test_agent_sync_upserts")
 
 

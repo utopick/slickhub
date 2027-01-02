@@ -16,6 +16,7 @@ def upsert_hermes_mcp_server(
     server_name: str = "slickhub_swarm",
     url: str,
     timeout: int = 120,
+    headers: dict[str, str] | None = None,
 ) -> str:
     """Insert or update `mcp_servers.<server_name>` in Hermes config.yaml cleanly."""
     lines = text.splitlines()
@@ -24,6 +25,9 @@ def upsert_hermes_mcp_server(
         f'    url: "{url}"',
         f"    timeout: {int(timeout)}",
     ]
+    if headers is not None:
+        entry_lines.append("    headers:")
+        entry_lines.extend(f"      {json.dumps(str(k))}: {json.dumps(str(v))}" for k, v in headers.items())
 
     # Locate top-level mcp_servers: section if it exists
     sec_start: int | None = None
@@ -64,6 +68,16 @@ def upsert_hermes_mcp_server(
                 child_start = idx
 
     if child_start is not None:
+        # A topology sync must not silently remove a user's authentication headers.
+        if headers is None:
+            in_headers = False
+            for raw in lines[child_start + 1:child_end]:
+                stripped = raw.strip()
+                indent = len(raw) - len(raw.lstrip(" "))
+                if indent == 4:
+                    in_headers = bool(re.match(r"^headers:", stripped))
+                if in_headers:
+                    entry_lines.append(raw)
         new_lines = lines[:child_start] + entry_lines + lines[child_end:]
     else:
         new_lines = lines[:sec_end] + entry_lines + lines[sec_end:]
@@ -76,6 +90,7 @@ def upsert_pi_mcp_server(
     *,
     server_name: str = "slickhub-swarm",
     url: str,
+    headers: dict[str, str] | None = None,
 ) -> None:
     """Insert or update `<server_name>` inside Pi's ~/.pi/agent/mcp.json."""
     doc: dict[str, Any] = {"mcpServers": {}}
@@ -90,7 +105,12 @@ def upsert_pi_mcp_server(
     if not isinstance(servers, dict):
         servers = {}
         doc["mcpServers"] = servers
-    servers[server_name] = {"url": url}
+    existing = servers.get(server_name)
+    entry = dict(existing) if isinstance(existing, dict) else {}
+    entry["url"] = url
+    if headers is not None:
+        entry["headers"] = {str(k): str(v) for k, v in headers.items()}
+    servers[server_name] = entry
     mcp_json_path.parent.mkdir(parents=True, exist_ok=True)
     mcp_json_path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 

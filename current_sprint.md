@@ -36,9 +36,10 @@ Resumen actualizado de lo completado y lo pendiente entre **Sprint 2** y **Sprin
   - Cola de tareas firmadas, cuotas de tokens/concurrencia y timeout por nodo.
   - Propagar flags de `proxy_guard` / histórico de alertas al Hub Central.
   - *Kill-switch* local explícito por nodo ("solo inferencia").
-- [ ] **Hermes / Pi como punto único + rol reviewer vía MCP (`/mcp`)**
-  - Plugin nativo y flujo dedicado de *reviewer* externo como par en el Swarm.
-  - Exponer `/mcp` en `hub_central.py` ✅ (`swarm_list_models`, `swarm_ask`).
+- [x] **Hermes / Pi como punto único + rol reviewer vía MCP (`/mcp`)**
+  - Conexión MCP nativa de Hermes/Pi y herramienta `swarm_review` con instrucciones de revisión de solo lectura, límites de entrada y separación opcional autor/reviewer; el resultado es consultivo y no publica ni ejecuta código.
+  - `/mcp` expone `swarm_list_models`, `swarm_ask` y `swarm_review`; la sincronización conserva las cabeceras de autenticación existentes.
+  - Flujo ES/EN en `docs/reviewer.md`; verificado con `tests/test_swarm_mcp.py` y los tests del Hub.
 - [ ] **Bootstrap automático de Webapp para instalaciones limpias de `hermes-central`**
   - Preconfigurar `webapp.enabled: true` (`:9120`) y `dashboard.basic_auth` en el primer arranque cuando no se migra un `config.yaml` existente.
 - [ ] **Gestión remota de nodos headless (2× Mac mini M4)**

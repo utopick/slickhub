@@ -13,6 +13,7 @@ from core.domain.swarm_mcp import (
     SERVER_INFO,
     SWARM_TOOLS,
     build_initialize_result,
+    build_review_request,
     jsonrpc_error,
     jsonrpc_result,
     mcp_text_result,
@@ -60,6 +61,16 @@ async def _dispatch_single_rpc(
                 req_id,
                 mcp_text_result(json.dumps(snapshot, indent=2, ensure_ascii=False)),
             )
+
+        if name == "swarm_review":
+            try:
+                request = build_review_request(args)
+                reply = await catalog.ask_model(**request)
+                return jsonrpc_result(req_id, mcp_text_result(json.dumps({
+                    "role": "reviewer", "advisory_only": True, "review": reply,
+                }, ensure_ascii=False)))
+            except Exception as exc:
+                return jsonrpc_result(req_id, mcp_text_result(f"Review failed: {exc}", is_error=True))
 
         if name == "swarm_ask":
             model = str(args.get("model") or "").strip()
