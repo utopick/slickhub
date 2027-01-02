@@ -987,3 +987,109 @@ async def ws_node(ws: WebSocket) -> None:
                     q.put_nowait({"type": "infer_error", "req_id": req_id, "error": f"Node '{node.name}' disconnected"})
                 except Exception:
                     pass
+
+
+# ---------------------------------------------------------------------------
+# MCP StreamableHTTP (/mcp) — slickhub_swarm tools (swarm_list_models, swarm_ask)
+# ---------------------------------------------------------------------------
+
+class _CentralSwarmCatalog:
+    """SwarmCatalogPort adapter over hub_central's live WebSocket node registry."""
+
+    async def get_catalog_snapshot(self, *, include_offline: bool = False) -> dict[str, Any]:
+        online_ids = set(_nodes.keys())
+        nodes_out: list[dict[str, Any]] = []
+        models_out: list[dict[str, Any]] = []
+        for n in sorted(_nodes.values(), key=lambda x: x.name):
+            n_models = []
+            for m in n.models:
+                mid = str(m.get("id") or "").strip()
+                if not mid:
+                    continue
+                full_id = f"{n.name}/{mid}"
+                entry = {
+                    "id": full_id,
+                    "node": n.name,
+                    "node_id": n.node_id,
+                    "os": n.os_name,
+                    "loaded": bool(m.get("loaded", False)),
+                }
+                n_models.append(entry)
+                models_out.append(entry)
+            nodes_out.append({
+                "id": n.node_id,
+                "name": n.name,
+                "os": n.os_name,
+                "online": True,
+                "gpu": n.gpu,
+                "models": n_models,
+            })
+        if include_offline:
+            for nid, rec in sorted(_approved.items(), key=lambda kv: str(kv[1].get("name") or kv[0])):
+                if nid not in online_ids:
+                    nodes_out.append({
+                        "id": nid,
+                        "name": str(rec.get("name") or nid),
+                        "os": str(rec.get("os") or "unknown"),
+                        "online": False,
+                        "gpu": None,
+                        "models": [],
+                    })
+        return {"role": "central-hub", "nodes": nodes_out, "models": models_out}
+
+    async def ask_model(
+        self,
+        *,
+        model: str,
+        prompt: str,
+        system: str | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> dict[str, Any]:
+        node, real_model = _resolve_target(model)
+        if node is None:
+            raise RuntimeError(f"No online node serves model '{model}'")
+        messages: list[dict[str, str]] = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": prompt})
+        fwd_body: dict[str, Any] = {"model": real_model, "messages": messages, "stream": False}
+        if temperature is not None:
+            fwd_body["temperature"] = temperature
+        if max_tokens is not None:
+            fwd_body["max_tokens"] = max_tokens
+
+        req_id = uuid.uuid4().hex
+        q: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        _pending_reqs[req_id] = q
+        node.requests_served += 1
+        _record_audit("mcp_swarm_ask", req_id=req_id[:8], node=node.name, model=real_model)
+        _record_traffic(ip="mcp", target=f"{node.name}/{real_model}", node=node.name, action="allow", note="mcp")
+        try:
+            await node.send_json({"type": "infer", "req_id": req_id, "stream": False, "body": fwd_body})
+            while True:
+                msg = await asyncio.wait_for(q.get(), timeout=HUB_INFER_TIMEOUT_S)
+                mtype = msg.get("type")
+                if mtype in ("infer_result", "infer_done"):
+                    data = msg.get("data") or {}
+                    choices = data.get("choices") or []
+                    content = ""
+                    if choices and isinstance(choices[0], dict):
+                        content = str((choices[0].get("message") or {}).get("content") or "")
+                    return {"model": f"{node.name}/{real_model}", "node": node.name, "content": content, "raw": data}
+                if mtype == "infer_error":
+                    raise RuntimeError(str(msg.get("error") or "node error"))
+        finally:
+            _pending_reqs.pop(req_id, None)
+
+
+def _mcp_is_allowed(req: Request) -> bool:
+    if not HUB_API_KEY:
+        return True
+    tok = _extract_bearer(req.headers.get("authorization")) or req.headers.get("x-api-key", "").strip()
+    return bool(tok) and secrets.compare_digest(tok, HUB_API_KEY)
+
+
+from core.adapters.mcp_http import create_mcp_router  # noqa: E402
+
+app.include_router(create_mcp_router(_CentralSwarmCatalog(), _mcp_is_allowed))

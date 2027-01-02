@@ -38,7 +38,7 @@ Resumen actualizado de lo completado y lo pendiente entre **Sprint 2** y **Sprin
   - *Kill-switch* local explícito por nodo ("solo inferencia").
 - [ ] **Hermes / Pi como punto único + rol reviewer vía MCP (`/mcp`)**
   - Plugin nativo y flujo dedicado de *reviewer* externo como par en el Swarm.
-  - Exponer `/mcp` en `hub_central.py` (para evitar `MCP server 'slickhub_swarm': Not Found` en `hermes-central`).
+  - Exponer `/mcp` en `hub_central.py` ✅ (`swarm_list_models`, `swarm_ask`).
 - [ ] **Bootstrap automático de Webapp para instalaciones limpias de `hermes-central`**
   - Preconfigurar `webapp.enabled: true` (`:9120`) y `dashboard.basic_auth` en el primer arranque cuando no se migra un `config.yaml` existente.
 - [ ] **Gestión remota de nodos headless (2× Mac mini M4)**

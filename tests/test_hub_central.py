@@ -134,6 +134,52 @@ def test_resolve_and_relay_dispatch() -> None:
     asyncio.run(_run())
 
 
+def test_mcp_info_tools_and_ask() -> None:
+    class _FakeWS:
+        async def send_json(self, payload: dict[str, Any]) -> None:
+            if payload.get("type") == "infer":
+                q = hub_central._pending_reqs.get(payload["req_id"])
+                assert q is not None
+                await q.put({
+                    "type": "infer_result",
+                    "req_id": payload["req_id"],
+                    "data": {"choices": [{"message": {"content": "review ok"}}]},
+                })
+
+    async def _run() -> None:
+        import httpx
+        node = hub_central.ConnectedNode(
+            node_id="mcp1", name="win-rtx", os_name="windows", ws=_FakeWS(),  # type: ignore[arg-type]
+            models=[{"id": "qwen4-35b", "loaded": True}],
+        )
+        hub_central._nodes["mcp1"] = node
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=hub_central.app), base_url="http://test") as ac:
+                assert (await ac.get("/mcp")).status_code == 403
+                info = await ac.get("/mcp", headers=AUTH)
+                assert info.status_code == 200
+                assert "swarm_list_models" in info.json()["tools"]
+                assert "swarm_ask" in info.json()["tools"]
+
+                lst = await ac.post("/mcp", headers=AUTH, json={
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": "swarm_list_models", "arguments": {}},
+                })
+                assert lst.status_code == 200
+                assert "win-rtx/qwen4-35b" in lst.json()["result"]["content"][0]["text"]
+
+                ask = await ac.post("/mcp", headers=AUTH, json={
+                    "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                    "params": {"name": "swarm_ask", "arguments": {"model": "win-rtx/qwen4-35b", "prompt": "check"}},
+                })
+                assert ask.status_code == 200
+                assert "review ok" in ask.json()["result"]["content"][0]["text"]
+        finally:
+            hub_central._nodes.pop("mcp1", None)
+
+    asyncio.run(_run())
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
