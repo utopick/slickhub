@@ -65,7 +65,7 @@ def _valid_schema(schema: Any, *, depth: int = 0, budget: list[int] | None = Non
     if budget is None:
         budget = [256]
     budget[0] -= 1
-    if budget[0] < 0 or depth > 16 or not isinstance(schema, dict) or not schema:
+    if budget[0] < 0 or depth > 16 or not isinstance(schema, dict):
         return False
     if any(not isinstance(key, str) or key not in _SCHEMA_KEYS for key in schema):
         return False
@@ -76,7 +76,7 @@ def _valid_schema(schema: Any, *, depth: int = 0, budget: list[int] | None = Non
         if not types or any(t not in ("object", "array", "string", "number", "integer", "boolean", "null") for t in types):
             return False
     for key in ("title", "description"):
-        if key in schema and (not isinstance(schema[key], str) or len(schema[key]) > 2048):
+        if key in schema and (not isinstance(schema[key], str) or len(schema[key]) > 8192):
             return False
     if "properties" in schema:
         props = schema["properties"]
@@ -121,7 +121,7 @@ def normalize_inference_body(body: Any) -> dict[str, Any] | None:
     try:
         if len(_canonical(body)) > MAX_BODY_BYTES:
             return None
-    except (TypeError, ValueError, UnicodeError):
+    except (TypeError, ValueError, UnicodeError, RecursionError):
         return None
     if not isinstance(body.get("model"), str) or not body["model"].strip():
         return None
@@ -135,26 +135,28 @@ def normalize_inference_body(body: Any) -> dict[str, Any] | None:
             if not isinstance(tool, dict) or set(tool) != {"type", "function"} or tool.get("type") != "function":
                 return None
             fn = tool["function"]
-            if not isinstance(fn, dict) or set(fn) - {"name", "description", "parameters"} or not {"name", "parameters"} <= set(fn):
+            if not isinstance(fn, dict) or set(fn) - {"name", "description", "parameters", "strict"} or "name" not in fn:
                 return None
-            name, desc, params = fn["name"], fn.get("description", ""), fn["parameters"]
+            name, desc, params = fn["name"], fn.get("description", ""), fn.get("parameters", {"type": "object", "properties": {}})
             if not isinstance(name, str) or not _NAME_RE.fullmatch(name) or name in tools:
                 return None
-            if not isinstance(desc, str) or len(desc) > 2048 or not _valid_schema(params):
+            if not isinstance(desc, str) or len(desc) > 8192 or not _valid_schema(params):
                 return None
             safe_fn = {"name": name, "description": desc, "parameters": params}
+            if "strict" in fn:
+                if not isinstance(fn["strict"], bool):
+                    return None
+                safe_fn["strict"] = fn["strict"]
             clean_tools.append({"type": "function", "function": safe_fn})
             tools[name] = safe_fn
-        if not clean_tools:
-            return None
     if "tool_choice" in body:
         choice = body["tool_choice"]
-        if choice not in ("none", "auto", "required") if isinstance(choice, str) else not (
-                isinstance(choice, dict) and set(choice) == {"type", "function"} and choice.get("type") == "function" and
-                isinstance(choice.get("function"), dict) and set(choice["function"]) == {"name"} and
-                isinstance(choice["function"].get("name"), str) and choice["function"]["name"] in tools):
-            return None
-        if choice != "none" and not tools:
+        if isinstance(choice, str):
+            if choice not in ("none", "auto", "required") or choice == "required" and not tools:
+                return None
+        elif not (isinstance(choice, dict) and set(choice) == {"type", "function"} and choice.get("type") == "function" and
+                  isinstance(choice.get("function"), dict) and set(choice["function"]) == {"name"} and
+                  isinstance(choice["function"].get("name"), str) and choice["function"]["name"] in tools):
             return None
     if "parallel_tool_calls" in body and not isinstance(body["parallel_tool_calls"], bool):
         return None
@@ -210,7 +212,7 @@ def normalize_inference_body(body: Any) -> dict[str, Any] | None:
                     return None
                 try:
                     parsed_arguments = json.loads(arguments, parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("invalid JSON constant")))
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, RecursionError):
                     return None
                 if not isinstance(parsed_arguments, dict):
                     return None
