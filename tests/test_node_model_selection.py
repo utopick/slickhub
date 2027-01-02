@@ -42,6 +42,15 @@ def test_profile_changes_size_tradeoff_within_same_fit_tier() -> None:
     assert accuracy and accuracy["model"] == "large.gguf"
 
 
+def test_balanced_profile_differs_from_speed_and_accuracy() -> None:
+    hw = {'gpu_arch': {'arch': 'ada', 'label': 'Ada'}, 'vram_gb': 16, 'ram_gb': 32}
+    models = [{'name': f'{size}.gguf', 'path': f'/{size}.gguf', 'ext': '.gguf',
+               'size_bytes': size * 1024**3, 'loadable': True} for size in (2, 8, 10)]
+    choices = {profile: select_node_model(models, hw, {'llama-server'}, set(), [], profile)['model']
+               for profile in ('speed', 'balanced', 'accuracy')}
+    assert choices == {'speed': '2.gguf', 'balanced': '8.gguf', 'accuracy': '10.gguf'}
+
+
 def test_no_safe_engine_means_no_start() -> None:
     assert select_node_model(
         [{"name": "x.gguf", "path": "/x.gguf", "ext": ".gguf", "size_bytes": 2 * 1024**3, "loadable": True}],

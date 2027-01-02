@@ -1030,7 +1030,7 @@
     "accuracy": "Accuracy",
     "accuracy_desc": "The most capable model that fits.",
     "stage3": "3 · Prepare the model",
-    "stage3_desc": "Choose a complete model already on disk. Resumable downloads are in Models.",
+    "stage3_desc": "Choose a model already on disk, or use a recommendation below to download and prepare one automatically.",
     "prepare": "Prepare engine and model",
     "open_catalog": "Open model catalog",
     "scout": "Find new recommendations",

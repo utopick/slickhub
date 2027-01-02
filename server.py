@@ -4020,7 +4020,7 @@ _NODE_SELECTION_STATE: dict[str, Any] = {"last_status": "", "last_result": None,
 _NODE_INFERENCE_ENGINE_IDS = frozenset({
     "basalt-ada", "basalt-ampere", "strata", "wizza", "qengine", "tempest", "radiance", "ocak",
     "llama-server", "unsloth", "ollama", "omlx", "splash", "mtplx", "mlx-lm", "mlx-vlm",
-    "vllm", "sglang", "koboldcpp", "lmstudio", "hermes",
+    "vllm", "sglang", "koboldcpp", "lmstudio",
 })
 
 
@@ -4029,6 +4029,26 @@ def _active_inference_engines() -> set[str]:
 
 _ONBOARDING_PREPARES: dict[str, dict[str, Any]] = {}
 _ONBOARDING_PREPARE_TASKS: dict[str, asyncio.Task[Any]] = {}
+
+
+def _node_selection_candidates(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    candidates: list[dict[str, Any]] = []
+    seen_folders: set[str] = set()
+    for model in models:
+        if str(model.get('ext') or '').lower() != '.safetensors':
+            candidates.append(model)
+            continue
+        folder = Path(str(model.get('path') or '')).parent
+        key = str(folder)
+        if key in seen_folders or not _is_complete_safetensors_dir(folder):
+            continue
+        seen_folders.add(key)
+        try:
+            total = sum(path.stat().st_size for path in folder.glob('*.safetensors') if path.is_file())
+        except OSError:
+            continue
+        candidates.append({**model, 'name': folder.name, 'path': key, 'size_bytes': total, 'loadable': True})
+    return candidates
 
 
 async def _run_node_auto_selection() -> dict[str, Any]:
@@ -4041,6 +4061,7 @@ async def _run_node_auto_selection() -> dict[str, Any]:
         asyncio.to_thread(scan_local_models, cfg),
         models(),
     )
+    local_data = {**local_data, 'models': _node_selection_candidates(local_data.get('models', []))}
     loaded = [
         {"id": model_id, "formula": endpoint.get("formula", ""), "loaded": True}
         for endpoint in (live_data.get("endpoints") or [])
@@ -4148,7 +4169,7 @@ async def _onboarding_prepare_worker(job_id: str) -> None:
     model_path = job["model_path"]
     try:
         active_engines = _active_inference_engines()
-        if active_engines and engine not in active_engines:
+        if "wizza" in active_engines or active_engines and engine not in active_engines:
             job.update(status="error", action="resource_busy", error=f"Hay motores activos ({', '.join(sorted(active_engines))}); se conservan sin cambios.", updated_at=time.time())
             return
         job["status"] = "installing_engine" if not _find_engine_path(engine) else "preparing"
@@ -4197,7 +4218,7 @@ async def onboarding_prepare(req: OnboardingPrepareRequest) -> dict[str, Any]:
     if not fit.get("recommended"):
         raise HTTPException(status_code=400, detail=str(fit.get("reason") or "El modelo no cabe en este equipo."))
     active_engines = _active_inference_engines()
-    if active_engines and engine not in active_engines:
+    if "wizza" in active_engines or active_engines and engine not in active_engines:
         raise HTTPException(status_code=409, detail=f"Resource busy: active engine(s) {', '.join(sorted(active_engines))}; no se instalará ni iniciará otro motor.")
     job_id = uuid.uuid4().hex[:12]
     job = {"id": job_id, "status": "queued", "engine": engine, "model_path": model_path, "created_at": time.time()}
@@ -4219,6 +4240,10 @@ _QUICK_LOADS: dict[str, dict[str, Any]] = {}
 _QUICK_LOAD_TASKS: dict[str, asyncio.Task[Any]] = {}
 
 
+_SCOUT_LOCK = asyncio.Lock()
+_SCOUT_TASK: asyncio.Task[Any] | None = None
+
+
 @app.get("/api/scout")
 async def api_scout(refresh: bool = False) -> dict[str, Any]:
     cfg = load_config()
@@ -4226,7 +4251,35 @@ async def api_scout(refresh: bool = False) -> dict[str, Any]:
     dl_dir = Path(str(cfg.get("download_dir") or _default_download_dir()))
     hw = await asyncio.to_thread(_detect_hw_profile, dl_dir)
     installed = {eid for eid in {"llama-server"} if _find_engine_path(eid)}
-    return await scout_models(hw, installed, DB_DIR / "model_scout_cache.json", profile=profile, refresh=refresh)
+    async with _SCOUT_LOCK:
+        return await scout_models(hw, installed, DB_DIR / "model_scout_cache.json", profile=profile, refresh=refresh)
+
+
+async def _model_scout_loop() -> None:
+    # Metadata only, sequential requests, at most one scheduled refresh per six hours.
+    await asyncio.sleep(30)
+    while True:
+        try:
+            if load_config().get("model_scout_enabled", True):
+                await api_scout()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            _log_gpu("warn", "model_scout", f"Metadata refresh failed: {type(exc).__name__}")
+        await asyncio.sleep(6 * 60 * 60)
+
+
+@app.on_event("startup")
+async def _startup_model_scout() -> None:
+    global _SCOUT_TASK
+    _SCOUT_TASK = asyncio.create_task(_model_scout_loop())
+
+
+@app.on_event("shutdown")
+async def _shutdown_model_scout() -> None:
+    if _SCOUT_TASK is not None:
+        _SCOUT_TASK.cancel()
+        await asyncio.gather(_SCOUT_TASK, return_exceptions=True)
 
 
 async def _quick_load_worker(job_id: str) -> None:
@@ -4253,7 +4306,7 @@ async def _quick_load_worker(job_id: str) -> None:
             raise RuntimeError("La descarga terminó, pero el archivo no aparece en disco.")
         job.update(status="preparing", model_path=model_path)
         active_engines = _active_inference_engines()
-        if active_engines and "llama-server" not in active_engines:
+        if "wizza" in active_engines or active_engines and "llama-server" not in active_engines:
             raise RuntimeError(f"Resource busy: active engine(s) {', '.join(sorted(active_engines))}; no se instalará ni iniciará llama-server.")
         if not _find_engine_path("llama-server"):
             if _install_jobs.get("llama-server", {}).get("status") not in {"queued", "installing"}:
@@ -4285,6 +4338,10 @@ async def api_quick_load(req: QuickLoadRequest) -> dict[str, Any]:
     hf_path = req.hf_path.strip().lstrip("/")
     filename = Path(req.filename.strip()).name
     parsed_url = urlparse(req.url.strip())
+    try:
+        parsed_port = parsed_url.port
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid download URL port")
     if req.engine != "llama-server":
         raise HTTPException(status_code=400, detail="Quick Load currently supports llama-server only.")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
@@ -4293,7 +4350,8 @@ async def api_quick_load(req: QuickLoadRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="El archivo debe ser un GGUF válido del repositorio.")
     parsed_path = unquote(parsed_url.path)
     expected_prefix = f"/{repo}/resolve/"
-    if parsed_url.scheme != "https" or parsed_url.hostname != "huggingface.co":
+    if (parsed_url.scheme != "https" or parsed_url.hostname != "huggingface.co"
+            or parsed_url.username or parsed_url.password or parsed_port not in (None, 443)):
         raise HTTPException(status_code=400, detail="Quick Load solo acepta descargas HTTPS de Hugging Face.")
     if not parsed_path.startswith(expected_prefix) or not parsed_path.endswith("/" + hf_path):
         raise HTTPException(status_code=400, detail="La URL no coincide con el repositorio y archivo indicados.")
@@ -4305,7 +4363,7 @@ async def api_quick_load(req: QuickLoadRequest) -> dict[str, Any]:
     if not fit.get("recommended"):
         raise HTTPException(status_code=400, detail=str(fit.get("reason") or "El modelo no cabe en este equipo."))
     active_engines = _active_inference_engines()
-    if active_engines and "llama-server" not in active_engines:
+    if "wizza" in active_engines or active_engines and "llama-server" not in active_engines:
         raise HTTPException(status_code=409, detail=f"Resource busy: active engine(s) {', '.join(sorted(active_engines))}; no se instalará ni iniciará llama-server.")
     for existing in _QUICK_LOADS.values():
         if existing.get("repo") == repo and existing.get("filename") == filename and existing.get("status") in {"queued", "downloading", "preparing", "syncing"}:

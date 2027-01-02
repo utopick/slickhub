@@ -6,6 +6,15 @@ from typing import Any
 from core.domain.hardware import engine_arch_compat, evaluate_model_fit
 
 
+def profile_size_rank(size_gb: float, hardware: dict[str, Any], profile: str) -> float:
+    if profile == 'accuracy':
+        return -size_gb
+    if profile == 'speed':
+        return size_gb
+    memory = float(hardware.get('vram_gb') or hardware.get('ram_gb') or 0)
+    return abs(size_gb - max(1.0, memory * 0.5))
+
+
 def select_node_model(
     models: list[dict[str, Any]],
     hardware: dict[str, Any],
@@ -59,7 +68,7 @@ def select_node_model(
                 "model_path": str(model.get("path") or ""),
                 "fit": fit,
             }
-            size_rank = size_gb if profile == "speed" else (-size_gb if profile == "accuracy" else size_gb)
+            size_rank = profile_size_rank(size_gb, hardware, profile)
             choices.append(((tier_rank, size_rank, -int(model.get("modified") or 0), engine), item))
     if not choices:
         return None

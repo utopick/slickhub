@@ -5,7 +5,7 @@
     en: {
       stage1: '1 · Check the computer', stage2: '2 · Choose a profile', stage3: '3 · Prepare the model', stage4: '4 · Test the model',
       gpu: 'Graphics / VRAM', ram: 'System memory', disk: 'Free disk space', engine: 'Recommended engine', model: 'Recommended model',
-      noModel: 'No compatible complete model is installed yet. Open Models to download one, then return here.',
+      noModel: 'No compatible model is installed yet. Choose a recommendation in step 3 to download and prepare it.',
       choose: 'Choose a complete local model', ready: 'Ready', loading: 'Checking this computer…', noLoaded: 'No loaded model is answering yet. Start the engine and try again.',
       prepared: 'Engine preparation started. Continue to the quick test when it is ready.', syncDone: 'Sync requests completed: ', error: 'Could not complete the step: ',
       testWait: 'Testing…', profileSaved: 'Profile saved.', preparing: 'Preparing engine…', scouting: 'Checking Hugging Face and Reddit…', quickLoad: 'Quick Load', downloading: 'Downloading and preparing…', cacheLabel: 'Cached',
@@ -13,7 +13,7 @@
     es: {
       stage1: '1 · Revisar el equipo', stage2: '2 · Elegir perfil', stage3: '3 · Preparar el modelo', stage4: '4 · Probar el modelo',
       gpu: 'Gráficos / VRAM', ram: 'Memoria del sistema', disk: 'Espacio libre en disco', engine: 'Motor recomendado', model: 'Modelo recomendado',
-      noModel: 'Todavía no hay un modelo completo compatible instalado. Abre Modelos, descarga uno y vuelve aquí.',
+      noModel: 'Todavía no hay un modelo compatible instalado. Elige una recomendación del paso 3 para descargarlo y prepararlo.',
       choose: 'Elige un modelo local completo', ready: 'Listo', loading: 'Comprobando este equipo…', noLoaded: 'Todavía no responde ningún modelo cargado. Inicia el motor y vuelve a probar.',
       prepared: 'Se inició la preparación del motor. Continúa a la prueba cuando esté listo.', syncDone: 'Solicitudes de sincronización terminadas: ', error: 'No se pudo completar el paso: ',
       testWait: 'Probando…', profileSaved: 'Perfil guardado.', preparing: 'Preparando el motor…', scouting: 'Buscando en Hugging Face y Reddit…', quickLoad: 'Carga rápida', downloading: 'Descargando y preparando…', cacheLabel: 'En caché',
@@ -35,6 +35,7 @@
     $('simpleBack').disabled = step === 1;
     $('simpleNext').hidden = step === 4;
     $('simpleNext').textContent = lang() === 'es' ? (step === 3 ? 'Preparar motor' : 'Continuar') : (step === 3 ? 'Prepare engine' : 'Continue');
+    if (step === 3) scout();
     $('simpleStepDots').replaceChildren(...[1, 2, 3, 4].map((n) => {
       const dot = document.createElement('i'); dot.className = `simple-dot${n <= step ? ' done' : ''}`; return dot;
     }));
@@ -75,14 +76,16 @@
     try {
       const result = await json('/api/scout');
       renderScout(result.suggestions || []);
-      $('simpleScoutStatus').textContent = result.error || `${(result.suggestions || []).length} · ${result.cached ? text('cacheLabel') : 'HF + Reddit'}`;
+      const redditWarning = result.sources?.reddit && result.sources.reddit !== 'ok'
+        ? (lang() === 'es' ? ` · Reddit no disponible (${result.sources.reddit})` : ` · Reddit unavailable (${result.sources.reddit})`) : '';
+      $('simpleScoutStatus').textContent = result.error || `${(result.suggestions || []).length} · ${result.cached ? text('cacheLabel') : 'HF'}${redditWarning}`;
     } catch (error) { $('simpleScoutStatus').textContent = `${text('error')}${error.message}`; }
   }
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   async function quickLoad(suggestion) {
     $('simpleScoutStatus').textContent = text('downloading');
     try {
-      const started = await json('/api/quick-load', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(suggestion) });
+      const started = await json('/api/quick-load', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...suggestion, expected_size: suggestion.expected_size || suggestion.size_bytes }) });
       let job = started.job;
       while (job && !['completed', 'error'].includes(job.status)) {
         const dl = job.download;

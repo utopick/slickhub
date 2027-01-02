@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import argparse
 import inspect
+import os
 import runpy
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -23,11 +25,13 @@ def run_one(path: Path) -> None:
     count = 0
     for name, value in list(namespace.items()):
         if name.startswith("test_") and inspect.isfunction(value):
+            parameters = inspect.signature(value).parameters
             if any(p.default is inspect.Parameter.empty and p.kind not in
-                   (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
-                   for p in inspect.signature(value).parameters.values()):
+                   (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD) and key != 'tmp_path'
+                   for key, p in parameters.items()):
                 raise RuntimeError(f"{path.name}:{name} needs an unsupported test fixture")
-            value()
+            with tempfile.TemporaryDirectory(prefix='slickhub-test-fixture-') as directory:
+                value(**({'tmp_path': Path(directory)} if 'tmp_path' in parameters else {}))
             count += 1
             print(f"ok  {path.name}:{name}", flush=True)
         elif inspect.isclass(value) and issubclass(value, unittest.TestCase) and value is not unittest.TestCase:
@@ -50,14 +54,19 @@ def main():
         return
     files = sorted(TESTS.glob("test_*.py"))
     for path in files:
-        if path.name == "test_browser_smoke.py":
+        if path.name.endswith('_browser_smoke.py'):
             continue
-        subprocess.run([sys.executable, str(Path(__file__).resolve()), "--one", str(path)], cwd=ROOT, check=True)
+        with tempfile.TemporaryDirectory(prefix='slickhub-test-data-') as directory:
+            env = os.environ | {'HUB_DATA_DIR': directory, 'HUB_ENGINES_DIR': str(Path(directory) / 'engines'),
+                                'HUB_DOWNLOAD_DIR': str(Path(directory) / 'models')}
+            subprocess.run([sys.executable, str(Path(__file__).resolve()), "--one", str(path)], cwd=ROOT, env=env, check=True)
     for path in sorted(TESTS.glob("*.test.js")):
         subprocess.run(["node", "--test", str(path)], cwd=ROOT, check=True)
+    browser_files = sorted(TESTS.glob('*_browser_smoke.py'))
     if args.browser:
-        subprocess.run([sys.executable, str(TESTS / "test_browser_smoke.py")], cwd=ROOT, check=True)
-    print(f"All {len(files) - 1} Python test modules and JavaScript tests passed.")
+        for path in browser_files:
+            subprocess.run([sys.executable, str(path)], cwd=ROOT, check=True)
+    print(f"All {len(files) - len(browser_files)} Python test modules and JavaScript tests passed.")
 
 
 if __name__ == "__main__":

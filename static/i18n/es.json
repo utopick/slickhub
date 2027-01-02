@@ -1030,7 +1030,7 @@
     "accuracy": "Precisión",
     "accuracy_desc": "El modelo más capaz que cabe.",
     "stage3": "3 · Preparar el modelo",
-    "stage3_desc": "Elige un modelo completo que ya esté en disco. Las descargas reanudables están en Modelos.",
+    "stage3_desc": "Elige un modelo que ya esté en disco o una recomendación de abajo para descargarlo y prepararlo automáticamente.",
     "prepare": "Preparar motor y modelo",
     "open_catalog": "Abrir catálogo de modelos",
     "scout": "Buscar recomendaciones nuevas",

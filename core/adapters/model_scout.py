@@ -10,6 +10,7 @@ from urllib.parse import quote
 import httpx
 
 from core.domain.hardware import engine_arch_compat, evaluate_model_fit
+from core.domain.node_model_selection import profile_size_rank
 
 CACHE_TTL_S = 6 * 60 * 60
 HF_API = "https://huggingface.co/api"
@@ -70,7 +71,7 @@ def _model_entries(repo: str, tree: list[dict[str, Any]], hw: dict[str, Any], pr
         size = int(item.get("size") or (item.get("lfs") or {}).get("size") or 0)
         if size <= 0:
             continue
-        entry = {"repo": repo, "filename": Path(name).name, "hf_path": name, "size_bytes": size, "formula": engine}
+        entry = {"repo": repo, "filename": Path(name).name, "hf_path": name, "size_bytes": size, "expected_size": size, "formula": engine}
         fit = evaluate_model_fit(entry, hw)
         if not fit.get("recommended"):
             continue
@@ -82,10 +83,7 @@ def _model_entries(repo: str, tree: list[dict[str, Any]], hw: dict[str, Any], pr
             "fit": fit,
             "profile": profile,
         })
-    if profile == "accuracy":
-        found.sort(key=lambda x: (-float(x["size_bytes"]), x["filename"].lower()))
-    else:
-        found.sort(key=lambda x: (float(x["size_bytes"]), x["filename"].lower()))
+    found.sort(key=lambda x: (profile_size_rank(float(x['size_bytes']) / 1024**3, hw, profile), x['filename'].lower()))
     return found[:3]
 
 
@@ -110,9 +108,10 @@ async def scout_models(
     headers = {"User-Agent": "SlickHub/0.3 model scout"}
     suggestions: list[dict[str, Any]] = []
     reddit: list[dict[str, str]] = []
+    sources = {"huggingface": "ok", "reddit": "unavailable"}
     try:
         async with client_factory(timeout=12.0, follow_redirects=True, headers=headers) as client:
-            hf_response = await client.get(f"{HF_API}/models", params={"pipeline_tag": "text-generation", "sort": "downloads", "direction": "-1", "limit": 6})
+            hf_response = await client.get(f"{HF_API}/models", params={"filter": "gguf", "pipeline_tag": "text-generation", "sort": "downloads", "direction": "-1", "limit": 6})
             hf_response.raise_for_status()
             repos = [_repo_id(x) for x in hf_response.json() if isinstance(x, dict)]
             for repo in [x for x in repos if x][:6]:
@@ -124,6 +123,9 @@ async def scout_models(
             reddit_response = await client.get(REDDIT_URL, params={"q": "GGUF local model", "restrict_sr": "on", "sort": "new", "limit": 30})
             if reddit_response.status_code == 200:
                 reddit = _reddit_mentions(reddit_response.json())
+                sources['reddit'] = 'ok'
+            else:
+                sources['reddit'] = f'HTTP {reddit_response.status_code}'
     except (httpx.HTTPError, ValueError, TypeError) as exc:
         if cached and cached.get("fingerprint") == fingerprint:
             return {**cached, "cached": True, "stale": True, "refresh_error": str(exc)[:240]}
@@ -134,7 +136,8 @@ async def scout_models(
         repo_text = str(suggestion["repo"]).lower()
         model_text = Path(suggestion["filename"]).stem.lower().replace("-", " ").replace("_", " ")
         suggestion["reddit_mentions"] = int(repo_text in reddit_text) + int(bool(model_text and model_text in reddit_text))
-    suggestions.sort(key=lambda x: (int(x.get("reddit_mentions") or 0) * -1, float(x["size_bytes"])))
+    suggestions.sort(key=lambda x: (int(x.get("reddit_mentions") or 0) * -1,
+                                    profile_size_rank(float(x['size_bytes']) / 1024**3, hw, profile)))
     payload = {
         "ok": True,
         "cached": False,
@@ -142,6 +145,7 @@ async def scout_models(
         "fingerprint": fingerprint,
         "suggestions": suggestions[:12],
         "reddit": reddit,
+        "sources": sources,
     }
     try:
         _save_cache(cache_path, payload)
